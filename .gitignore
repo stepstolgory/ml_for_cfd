@@ -1,4 +1,5 @@
 *.mod
 *.o
 *.dat
+cfd.plt
 cfd
