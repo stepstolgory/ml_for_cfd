@@ -1,0 +1,335 @@
+program cfd
+
+  use boundary
+  use jacobi
+  use cfdio
+
+  implicit none
+
+! Output frequency
+  
+  integer, parameter :: printfreq = 1000
+
+! Variables associated with convergence
+
+  double precision :: error, bnorm
+
+! Set tolerance for convergence; zero or negative means do not check
+
+  double precision, parameter :: tolerance = 0.0d0
+
+! Main arrays
+
+  double precision, allocatable ::  psi(:,:), zet(:,:)
+  double precision, allocatable ::  psitmp(:,:), zettmp(:,:)
+
+! Command-line arguments
+
+  integer :: scalefactor,  numiter
+
+  double precision :: re  =  -1.0 ! re = 3.7 seems to be stability limit with Jacobi
+
+
+! Command-line parsing variables
+
+  integer :: nargs, i
+  
+  integer, parameter :: maxline = 32
+  character(len=maxline) :: tmparg
+  
+!  Basic sizes of simulation
+
+  integer  :: bbase = 10
+  integer  :: hbase = 15
+  integer  :: wbase = 5
+  integer  :: mbase = 32
+  integer  :: nbase = 32
+
+  logical :: irrotational = .true., checkerr = .false.
+
+!  Some auxiliary parameters and variables
+
+  integer :: m, n, b, h, w
+  integer :: iter
+
+  double precision :: tstart, tstop, ttot, titer, modvsq, hue
+
+!  Are we stopping based on tolerance?
+
+  if (tolerance .gt. 0.0) checkerr = .true.
+
+!  Parallel initialisation
+
+!  Read in parameters
+if (command_argument_count() .lt. 2) then 
+        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wbase width of holes] [-hbase location of right hole] [-bbase &
+        location of bottom hole]' ! TODO: Change this to the correct usage
+        stop
+end if
+
+call get_command_argument(1, tmparg)
+read(tmparg, *) scalefactor
+call get_command_argument(2, tmparg)
+read(tmparg, *) numiter
+
+nargs = command_argument_count()
+i = 3
+
+do while (i .le. nargs)
+        call get_command_argument(i, tmparg)
+
+        select case (trim(tmparg))
+
+        case ("-r")
+                if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) re
+                        irrotational = .false.
+                end if
+                        
+
+        case ("-wbase")
+                if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) wbase
+                        i = i + 1
+                end if
+        case ("-bbase")
+                if (i .lt. nargs) then 
+                        call get_command_argument(i+1,tmparg)
+                        read(tmparg, *) bbase
+                        i = i + 1
+                end if
+        case ("-hbase")
+                if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) hbase
+                        i = i + 1
+                end if
+        end select
+        
+        i = i + 1
+        
+        end do
+
+!  if (command_argument_count() /= 2 .and. command_argument_count() /= 3) then ! `command_argument_count` is a Fortran function that returns the number of command line arguments
+!
+!     write(*,*) 'Usage: cfd <scale> <numiter> [reynolds]'
+!     stop
+!     ! Stops the program if the wrong number of CLI are supplied
+!  end if
+!
+!  call get_command_argument(1, tmparg)
+!  read(tmparg,*) scalefactor
+!  call get_command_argument(2, tmparg)
+!  read(tmparg,*) numiter
+!
+!  if (command_argument_count() == 3) then
+!
+!     irrotational = .false.
+!     call get_command_argument(3, tmparg)
+!     read(tmparg,*) re
+!        
+!  else
+!
+!     re = -1.0
+!     
+!  end if
+!
+ if (.not. checkerr) then
+    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', hole width = '', i3, '', rloc = '', i3, '', bloc = '', i3)') &
+          scalefactor, numiter, wbase, hbase, bbase
+ else
+    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', hole width = '', i3, '', rloc = '', i3, '', bloc = '', i3, &
+    '', tolerance = '', g11.4)') &
+          scalefactor, numiter, wbase, hbase, bbase
+ end if
+
+ if (irrotational) then
+       
+    write(*,*) 'Irrotational flow'
+       
+ else
+
+    write(*,fmt='('' Reynolds number = '', f6.3)') re
+       
+ end if
+
+!  Calculate b, h & w and m & n
+        
+  b = bbase*scalefactor 
+  h = hbase*scalefactor
+  w = wbase*scalefactor 
+  m = mbase*scalefactor
+  n = nbase*scalefactor
+
+  re = re / dble(scalefactor)
+
+!  Calculate local size
+
+  write(*,fmt='('' Running CFD on '', i4, '' x '', i4, &
+       &'' grid in serial '')') m, n
+
+!  Allocate arrays, including halos on psi and tmp
+
+  allocate(psi(0:m+1, 0:n+1))
+  allocate(zet(0:m+1, 0:n+1))
+
+  allocate(psitmp(0:m+1, 0:n+1))
+
+  if (.not. irrotational) then
+
+     allocate(zettmp(0:m+1, 0:n+1))
+
+  end if
+
+!  Zero the psi array
+
+  psi(:,:) = 0.0
+  zet(:,:) = 0.0
+
+!  Set the psi boundary condtions which are constant
+
+   call boundarypsi(psi, m, n, b, h, w)
+
+!  Compute normalisation factor for error
+
+   bnorm = sum(psi(:,:)**2)
+
+!  Do a boundary swap of psi
+
+   if (.not. irrotational) then
+
+!    Update the zeta boundary condtions which depend on psi
+
+     call boundaryzet(zet, psi, m, n)
+
+!    Update the normalisation
+
+     bnorm = bnorm + sum(zet(:,:)**2)
+
+  end if
+
+   bnorm = sqrt(bnorm)
+
+!  Begin iterative Jacobi loop
+
+   write(*,*)
+   write(*,*) 'Starting main loop ...'
+   write(*,*)
+
+   tstart = gettime()
+
+  do iter = 1, numiter
+
+!  Compute the new psi based on the old one
+
+     if (irrotational) then
+
+!  Call function with no vorticity
+
+        call jacobistep(psitmp, psi, m, n)
+
+     else
+
+!  Call function containing vorticity
+
+        call jacobistepvort(zettmp, psitmp, zet, psi, m, n, re)
+
+     end if
+
+!  Compute current error value if required
+     
+     if (checkerr .or. iter == numiter) then
+
+        error = deltasq(psitmp, psi, m, n)
+
+        if (.not. irrotational) then
+
+           error = error + deltasq(zettmp, zet, m, n)
+
+        end if
+
+        error = sqrt(error)
+        
+        error = error / bnorm
+
+     end if
+
+!  Quit early if we have reached required tolerance
+
+     if (checkerr) then
+        if (error .lt. tolerance) then
+           write(*,*) 'CONVERGED iteration ', iter, ': terminating'
+           exit
+        end if
+     end if
+
+!  Copy back
+
+     psi(1:m, 1:n) = psitmp(1:m, 1:n)
+
+     if (.not. irrotational) then
+
+        zet(1:m, 1:n) = zettmp(1:m, 1:n)
+
+     end if
+
+     if (.not. irrotational) then
+
+!    Update the zeta boundary condtions which depend on psi
+
+        call boundaryzet(zet, psi, m, n)
+        
+     end if
+
+!  End iterative Jacobi loop
+
+     if (mod(iter,printfreq) == 0) then
+
+        if (.not. checkerr) then
+           write(*,*) 'completed iteration ', iter
+        else
+           write(*,*) 'completed iteration ', iter, ', error = ', error
+        end if
+
+     end if
+
+  end do
+
+  if (iter .gt. numiter) iter = numiter
+
+  tstop = gettime()
+
+  ttot  = tstop-tstart
+  titer = ttot/dble(iter)
+
+  write(*,*) 
+  write(*,*) '... finished'
+  write(*,*)
+  write(*,fmt='('' After    '', i6, '' iterations, error is '', g11.4)') &
+        iter, error
+  write(*,fmt='('' Time for '', i6, '' iterations was '',&
+        &g11.4, '' seconds'')') iter, ttot
+  write(*,fmt='('' Each individual iteration took '', g11.4, '' seconds'')') &
+        titer
+  write(*,*)
+  write(*,*) 'Writing output file ...'
+
+!  Output results
+
+  call writedatafiles(psi, m, n, scalefactor)
+
+!  Output gnuplot file
+
+  call writeplotfile(m, n, w, b, h, re, scalefactor)
+
+! Finish
+
+  write(*,*) ' ... finished'
+  write(*,*)
+  write(*,*) 'CFD completed'
+  write(*,*)
+
+end program cfd
+
