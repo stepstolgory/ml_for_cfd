@@ -67,9 +67,9 @@ subroutine writedatafiles(psi, m, n, scale)
 end subroutine writedatafiles
 
 
-subroutine writeplotfile(m, n, w, b, h, re, scale)
+subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
 
-  integer :: m, n, w, b, h, scale
+  integer :: m, n, wr, wb, b, h, scale
   double precision :: re 
   integer, parameter :: iounit = 10
 
@@ -79,7 +79,7 @@ subroutine writeplotfile(m, n, w, b, h, re, scale)
   write(iounit,*) 'set key off'
   write(iounit,*) 'unset xtics'
   write(iounit,*) 'unset ytics'
-  write(iounit,fmt='('' set title "hole width = '',i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f4.1,'' " '')') w, h, b, re
+  write(iounit,fmt='('' set title "r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f4.1,'' " '')') wr, wb, h, b, re
 
   write(iounit,fmt='('' set xrange ['',i4,'':'',i4, '']'')') 1-scale, m+scale
   write(iounit,fmt='('' set yrange ['',i4,'':'',i4, '']'')') 1-scale, n+scale
@@ -87,7 +87,7 @@ subroutine writeplotfile(m, n, w, b, h, re, scale)
   write(iounit,fmt='('' plot "colourmap.dat" w rgbimage, "velocity.dat" u 1:2:&
        &('',i2,''*0.75*$3/sqrt($3**2+$4**2)):&
        &('',i2,''*0.75*$4/sqrt($3**2+$4**2)) &
-       &with vectors  lc rgb "#000000"'')') scale, scale
+       &with vectors  lc rgb "#ffffff"'')') scale, scale
 
   close(unit=iounit)
 

@@ -4,9 +4,9 @@ module boundary
 
 contains
 
-subroutine boundarypsi(psi, m, n, b, h, w)
+subroutine boundarypsi(psi, m, n, b, h, wr, wb)
 
-  integer :: m, n, b, h, w
+  integer :: m, n, b, h, wr, wb
   
   double precision, dimension(0:m+1, 0:n+1) :: psi
 
@@ -14,25 +14,25 @@ subroutine boundarypsi(psi, m, n, b, h, w)
 
 !  Set the boundary conditions on the bottom edge
 
-  do i = b+1, b+w-1
+  do i = b+1, b+wb-1
   psi(i, 0) = float(i-b) ! Using (x,y) indexing format for array where y starts at 0 at the bottom
   end do
 
-  do i = b+w, m
-     psi(i, 0) = float(w)
+  do i = b+wb, m
+     psi(i, 0) = float(wb)
   end do
 
   !  Set the boundary conditions on the right hand side
 
   do j = 1, h
 
-     psi(m+1,j) = float(w)
+     psi(m+1,j) = float(wr)
      
   end do
 
-  do j = h+1, h+w-1
+  do j = h+1, h+wr-1
 
-     psi(m+1,j) = float(w-j+h)
+     psi(m+1,j) = float(wr-j+h)
 
   end do
 

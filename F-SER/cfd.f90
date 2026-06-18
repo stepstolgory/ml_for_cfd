@@ -39,17 +39,20 @@ program cfd
   
 !  Basic sizes of simulation
 
-  integer  :: bbase = 10
-  integer  :: hbase = 15
-  integer  :: wbase = 5
-  integer  :: mbase = 32
+  integer  :: bbase = 10 ! distance of bottom home from left boundary
+  integer  :: hbase = 15 ! distance of right hole from bottom boundary
+
+  integer  :: wrbase = 5 ! width of hole on right side
+  integer  :: wbbase = 5 ! width of hole on bottom
+
+  integer  :: mbase = 32 
   integer  :: nbase = 32
 
   logical :: irrotational = .true., checkerr = .false.
 
 !  Some auxiliary parameters and variables
 
-  integer :: m, n, b, h, w
+  integer :: m, n, b, h, wr, wb
   integer :: iter
 
   double precision :: tstart, tstop, ttot, titer, modvsq, hue
@@ -62,7 +65,7 @@ program cfd
 
 !  Read in parameters
 if (command_argument_count() .lt. 2) then 
-        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wbase width of holes] [-hbase location of right hole] [-bbase &
+        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
         location of bottom hole]' ! TODO: Change this to the correct usage
         stop
 end if
@@ -88,10 +91,16 @@ do while (i .le. nargs)
                 end if
                         
 
-        case ("-wbase")
+        case ("-wrbase")
                 if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
-                        read(tmparg, *) wbase
+                        read(tmparg, *) wrbase
+                        i = i + 1
+                end if
+        case ("-wbbase")
+                if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) wbbase
                         i = i + 1
                 end if
         case ("-bbase")
@@ -113,36 +122,36 @@ do while (i .le. nargs)
         end do
 
 !  if (command_argument_count() /= 2 .and. command_argument_count() /= 3) then ! `command_argument_count` is a Fortran function that returns the number of command line arguments
-!
+
 !     write(*,*) 'Usage: cfd <scale> <numiter> [reynolds]'
 !     stop
 !     ! Stops the program if the wrong number of CLI are supplied
 !  end if
-!
+
 !  call get_command_argument(1, tmparg)
 !  read(tmparg,*) scalefactor
 !  call get_command_argument(2, tmparg)
 !  read(tmparg,*) numiter
-!
+
 !  if (command_argument_count() == 3) then
-!
+
 !     irrotational = .false.
 !     call get_command_argument(3, tmparg)
 !     read(tmparg,*) re
-!        
+       
 !  else
-!
+
 !     re = -1.0
-!     
+    
 !  end if
-!
+
  if (.not. checkerr) then
-    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', hole width = '', i3, '', rloc = '', i3, '', bloc = '', i3)') &
-          scalefactor, numiter, wbase, hbase, bbase
+    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3)') &
+          scalefactor, numiter, wrbase, wbbase, hbase, bbase
  else
-    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', hole width = '', i3, '', rloc = '', i3, '', bloc = '', i3, &
+    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3, &
     '', tolerance = '', g11.4)') &
-          scalefactor, numiter, wbase, hbase, bbase
+          scalefactor, numiter, wrbase, wbbase, hbase, bbase
  end if
 
  if (irrotational) then
@@ -155,11 +164,12 @@ do while (i .le. nargs)
        
  end if
 
-!  Calculate b, h & w and m & n
+!  Calculate b, h, wr & wb and m & n
         
   b = bbase*scalefactor 
   h = hbase*scalefactor
-  w = wbase*scalefactor 
+  wr = wrbase*scalefactor 
+  wb = wbbase*scalefactor 
   m = mbase*scalefactor
   n = nbase*scalefactor
 
@@ -190,7 +200,7 @@ do while (i .le. nargs)
 
 !  Set the psi boundary condtions which are constant
 
-   call boundarypsi(psi, m, n, b, h, w)
+   call boundarypsi(psi, m, n, b, h, wr, wb)
 
 !  Compute normalisation factor for error
 
@@ -322,7 +332,7 @@ do while (i .le. nargs)
 
 !  Output gnuplot file
 
-  call writeplotfile(m, n, w, b, h, re, scalefactor)
+  call writeplotfile(m, n, wr, wb, b, h, re, scalefactor)
 
 ! Finish
 
