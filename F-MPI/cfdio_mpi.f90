@@ -33,8 +33,8 @@ subroutine writedatafiles(psi, m, n, scale, comm)
   do i = 1, m
      do j = 1, n
 
-        vel(1,i,j) =   (psi(i,j+1)-psi(i,j-1)) / 2.0
-        vel(2,i,j) = - (psi(i+1,j)-psi(i-1,j)) / 2.0
+        vel(1,i,j) =   (psi(i,j+1)-psi(i,j-1)) / 2.0_wp
+        vel(2,i,j) = - (psi(i+1,j)-psi(i-1,j)) / 2.0_wp
 
         modvsq = vel(1,i,j)**2 + vel(2,i,j)**2
         hue = modvsq**0.4
