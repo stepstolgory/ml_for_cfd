@@ -161,6 +161,13 @@ do while (i .le. nargs)
   call mpi_bcast(numiter,      1, MPI_INTEGER, 0, comm, ierr)
   call mpi_bcast(re, 1,  MPI_DOUBLE_PRECISION, 0, comm, ierr)
   call mpi_bcast(irrotational, 1, MPI_LOGICAL, 0, comm, ierr)
+  
+  ! Need to broadcast the other runtime parameters
+
+  call mpi_bcast(wrbase, 1, MPI_INTEGER, 0, comm, ierr)
+  call mpi_bcast(wbbase, 1, MPI_INTEGER, 0, comm, ierr)
+  call mpi_bcast(hbase,  1, MPI_INTEGER, 0, comm, ierr)
+  call mpi_bcast(bbase,  1, MPI_INTEGER, 0, comm, ierr)
 
 !  Calculate b, h & w and m & n
 
