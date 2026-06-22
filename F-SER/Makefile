@@ -4,25 +4,24 @@ FC=	gfortran
 FFLAGS=	-g
 LFLAGS=
 
-EXE=	cfd
+BUILDDIR= build
+
+EXE=	$(BUILDDIR)/cfd.exe
 
 SRC= \
-	boundary.f90 \
-	cfd.f90 \
-	cfdio.f90 \
-	jacobi.f90
+	boundary_ser.f90 \
+	cfd_ser.f90 \
+	cfdio_ser.f90 \
+	jacobi_ser.f90
 
 #
 # No need to edit below this line
 #
 
-.SUFFIXES:
-.SUFFIXES: .f90 .o
+OBJ=	$(addprefix $(BUILDDIR)/, $(SRC:.f90=.o))
 
-OBJ=	$(SRC:.f90=.o)
-
-.f90.o:
-	$(FC) $(FFLAGS) -c $<
+$(BUILDDIR)/%.o: %.f90 | $(BUILDDIR)
+	$(FC) $(FFLAGS) -J$(BUILDDIR) -I$(BUILDDIR) -c $< -o $@
 
 all:	$(EXE)
 
@@ -31,10 +30,13 @@ $(EXE):	$(OBJ)
 
 $(OBJ):	$(MF)
 
-cfd.o:	boundary.o jacobi.o cfdio.o
+$(BUILDDIR):
+	mkdir -p $(BUILDDIR)
+
+$(BUILDDIR)/cfd_ser.o:	$(BUILDDIR)/boundary_ser.o $(BUILDDIR)/jacobi_ser.o $(BUILDDIR)/cfdio_ser.o
 
 tar:
 	tar cvf cfd.tar $(MF) $(INC) $(SRC)
 
 clean:
-	rm -f $(OBJ) $(EXE) *.mod velocity.dat colourmap.dat cfd.plt core
+	rm -f $(OBJ) $(EXE) $(BUILDDIR)/*.mod velocity_ser.dat colourmap_ser.dat cfd_ser.plt core

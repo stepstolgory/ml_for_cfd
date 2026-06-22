@@ -7,12 +7,12 @@ contains
 subroutine boundarypsi(psi, m, n, b, h, wr, wb)
 
   integer :: m, n, b, h, wr, wb
-  integer :: max_width
+  integer :: maxWidth
   double precision, dimension(0:m+1, 0:n+1) :: psi
 
   integer :: i, j
 
-  max_width = max(wr, wb)
+  maxWidth = max(wr, wb)
 !  Set the boundary conditions on the bottom edge
 
   do i = b+1, b+wb-1
@@ -20,15 +20,15 @@ subroutine boundarypsi(psi, m, n, b, h, wr, wb)
   end do
 
   do i = b+wb, m
-     psi(i, 0) = float(max_width)
+     psi(i, 0) = float(maxWidth)
   end do
 
   !  Set the boundary conditions on the right hand side
 
   do j = 1, h
 
-     psi(m+1,j) = float(max_width)
-     
+     psi(m+1,j) = float(maxWidth)
+
   end do
 
   do j = h+1, h+wr-1
@@ -42,7 +42,7 @@ end subroutine boundarypsi
 subroutine boundaryzet(zet, psi, m, n)
 
   integer :: m, n
-  
+
   double precision, dimension(0:m+1, 0:n+1) :: zet, psi
 
   integer :: i, j

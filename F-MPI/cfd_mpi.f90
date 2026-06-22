@@ -9,7 +9,7 @@ program cfd
   implicit none
 
 ! Output frequency
-  
+
   integer, parameter :: printfreq = 1000
 
 ! Variables associated with convergence
@@ -29,24 +29,30 @@ program cfd
 
   integer :: scalefactor,  numiter
 
-  double precision :: re  ! re = 3.7 seems to be stability limit with Jacobi
+  double precision :: re = -1.0  ! re = 3.7 seems to be stability limit with Jacobi
+
+! Command-line parsing variables
+  integer :: nargs, i
 
   integer, parameter :: maxline = 32
   character(len=maxline) :: tmparg
 
 !  Basic sizes of simulation
 
-  integer, parameter :: bbase = 10
-  integer, parameter :: hbase = 15
-  integer, parameter :: wbase =  5
-  integer, parameter :: mbase = 32
-  integer, parameter :: nbase = 32
+  integer  :: bbase = 10 ! distance of bottom home from left boundary
+  integer  :: hbase = 15 ! distance of right hole from bottom boundary
+
+  integer  :: wrbase = 5 ! width of hole on right side
+  integer  :: wbbase = 5 ! width of hole on bottom
+
+  integer :: mbase = 32
+  integer :: nbase = 32
 
   logical :: irrotational = .true., checkerr = .false.
 
 !  Some auxiliary parameters and variables
 
-  integer :: m, n, ln, b, h, w
+  integer :: m, n, ln, b, h, wr, wb
   integer :: iter
 
   double precision :: tstart, tstop, ttot, titer, modvsq, hue
@@ -70,32 +76,64 @@ program cfd
 
 !  Read in parameters
 
-  if (command_argument_count() /= 2 .and. command_argument_count() /= 3) then
+   if (command_argument_count() .lt. 2) then
+        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
+        location of bottom hole]'
+        stop
+   end if
 
-     if (rank == 0) write(*,*) 'Usage: cfd <scale> <numiter> [reynolds]'
-     call mpi_finalize(ierr)
-     stop
+   if (rank == 0) then
 
-  end if
+      call get_command_argument(1, tmparg)
+      read(tmparg,*) scalefactor
+      call get_command_argument(2, tmparg)
+      read(tmparg,*) numiter
 
-  if (rank == 0) then 
+      nargs = command_argument_count()
+      i = 3
 
-     call get_command_argument(1, tmparg)
-     read(tmparg,*) scalefactor
-     call get_command_argument(2, tmparg)
-     read(tmparg,*) numiter
+do while (i .le. nargs)
+        call get_command_argument(i, tmparg)
 
-     if (command_argument_count() == 3) then
+        select case (trim(tmparg))
 
-        irrotational = .false.
-        call get_command_argument(3, tmparg)
-        read(tmparg,*) re
-        
-     else
+        case ("-r")
+                if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) re
+                        irrotational = .false.
+                end if
 
-        re = -1.0
 
-     end if
+        case ("-wrbase")
+                if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) wrbase
+                        i = i + 1
+                end if
+        case ("-wbbase")
+                if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) wbbase
+                        i = i + 1
+                end if
+        case ("-bbase")
+                if (i .lt. nargs) then
+                        call get_command_argument(i+1,tmparg)
+                        read(tmparg, *) bbase
+                        i = i + 1
+                end if
+        case ("-hbase")
+                if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) hbase
+                        i = i + 1
+                end if
+        end select
+
+        i = i + 1
+
+        end do
 
      if (.not. checkerr) then
         write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6)') &
@@ -106,29 +144,30 @@ program cfd
      end if
 
      if (irrotational) then
-        
+
         write(*,*) 'Irrotational flow'
-        
+
      else
 
         write(*,fmt='('' Reynolds number = '', f6.3)') re
-        
+
      end if
 
   end if
 
 !  Broadcast runtime parameters to all the other processors
-  
+
   call mpi_bcast(scalefactor,  1, MPI_INTEGER, 0, comm, ierr)
   call mpi_bcast(numiter,      1, MPI_INTEGER, 0, comm, ierr)
   call mpi_bcast(re, 1,  MPI_DOUBLE_PRECISION, 0, comm, ierr)
   call mpi_bcast(irrotational, 1, MPI_LOGICAL, 0, comm, ierr)
 
 !  Calculate b, h & w and m & n
-        
-  b = bbase*scalefactor 
+
+  b = bbase*scalefactor
   h = hbase*scalefactor
-  w = wbase*scalefactor 
+  wr = wrbase*scalefactor
+  wb = wbbase*scalefactor
   m = mbase*scalefactor
   n = nbase*scalefactor
 
@@ -175,7 +214,7 @@ program cfd
 
 !  Set the psi boundary condtions which are constant
 
-   call boundarypsi(psi, m, ln, b, h, w, comm)
+   call boundarypsi(psi, m, ln, b, h, wr, wb, comm)
 
 !  Compute normalisation factor for error
 
@@ -213,7 +252,7 @@ program cfd
      write(*,*) 'Starting main loop ...'
      write(*,*)
   end if
-     
+
 !  Barriers purely to get consistent timing - not needed for correctness
 
   call mpi_barrier(comm, ierr)
@@ -239,7 +278,7 @@ program cfd
      end if
 
 !  Compute current error value if required
-     
+
      if (checkerr .or. iter == numiter) then
 
         localerror = deltasq(psitmp, psi, m, ln)
@@ -254,7 +293,7 @@ program cfd
                            MPI_SUM, MPI_COMM_WORLD, ierr)
 
         error = sqrt(error)
-        
+
         error = error / bnorm
 
      end if
@@ -290,7 +329,7 @@ program cfd
 !    Update the zeta boundary condtions which depend on psi
 
         call boundaryzet(zet, psi, m, ln, comm)
-        
+
      end if
 
 !  End iterative Jacobi loop
@@ -321,7 +360,7 @@ program cfd
 
   if (rank == 0) then
 
-     write(*,*) 
+     write(*,*)
      write(*,*) '... finished'
      write(*,*)
      write(*,fmt='('' After    '', i6, '' iterations, error is '', g11.4)') &
@@ -343,7 +382,7 @@ program cfd
 
   if (rank == 0) then
 
-     call writeplotfile(m, n, scalefactor)
+     call writeplotfile(m, n, wr, wb, b, h, re, scalefactor)
 
   end if
 
@@ -359,4 +398,3 @@ program cfd
   end if
 
 end program cfd
-

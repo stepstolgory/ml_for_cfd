@@ -18,7 +18,7 @@ end subroutine jacobistep
 subroutine jacobistepvort(zetnew, psinew, zet, psi, m, n, re)
 
   integer :: m, n
-  double precision :: re 
+  double precision :: re
   double precision, dimension(0:m+1, 0:n+1) :: zetnew, zet, psinew, psi
 
   psinew(1:m, 1:n) = 0.25d0*(psi(2:m+1, 1:n) + psi(0:m-1, 1:n) + &
@@ -46,6 +46,3 @@ double precision function deltasq(new, old, m, n)
 end function deltasq
 
 end module jacobi
-                                    
-
-

@@ -7,7 +7,7 @@ program cfd
   implicit none
 
 ! Output frequency
-  
+
   integer, parameter :: printfreq = 1000
 
 ! Variables associated with convergence
@@ -33,10 +33,10 @@ program cfd
 ! Command-line parsing variables
 
   integer :: nargs, i
-  
+
   integer, parameter :: maxline = 32
   character(len=maxline) :: tmparg
-  
+
 !  Basic sizes of simulation
 
   integer  :: bbase = 10 ! distance of bottom home from left boundary
@@ -45,7 +45,7 @@ program cfd
   integer  :: wrbase = 5 ! width of hole on right side
   integer  :: wbbase = 5 ! width of hole on bottom
 
-  integer  :: mbase = 32 
+  integer  :: mbase = 32
   integer  :: nbase = 32
 
   logical :: irrotational = .true., checkerr = .false.
@@ -64,9 +64,9 @@ program cfd
 !  Parallel initialisation
 
 !  Read in parameters
-if (command_argument_count() .lt. 2) then 
+if (command_argument_count() .lt. 2) then
         write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole]' ! TODO: Change this to the correct usage
+        location of bottom hole]'
         stop
 end if
 
@@ -89,7 +89,7 @@ do while (i .le. nargs)
                         read(tmparg, *) re
                         irrotational = .false.
                 end if
-                        
+
 
         case ("-wrbase")
                 if (i .lt. nargs) then
@@ -104,7 +104,7 @@ do while (i .le. nargs)
                         i = i + 1
                 end if
         case ("-bbase")
-                if (i .lt. nargs) then 
+                if (i .lt. nargs) then
                         call get_command_argument(i+1,tmparg)
                         read(tmparg, *) bbase
                         i = i + 1
@@ -116,34 +116,10 @@ do while (i .le. nargs)
                         i = i + 1
                 end if
         end select
-        
+
         i = i + 1
-        
+
         end do
-
-!  if (command_argument_count() /= 2 .and. command_argument_count() /= 3) then ! `command_argument_count` is a Fortran function that returns the number of command line arguments
-
-!     write(*,*) 'Usage: cfd <scale> <numiter> [reynolds]'
-!     stop
-!     ! Stops the program if the wrong number of CLI are supplied
-!  end if
-
-!  call get_command_argument(1, tmparg)
-!  read(tmparg,*) scalefactor
-!  call get_command_argument(2, tmparg)
-!  read(tmparg,*) numiter
-
-!  if (command_argument_count() == 3) then
-
-!     irrotational = .false.
-!     call get_command_argument(3, tmparg)
-!     read(tmparg,*) re
-       
-!  else
-
-!     re = -1.0
-    
-!  end if
 
  if (.not. checkerr) then
     write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3)') &
@@ -155,21 +131,21 @@ do while (i .le. nargs)
  end if
 
  if (irrotational) then
-       
+
     write(*,*) 'Irrotational flow'
-       
+
  else
 
     write(*,fmt='('' Reynolds number = '', f6.3)') re
-       
+
  end if
 
 !  Calculate b, h, wr & wb and m & n
-        
-  b = bbase*scalefactor 
+
+  b = bbase*scalefactor
   h = hbase*scalefactor
-  wr = wrbase*scalefactor 
-  wb = wbbase*scalefactor 
+  wr = wrbase*scalefactor
+  wb = wbbase*scalefactor
   m = mbase*scalefactor
   n = nbase*scalefactor
 
@@ -249,7 +225,7 @@ do while (i .le. nargs)
      end if
 
 !  Compute current error value if required
-     
+
      if (checkerr .or. iter == numiter) then
 
         error = deltasq(psitmp, psi, m, n)
@@ -261,7 +237,7 @@ do while (i .le. nargs)
         end if
 
         error = sqrt(error)
-        
+
         error = error / bnorm
 
      end if
@@ -290,7 +266,7 @@ do while (i .le. nargs)
 !    Update the zeta boundary condtions which depend on psi
 
         call boundaryzet(zet, psi, m, n)
-        
+
      end if
 
 !  End iterative Jacobi loop
@@ -314,7 +290,7 @@ do while (i .le. nargs)
   ttot  = tstop-tstart
   titer = ttot/dble(iter)
 
-  write(*,*) 
+  write(*,*)
   write(*,*) '... finished'
   write(*,*)
   write(*,fmt='('' After    '', i6, '' iterations, error is '', g11.4)') &
@@ -342,4 +318,3 @@ do while (i .le. nargs)
   write(*,*)
 
 end program cfd
-

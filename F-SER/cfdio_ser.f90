@@ -13,7 +13,7 @@ subroutine writedatafiles(psi, m, n, scale)
   integer, allocatable :: rgb(:,:,:)
 
   double precision :: modvsq, hue
-  integer :: i, j, k
+  integer :: i, j
 
   integer, parameter :: iounitvel = 10, iounitcol = 11
 
@@ -38,8 +38,8 @@ subroutine writedatafiles(psi, m, n, scale)
 
 !  Write out
 
-  open(unit=iounitcol, file='colourmap.dat', form='formatted')
-  open(unit=iounitvel, file='velocity.dat',  form='formatted')
+  open(unit=iounitcol, file='colourmap_ser.dat', form='formatted')
+  open(unit=iounitvel, file='velocity_ser.dat',  form='formatted')
 
   do j = 1, n
      do i = 1, m
@@ -50,14 +50,14 @@ subroutine writedatafiles(psi, m, n, scale)
               i, j, rgb(1,i,j), rgb(2,i,j), rgb(3,i,j)
 
 !  Only write velocity vectors every "scale" points
-           
+
         if (mod(i-1,scale) == (scale-1)/2 .and. &
             mod(j-1,scale) == (scale-1)/2         ) then
 
            write(iounitvel,fmt='(i4,1x,i4,1x,g12.5,1x,g12.5)') &
                  i, j, vel(1,i,j), vel(2,i,j)
         end if
-        
+
      end do
   end do
 
@@ -70,21 +70,21 @@ end subroutine writedatafiles
 subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
 
   integer :: m, n, wr, wb, b, h, scale
-  double precision :: re 
+  double precision :: re
   integer, parameter :: iounit = 10
 
-  open(unit=iounit, file='cfd.plt', form='formatted')
+  open(unit=iounit, file='cfd_ser.plt', form='formatted')
 
   write(iounit,*) 'set size square'
   write(iounit,*) 'set key off'
   write(iounit,*) 'unset xtics'
   write(iounit,*) 'unset ytics'
-  write(iounit,fmt='('' set title "r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f4.1,'' " '')') wr, wb, h, b, re
+  write(iounit,fmt='('' set title "r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f5.2,'' " '')') wr, wb, h, b, re
 
   write(iounit,fmt='('' set xrange ['',i4,'':'',i4, '']'')') 1-scale, m+scale
   write(iounit,fmt='('' set yrange ['',i4,'':'',i4, '']'')') 1-scale, n+scale
 
-  write(iounit,fmt='('' plot "colourmap.dat" w rgbimage, "velocity.dat" u 1:2:&
+  write(iounit,fmt='('' plot "colourmap_ser.dat" w rgbimage, "velocity_ser.dat" u 1:2:&
        &('',i2,''*0.75*$3/sqrt($3**2+$4**2)):&
        &('',i2,''*0.75*$4/sqrt($3**2+$4**2)) &
        &with vectors  lc rgb "#ffffff"'')') scale, scale
@@ -125,7 +125,7 @@ double precision function colfunc(x)
   end if
 
   colfunc = val
-      
+
 end function colfunc
 
 double precision function gettime()

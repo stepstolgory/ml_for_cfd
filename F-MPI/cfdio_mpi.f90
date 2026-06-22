@@ -47,8 +47,8 @@ subroutine writedatafiles(psi, m, n, scale, comm)
 
   if (rank == 0) then
 
-     open(unit=iounitcol, file='colourmap.dat', form='formatted')
-     open(unit=iounitvel, file='velocity.dat',  form='formatted')
+     open(unit=iounitcol, file='colourmap_mpi.dat', form='formatted')
+     open(unit=iounitvel, file='velocity_mpi.dat',  form='formatted')
 
      do irank = 0, size-1
 
@@ -85,7 +85,7 @@ subroutine writedatafiles(psi, m, n, scale, comm)
                  write(iounitvel,fmt='(i4,1x,i4,1x,g12.5,1x,g12.5)') &
                        ix, iy, vel(1,i,j), vel(2,i,j)
               end if
-             
+
            end do
         end do
      end do
@@ -103,25 +103,27 @@ subroutine writedatafiles(psi, m, n, scale, comm)
 end subroutine writedatafiles
 
 
-subroutine writeplotfile(m, n, scale)
+subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
 
-  integer :: m, n, scale
+  integer :: m, n, wr, wb, b, h, scale
+  double precision :: re
   integer, parameter :: iounit = 10
 
-  open(unit=iounit, file='cfd.plt', form='formatted')
+  open(unit=iounit, file='cfd_mpi.plt', form='formatted')
 
   write(iounit,*) 'set size square'
   write(iounit,*) 'set key off'
   write(iounit,*) 'unset xtics'
   write(iounit,*) 'unset ytics'
+  write(iounit,fmt='('' set title "r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f5.2,'' " '')') wr, wb, h, b, re
 
   write(iounit,fmt='('' set xrange ['',i4,'':'',i4, '']'')') 1-scale, m+scale
   write(iounit,fmt='('' set yrange ['',i4,'':'',i4, '']'')') 1-scale, n+scale
 
-  write(iounit,fmt='('' plot "colourmap.dat" w rgbimage, "velocity.dat" u 1:2:&
+  write(iounit,fmt='('' plot "colourmap_mpi.dat" w rgbimage, "velocity_mpi.dat" u 1:2:&
        &('',i2,''*0.75*$3/sqrt($3**2+$4**2)):&
        &('',i2,''*0.75*$4/sqrt($3**2+$4**2)) &
-       &with vectors  lc rgb "#7F7F7F"'')') scale, scale
+       &with vectors  lc rgb "#ffffff"'')') scale, scale
 
   close(unit=iounit)
 
@@ -159,7 +161,7 @@ double precision function colfunc(x)
   end if
 
   colfunc = val
-      
+
 end function colfunc
 
 end module cfdio
