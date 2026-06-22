@@ -1,5 +1,6 @@
 module boundary
-
+  
+  use precision
   use mpi
 
   implicit none
@@ -10,7 +11,7 @@ subroutine boundarypsi(psi, m, n, b, h, wr, wb, comm)
 
   integer :: m, n, b, h, wr, wb, comm
 
-  double precision, dimension(0:m+1, 0:n+1) :: psi
+  real(wp), dimension(0:m+1, 0:n+1) :: psi
 
   integer, dimension(MPI_STATUS_SIZE) :: status
 
@@ -64,7 +65,7 @@ subroutine boundaryzet(zet, psi, m, n, comm)
 
   integer :: m, n, comm
 
-  double precision, dimension(0:m+1, 0:n+1) :: zet, psi
+  real(wp), dimension(0:m+1, 0:n+1) :: zet, psi
 
   integer, dimension(MPI_STATUS_SIZE) :: status
 
@@ -104,7 +105,7 @@ subroutine haloswap(x, m, n, comm)
 
   integer :: m, n, comm, rank, uprank, dnrank, size, ierr
 
-  double precision :: x(0:m+1, 0:n+1)
+  real(wp) :: x(0:m+1, 0:n+1)
 
   integer, parameter :: tag = 1
 

@@ -1,4 +1,6 @@
 module boundary
+  
+  use precision
 
   implicit none
 
@@ -8,7 +10,7 @@ subroutine boundarypsi(psi, m, n, b, h, wr, wb)
 
   integer :: m, n, b, h, wr, wb
   integer :: maxWidth
-  double precision, dimension(0:m+1, 0:n+1) :: psi
+  real(wp), dimension(0:m+1, 0:n+1) :: psi
 
   integer :: i, j
 
@@ -43,7 +45,7 @@ subroutine boundaryzet(zet, psi, m, n)
 
   integer :: m, n
 
-  double precision, dimension(0:m+1, 0:n+1) :: zet, psi
+  real(wp), dimension(0:m+1, 0:n+1) :: zet, psi
 
   integer :: i, j
 

@@ -1,7 +1,12 @@
 MF=	Makefile
-
+MAKEFLAGS += --no-builtin-rules
+.SUFFIXES:
 FC=	gfortran
-FFLAGS=	-g
+# default build is double; "make PREC=single" builds single
+ifeq ($(PREC),single)
+  PPFLAGS= -DSINGLE
+endif
+FFLAGS=	-g -cpp $(PPFLAGS)
 LFLAGS=
 
 BUILDDIR= build
@@ -9,6 +14,7 @@ BUILDDIR= build
 EXE=	$(BUILDDIR)/cfd.exe
 
 SRC= \
+	precision_ser.f90 \
 	boundary_ser.f90 \
 	cfd_ser.f90 \
 	cfdio_ser.f90 \
@@ -33,6 +39,7 @@ $(OBJ):	$(MF)
 $(BUILDDIR):
 	mkdir -p $(BUILDDIR)
 
+$(BUILDDIR)/boundary_ser.o $(BUILDDIR)/jacobi_ser.o $(BUILDDIR)/cfdio_ser.o $(BUILDDIR)/cfd_ser.o: $(BUILDDIR)/precision_ser.o
 $(BUILDDIR)/cfd_ser.o:	$(BUILDDIR)/boundary_ser.o $(BUILDDIR)/jacobi_ser.o $(BUILDDIR)/cfdio_ser.o
 
 tar:

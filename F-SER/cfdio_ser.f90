@@ -1,5 +1,7 @@
 module cfdio
 
+  use precision
+
   implicit none
 
 contains
@@ -7,12 +9,12 @@ contains
 subroutine writedatafiles(psi, m, n, scale)
 
   integer :: m, n, scale
-  double precision ::  psi(0:m+1, 0:n+1)
+  real(wp) ::  psi(0:m+1, 0:n+1)
 
-  double precision, allocatable :: vel(:,:,:)
+  real(wp), allocatable :: vel(:,:,:)
   integer, allocatable :: rgb(:,:,:)
 
-  double precision :: modvsq, hue
+  real(wp) :: modvsq, hue
   integer :: i, j
 
   integer, parameter :: iounitvel = 10, iounitcol = 11
@@ -54,7 +56,7 @@ subroutine writedatafiles(psi, m, n, scale)
         if (mod(i-1,scale) == (scale-1)/2 .and. &
             mod(j-1,scale) == (scale-1)/2         ) then
 
-           write(iounitvel,fmt='(i4,1x,i4,1x,g12.5,1x,g12.5)') &
+           write(iounitvel,fmt='(i4,1x,i4,1x,g15.8,1x,g15.8)') &
                  i, j, vel(1,i,j), vel(2,i,j)
         end if
 
@@ -70,7 +72,7 @@ end subroutine writedatafiles
 subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
 
   integer :: m, n, wr, wb, b, h, scale
-  double precision :: re
+  real(wp) :: re
   integer, parameter :: iounit = 10
 
   open(unit=iounit, file='cfd_ser.plt', form='formatted')
@@ -79,7 +81,7 @@ subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
   write(iounit,*) 'set key off'
   write(iounit,*) 'unset xtics'
   write(iounit,*) 'unset ytics'
-  write(iounit,fmt='('' set title "r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f5.2,'' " '')') wr, wb, h, b, re
+ write(iounit,fmt='('' set title "r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f5.2,''\n '', i2, '' bit precision. " '')') wr, wb, h, b, re, wp*8
 
   write(iounit,fmt='('' set xrange ['',i4,'':'',i4, '']'')') 1-scale, m+scale
   write(iounit,fmt='('' set yrange ['',i4,'':'',i4, '']'')') 1-scale, n+scale
@@ -96,7 +98,7 @@ end subroutine writeplotfile
 
 subroutine hue2rgb(hue, r, g, b)
 
-  double precision :: hue
+  real(wp) :: hue
 
   integer :: r, g, b
   integer, parameter :: rgbmax = 255
@@ -108,11 +110,11 @@ subroutine hue2rgb(hue, r, g, b)
 end subroutine hue2rgb
 
 
-double precision function colfunc(x)
+real(wp) function colfunc(x)
 
-  double precision :: x, absx, val
+  real(wp) :: x, absx, val
 
-  double precision, parameter :: x1 = 0.2, x2 = 0.5
+  real(wp), parameter :: x1 = 0.2, x2 = 0.5
 
   absx = abs(x)
 

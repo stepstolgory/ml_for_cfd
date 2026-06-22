@@ -3,7 +3,8 @@ program cfd
   use boundary
   use jacobi
   use cfdio
-
+  use precision
+  
   implicit none
 
 ! Output frequency
@@ -12,22 +13,22 @@ program cfd
 
 ! Variables associated with convergence
 
-  double precision :: error, bnorm
+  real(wp) :: error, bnorm
 
 ! Set tolerance for convergence; zero or negative means do not check
 
-  double precision, parameter :: tolerance = 0.0d0
+  real(wp), parameter :: tolerance = 0.0_wp
 
 ! Main arrays
 
-  double precision, allocatable ::  psi(:,:), zet(:,:)
-  double precision, allocatable ::  psitmp(:,:), zettmp(:,:)
-
+  real(wp), allocatable ::  psi(:,:), zet(:,:)
+  real(wp), allocatable ::  psitmp(:,:), zettmp(:,:)
+ 
 ! Command-line arguments
 
   integer :: scalefactor,  numiter
 
-  double precision :: re  =  -1.0 ! re = 3.7 seems to be stability limit with Jacobi
+  real(wp) :: re  =  -1.0 ! re = 3.7 seems to be stability limit with Jacobi
 
 
 ! Command-line parsing variables
@@ -83,39 +84,37 @@ do while (i .le. nargs)
 
         select case (trim(tmparg))
 
-        case ("-r")
-                if (i .lt. nargs) then
+            case ("-r")
+               if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) re
                         irrotational = .false.
-                end if
-
-
-        case ("-wrbase")
-                if (i .lt. nargs) then
+               end if
+            case ("-wrbase")
+               if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) wrbase
                         i = i + 1
-                end if
-        case ("-wbbase")
-                if (i .lt. nargs) then
+               end if
+            case ("-wbbase")
+               if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) wbbase
                         i = i + 1
-                end if
-        case ("-bbase")
-                if (i .lt. nargs) then
+               end if
+            case ("-bbase")
+               if (i .lt. nargs) then
                         call get_command_argument(i+1,tmparg)
                         read(tmparg, *) bbase
                         i = i + 1
-                end if
-        case ("-hbase")
-                if (i .lt. nargs) then
+               end if
+            case ("-hbase")
+               if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) hbase
                         i = i + 1
-                end if
-        end select
+               end if
+         end select
 
         i = i + 1
 
@@ -154,7 +153,7 @@ do while (i .le. nargs)
 !  Calculate local size
 
   write(*,fmt='('' Running CFD on '', i4, '' x '', i4, &
-       &'' grid in serial '')') m, n
+       &'' grid in serial and '', i2, '' bit precision.'')') m, n, wp*8
 
 !  Allocate arrays, including halos on psi and tmp
 

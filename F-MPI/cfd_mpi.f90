@@ -2,6 +2,7 @@ program cfd
 
   use mpi
 
+  use precision
   use boundary
   use jacobi
   use cfdio
@@ -14,22 +15,22 @@ program cfd
 
 ! Variables associated with convergence
 
-  double precision :: localerror, error, localbnorm, bnorm
+  real(wp) :: localerror, error, localbnorm, bnorm
 
 ! Set tolerance for convergence; zero or negative means do not check
 
-  double precision, parameter :: tolerance = 0.0d0
+  real(wp), parameter :: tolerance = 0.0_wp
 
 ! Main arrays
 
-  double precision, allocatable ::  psi(:,:), zet(:,:)
-  double precision, allocatable ::  psitmp(:,:), zettmp(:,:)
+  real(wp), allocatable ::  psi(:,:), zet(:,:)
+  real(wp), allocatable ::  psitmp(:,:), zettmp(:,:)
 
 ! Command-line arguments
 
   integer :: scalefactor,  numiter
 
-  double precision :: re = -1.0  ! re = 3.7 seems to be stability limit with Jacobi
+  real(wp) :: re = -1.0  ! re = 3.7 seems to be stability limit with Jacobi
 
 ! Command-line parsing variables
   integer :: nargs, i
@@ -136,12 +137,13 @@ do while (i .le. nargs)
         end do
 
      if (.not. checkerr) then
-        write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6)') &
-             scalefactor, numiter
-     else
-        write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, &
-             &'', tolerance = '', g11.4)') scalefactor, numiter, tolerance
-     end if
+    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3)') &
+          scalefactor, numiter, wrbase, wbbase, hbase, bbase
+ else
+    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3, &
+    '', tolerance = '', g11.4)') &
+          scalefactor, numiter, wrbase, wbbase, hbase, bbase
+ end if
 
      if (irrotational) then
 
@@ -159,7 +161,7 @@ do while (i .le. nargs)
 
   call mpi_bcast(scalefactor,  1, MPI_INTEGER, 0, comm, ierr)
   call mpi_bcast(numiter,      1, MPI_INTEGER, 0, comm, ierr)
-  call mpi_bcast(re, 1,  MPI_DOUBLE_PRECISION, 0, comm, ierr)
+  call mpi_bcast(re, 1,  MPI_WP, 0, comm, ierr)
   call mpi_bcast(irrotational, 1, MPI_LOGICAL, 0, comm, ierr)
   
   ! Need to broadcast the other runtime parameters
@@ -198,7 +200,7 @@ do while (i .le. nargs)
 
   if (rank == 0) then
      write(*,fmt='('' Running CFD on '', i4, '' x '', i4, '' grid using '', &
-                  &i4, '' process(es)'')') m, n, size
+                  &i4, '' process(es) and '', i2, '' bit precision.'' )') m, n, size, wp*8
   end if
 
 !  Allocate arrays, including halos on psi and tmp
@@ -247,7 +249,7 @@ do while (i .le. nargs)
 
   end if
 
-  call mpi_allreduce(localbnorm, bnorm, 1, MPI_DOUBLE_PRECISION, &
+  call mpi_allreduce(localbnorm, bnorm, 1, MPI_WP, &
        MPI_SUM, MPI_COMM_WORLD, ierr)
 
    bnorm = sqrt(bnorm)
@@ -296,7 +298,7 @@ do while (i .le. nargs)
 
         end if
 
-        call mpi_allreduce(localerror, error, 1, MPI_DOUBLE_PRECISION, &
+        call mpi_allreduce(localerror, error, 1, MPI_WP, &
                            MPI_SUM, MPI_COMM_WORLD, ierr)
 
         error = sqrt(error)

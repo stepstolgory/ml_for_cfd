@@ -1,7 +1,12 @@
 MF=	Makefile
-
+MAKEFLAGS += --no-builtin-rules
+.SUFFIXES:
 FC=	mpif90
-FFLAGS=	-g
+# default build is double; "make PREC=single" builds single
+ifeq ($(PREC),single)
+  PPFLAGS= -DSINGLE
+endif
+FFLAGS=	-g -cpp $(PPFLAGS)
 LFLAGS=
 
 BUILDDIR= build
@@ -9,6 +14,7 @@ BUILDDIR= build
 EXE=	$(BUILDDIR)/cfd.exe
 
 SRC= \
+	precision_mpi.f90 \
 	boundary_mpi.f90 \
 	cfd_mpi.f90 \
 	cfdio_mpi.f90 \
@@ -33,6 +39,7 @@ $(OBJ):	$(MF)
 $(BUILDDIR):
 	mkdir -p $(BUILDDIR)
 
+$(BUILDDIR)/boundary_mpi.o $(BUILDDIR)/jacobi_mpi.o $(BUILDDIR)/cfdio_mpi.o $(BUILDDIR)/cfd_mpi.o: $(BUILDDIR)/precision_mpi.o
 $(BUILDDIR)/cfd_mpi.o:	$(BUILDDIR)/boundary_mpi.o $(BUILDDIR)/jacobi_mpi.o $(BUILDDIR)/cfdio_mpi.o
 
 tar:

@@ -1,5 +1,6 @@
 module cfdio
-
+  
+  use precision
   use mpi
 
   implicit none
@@ -9,12 +10,12 @@ contains
 subroutine writedatafiles(psi, m, n, scale, comm)
 
   integer :: m, n, scale, comm
-  double precision ::  psi(0:m+1, 0:n+1)
+  real(wp) ::  psi(0:m+1, 0:n+1)
 
-  double precision, allocatable :: vel(:,:,:)
+  real(wp), allocatable :: vel(:,:,:)
   integer, allocatable :: rgb(:,:,:)
 
-  double precision :: modvsq, hue
+  real(wp) :: modvsq, hue
   integer :: size, rank, irank, i, j, k,  ierr, ix, iy
 
   integer, parameter :: tag = 1, iounitvel = 10, iounitcol = 11
@@ -57,7 +58,7 @@ subroutine writedatafiles(psi, m, n, scale, comm)
            call mpi_recv(rgb, 3*m*n, MPI_INTEGER, irank, tag, &
                          comm, status, ierr)
 
-           call mpi_recv(vel, 2*m*n, MPI_DOUBLE_PRECISION, irank, tag, &
+           call mpi_recv(vel, 2*m*n, MPI_WP, irank, tag, &
                          comm, status, ierr)
 
         end if
@@ -82,7 +83,7 @@ subroutine writedatafiles(psi, m, n, scale, comm)
               if (mod(ix-1,scale) == (scale-1)/2 .and. &
                   mod(iy-1,scale) == (scale-1)/2         ) then
 
-                 write(iounitvel,fmt='(i4,1x,i4,1x,g12.5,1x,g12.5)') &
+                 write(iounitvel,fmt='(i4,1x,i4,1x,g15.8,1x,g15.8)') &
                        ix, iy, vel(1,i,j), vel(2,i,j)
               end if
 
@@ -96,7 +97,7 @@ subroutine writedatafiles(psi, m, n, scale, comm)
   else
 
      call mpi_ssend(rgb, 3*m*n, MPI_INTEGER, 0, tag, comm, ierr)
-     call mpi_ssend(vel, 2*m*n, MPI_DOUBLE_PRECISION, 0, tag, comm, ierr)
+     call mpi_ssend(vel, 2*m*n, MPI_WP, 0, tag, comm, ierr)
 
   end if
 
@@ -106,7 +107,7 @@ end subroutine writedatafiles
 subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
 
   integer :: m, n, wr, wb, b, h, scale
-  double precision :: re
+  real(wp) :: re
   integer, parameter :: iounit = 10
 
   open(unit=iounit, file='cfd_mpi.plt', form='formatted')
@@ -115,7 +116,7 @@ subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
   write(iounit,*) 'set key off'
   write(iounit,*) 'unset xtics'
   write(iounit,*) 'unset ytics'
-  write(iounit,fmt='('' set title "r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f5.2,'' " '')') wr, wb, h, b, re
+  write(iounit,fmt='('' set title "r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f5.2,''\n '', i2, '' bit precision. " '')') wr, wb, h, b, re, wp*8
 
   write(iounit,fmt='('' set xrange ['',i4,'':'',i4, '']'')') 1-scale, m+scale
   write(iounit,fmt='('' set yrange ['',i4,'':'',i4, '']'')') 1-scale, n+scale
@@ -132,7 +133,7 @@ end subroutine writeplotfile
 
 subroutine hue2rgb(hue, r, g, b)
 
-  double precision :: hue
+  real(wp) :: hue
 
   integer :: r, g, b
   integer, parameter :: rgbmax = 255
@@ -144,11 +145,11 @@ subroutine hue2rgb(hue, r, g, b)
 end subroutine hue2rgb
 
 
-double precision function colfunc(x)
+real(wp) function colfunc(x)
 
-  double precision :: x, absx, val
+  real(wp) :: x, absx, val
 
-  double precision, parameter :: x1 = 0.2, x2 = 0.5
+  real(wp), parameter :: x1 = 0.2, x2 = 0.5
 
   absx = abs(x)
 
