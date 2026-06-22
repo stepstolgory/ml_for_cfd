@@ -1,5 +1,5 @@
 *.mod
 *.o
 *.dat
-cfd.plt
-cfd
+*.plt
+cfd.exe

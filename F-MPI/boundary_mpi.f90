@@ -1,21 +1,25 @@
 module boundary
-
+  
+  use precision
   use mpi
 
   implicit none
 
 contains
 
-subroutine boundarypsi(psi, m, n, b, h, w, comm)
+subroutine boundarypsi(psi, m, n, b, h, wr, wb, comm)
 
-  integer :: m, n, b, h, w, comm
-  
-  double precision, dimension(0:m+1, 0:n+1) :: psi
+  integer :: m, n, b, h, wr, wb, comm
+
+  real(wp), dimension(0:m+1, 0:n+1) :: psi
 
   integer, dimension(MPI_STATUS_SIZE) :: status
 
   integer :: size, rank, ierr, i, j
   integer :: jstart, jstop
+
+  integer :: maxWidth
+  maxWidth = max(wr, wb)
 
   call mpi_comm_size(comm, size, ierr)
   call mpi_comm_rank(comm, rank, ierr)
@@ -27,12 +31,12 @@ subroutine boundarypsi(psi, m, n, b, h, w, comm)
 
   if (rank == 0) then
 
-     do i = b+1, b+w-1
+     do i = b+1, b+wb-1
         psi(i, 0) = float(i-b)
      end do
 
-     do i = b+w, m
-        psi(i, 0) = float(w)
+     do i = b+wb, m
+        psi(i, 0) = float(maxWidth)
      end do
 
   end if
@@ -42,15 +46,15 @@ subroutine boundarypsi(psi, m, n, b, h, w, comm)
   do j = 1, h
 
      if (j .ge. jstart .and. j .le. jstop) then
-        psi(m+1,j-jstart+1) = float(w)
+        psi(m+1,j-jstart+1) = float(maxWidth)
      end if
 
   end do
 
-  do j = h+1, h+w-1
+  do j = h+1, h+wr-1
 
      if (j .ge. jstart .and. j .le. jstop) then
-        psi(m+1,j-jstart+1) = float(w-j+h)
+        psi(m+1,j-jstart+1) = float(wr-j+h)
      end if
 
   end do
@@ -60,8 +64,8 @@ end subroutine boundarypsi
 subroutine boundaryzet(zet, psi, m, n, comm)
 
   integer :: m, n, comm
-  
-  double precision, dimension(0:m+1, 0:n+1) :: zet, psi
+
+  real(wp), dimension(0:m+1, 0:n+1) :: zet, psi
 
   integer, dimension(MPI_STATUS_SIZE) :: status
 
@@ -101,7 +105,7 @@ subroutine haloswap(x, m, n, comm)
 
   integer :: m, n, comm, rank, uprank, dnrank, size, ierr
 
-  double precision :: x(0:m+1, 0:n+1)
+  real(wp) :: x(0:m+1, 0:n+1)
 
   integer, parameter :: tag = 1
 
@@ -115,7 +119,7 @@ subroutine haloswap(x, m, n, comm)
   if (size > 1) then
 
 !  Send upper boundaries and receive lower ones
-  
+
      if (rank == 0) then
 
         call mpi_send(x(1,n), m, MPI_DOUBLE_PRECISION, rank+1, &
@@ -132,7 +136,7 @@ subroutine haloswap(x, m, n, comm)
                           comm, status, ierr)
 
      end if
-  
+
 !  Send lower boundaries and receive upper ones
 
      if (rank == 0) then

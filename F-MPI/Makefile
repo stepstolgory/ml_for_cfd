@@ -1,28 +1,33 @@
 MF=	Makefile
-
-FC=	ftn
-FFLAGS=	-g
+MAKEFLAGS += --no-builtin-rules
+.SUFFIXES:
+FC=	mpif90
+# default build is double; "make PREC=single" builds single
+ifeq ($(PREC),single)
+  PPFLAGS= -DSINGLE
+endif
+FFLAGS=	-g -cpp $(PPFLAGS)
 LFLAGS=
 
-EXE=	cfd
+BUILDDIR= build
+
+EXE=	$(BUILDDIR)/cfd.exe
 
 SRC= \
-	boundary.f90 \
-	cfd.f90 \
-	cfdio.f90 \
-	jacobi.f90
+	precision_mpi.f90 \
+	boundary_mpi.f90 \
+	cfd_mpi.f90 \
+	cfdio_mpi.f90 \
+	jacobi_mpi.f90
 
 #
 # No need to edit below this line
 #
 
-.SUFFIXES:
-.SUFFIXES: .f90 .o
+OBJ=	$(addprefix $(BUILDDIR)/, $(SRC:.f90=.o))
 
-OBJ=	$(SRC:.f90=.o)
-
-.f90.o:
-	$(FC) $(FFLAGS) -c $<
+$(BUILDDIR)/%.o: %.f90 | $(BUILDDIR)
+	$(FC) $(FFLAGS) -J$(BUILDDIR) -I$(BUILDDIR) -c $< -o $@
 
 all:	$(EXE)
 
@@ -31,10 +36,14 @@ $(EXE):	$(OBJ)
 
 $(OBJ):	$(MF)
 
-cfd.o:	boundary.o jacobi.o cfdio.o
+$(BUILDDIR):
+	mkdir -p $(BUILDDIR)
+
+$(BUILDDIR)/boundary_mpi.o $(BUILDDIR)/jacobi_mpi.o $(BUILDDIR)/cfdio_mpi.o $(BUILDDIR)/cfd_mpi.o: $(BUILDDIR)/precision_mpi.o
+$(BUILDDIR)/cfd_mpi.o:	$(BUILDDIR)/boundary_mpi.o $(BUILDDIR)/jacobi_mpi.o $(BUILDDIR)/cfdio_mpi.o
 
 tar:
 	tar cvf cfd.tar $(MF) $(INC) $(SRC)
 
 clean:
-	rm -f $(OBJ) $(EXE) *.mod velocity.dat colourmap.dat cfd.plt core
+	rm -f $(OBJ) $(EXE) $(BUILDDIR)/*.mod velocity_mpi.dat colourmap_mpi.dat cfd_mpi.plt core

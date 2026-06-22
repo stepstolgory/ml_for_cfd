@@ -3,45 +3,49 @@ program cfd
   use boundary
   use jacobi
   use cfdio
-
+  use precision
+  
   implicit none
 
 ! Output frequency
-  
+
   integer, parameter :: printfreq = 1000
 
 ! Variables associated with convergence
 
-  double precision :: error, bnorm
+  real(wp) :: error, bnorm
 
 ! Set tolerance for convergence; zero or negative means do not check
 
-  double precision, parameter :: tolerance = 0.0d0
+  real(wp), parameter :: tolerance = 0.0_wp
 
 ! Main arrays
 
-  double precision, allocatable ::  psi(:,:), zet(:,:)
-  double precision, allocatable ::  psitmp(:,:), zettmp(:,:)
-
+  real(wp), allocatable ::  psi(:,:), zet(:,:)
+  real(wp), allocatable ::  psitmp(:,:), zettmp(:,:)
+ 
 ! Command-line arguments
 
   integer :: scalefactor,  numiter
 
-  double precision :: re  =  -1.0 ! re = 3.7 seems to be stability limit with Jacobi
+  real(wp) :: re  =  -1.0 ! re = 3.7 seems to be stability limit with Jacobi
 
 
 ! Command-line parsing variables
 
   integer :: nargs, i
-  
+
   integer, parameter :: maxline = 32
   character(len=maxline) :: tmparg
-  
+
 !  Basic sizes of simulation
 
-  integer  :: bbase = 10
-  integer  :: hbase = 15
-  integer  :: wbase = 5
+  integer  :: bbase = 10 ! distance of bottom home from left boundary
+  integer  :: hbase = 15 ! distance of right hole from bottom boundary
+
+  integer  :: wrbase = 5 ! width of hole on right side
+  integer  :: wbbase = 5 ! width of hole on bottom
+
   integer  :: mbase = 32
   integer  :: nbase = 32
 
@@ -49,7 +53,7 @@ program cfd
 
 !  Some auxiliary parameters and variables
 
-  integer :: m, n, b, h, w
+  integer :: m, n, b, h, wr, wb
   integer :: iter
 
   double precision :: tstart, tstop, ttot, titer, modvsq, hue
@@ -61,9 +65,9 @@ program cfd
 !  Parallel initialisation
 
 !  Read in parameters
-if (command_argument_count() .lt. 2) then 
-        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wbase width of holes] [-hbase location of right hole] [-bbase &
-        location of bottom hole]' ! TODO: Change this to the correct usage
+if (command_argument_count() .lt. 2) then
+        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
+        location of bottom hole]'
         stop
 end if
 
@@ -80,86 +84,67 @@ do while (i .le. nargs)
 
         select case (trim(tmparg))
 
-        case ("-r")
-                if (i .lt. nargs) then
+            case ("-r")
+               if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) re
                         irrotational = .false.
-                end if
-                        
-
-        case ("-wbase")
-                if (i .lt. nargs) then
+               end if
+            case ("-wrbase")
+               if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
-                        read(tmparg, *) wbase
+                        read(tmparg, *) wrbase
                         i = i + 1
-                end if
-        case ("-bbase")
-                if (i .lt. nargs) then 
+               end if
+            case ("-wbbase")
+               if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) wbbase
+                        i = i + 1
+               end if
+            case ("-bbase")
+               if (i .lt. nargs) then
                         call get_command_argument(i+1,tmparg)
                         read(tmparg, *) bbase
                         i = i + 1
-                end if
-        case ("-hbase")
-                if (i .lt. nargs) then
+               end if
+            case ("-hbase")
+               if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) hbase
                         i = i + 1
-                end if
-        end select
-        
+               end if
+         end select
+
         i = i + 1
-        
+
         end do
 
-!  if (command_argument_count() /= 2 .and. command_argument_count() /= 3) then ! `command_argument_count` is a Fortran function that returns the number of command line arguments
-!
-!     write(*,*) 'Usage: cfd <scale> <numiter> [reynolds]'
-!     stop
-!     ! Stops the program if the wrong number of CLI are supplied
-!  end if
-!
-!  call get_command_argument(1, tmparg)
-!  read(tmparg,*) scalefactor
-!  call get_command_argument(2, tmparg)
-!  read(tmparg,*) numiter
-!
-!  if (command_argument_count() == 3) then
-!
-!     irrotational = .false.
-!     call get_command_argument(3, tmparg)
-!     read(tmparg,*) re
-!        
-!  else
-!
-!     re = -1.0
-!     
-!  end if
-!
  if (.not. checkerr) then
-    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', hole width = '', i3, '', rloc = '', i3, '', bloc = '', i3)') &
-          scalefactor, numiter, wbase, hbase, bbase
+    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3)') &
+          scalefactor, numiter, wrbase, wbbase, hbase, bbase
  else
-    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', hole width = '', i3, '', rloc = '', i3, '', bloc = '', i3, &
+    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3, &
     '', tolerance = '', g11.4)') &
-          scalefactor, numiter, wbase, hbase, bbase
+          scalefactor, numiter, wrbase, wbbase, hbase, bbase
  end if
 
  if (irrotational) then
-       
+
     write(*,*) 'Irrotational flow'
-       
+
  else
 
     write(*,fmt='('' Reynolds number = '', f6.3)') re
-       
+
  end if
 
-!  Calculate b, h & w and m & n
-        
-  b = bbase*scalefactor 
+!  Calculate b, h, wr & wb and m & n
+
+  b = bbase*scalefactor
   h = hbase*scalefactor
-  w = wbase*scalefactor 
+  wr = wrbase*scalefactor
+  wb = wbbase*scalefactor
   m = mbase*scalefactor
   n = nbase*scalefactor
 
@@ -168,7 +153,7 @@ do while (i .le. nargs)
 !  Calculate local size
 
   write(*,fmt='('' Running CFD on '', i4, '' x '', i4, &
-       &'' grid in serial '')') m, n
+       &'' grid in serial and '', i2, '' bit precision.'')') m, n, wp*8
 
 !  Allocate arrays, including halos on psi and tmp
 
@@ -190,7 +175,7 @@ do while (i .le. nargs)
 
 !  Set the psi boundary condtions which are constant
 
-   call boundarypsi(psi, m, n, b, h, w)
+   call boundarypsi(psi, m, n, b, h, wr, wb)
 
 !  Compute normalisation factor for error
 
@@ -239,7 +224,7 @@ do while (i .le. nargs)
      end if
 
 !  Compute current error value if required
-     
+
      if (checkerr .or. iter == numiter) then
 
         error = deltasq(psitmp, psi, m, n)
@@ -251,7 +236,7 @@ do while (i .le. nargs)
         end if
 
         error = sqrt(error)
-        
+
         error = error / bnorm
 
      end if
@@ -280,7 +265,7 @@ do while (i .le. nargs)
 !    Update the zeta boundary condtions which depend on psi
 
         call boundaryzet(zet, psi, m, n)
-        
+
      end if
 
 !  End iterative Jacobi loop
@@ -304,7 +289,7 @@ do while (i .le. nargs)
   ttot  = tstop-tstart
   titer = ttot/dble(iter)
 
-  write(*,*) 
+  write(*,*)
   write(*,*) '... finished'
   write(*,*)
   write(*,fmt='('' After    '', i6, '' iterations, error is '', g11.4)') &
@@ -322,7 +307,7 @@ do while (i .le. nargs)
 
 !  Output gnuplot file
 
-  call writeplotfile(m, n, w, b, h, re, scalefactor)
+  call writeplotfile(m, n, wr, wb, b, h, re, scalefactor)
 
 ! Finish
 
@@ -332,4 +317,3 @@ do while (i .le. nargs)
   write(*,*)
 
 end program cfd
-
