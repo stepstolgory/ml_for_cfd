@@ -78,15 +78,15 @@ subroutine boundaryzet(zet, psi, m, n, comm)
 
   do j = 1, n
 
-     zet(0,  j) = 2.0*(psi(1,j) - psi(0,  j))
-     zet(m+1,j) = 2.0*(psi(m,j) - psi(m+1,j))
+     zet(0,  j) = 2.0_wp*(psi(1,j) - psi(0,  j))
+     zet(m+1,j) = 2.0_wp*(psi(m,j) - psi(m+1,j))
 
   end do
 
   if (rank == 0) then
 
      do i = 1, m
-        zet(i,0) = 2.0*(psi(i,  1)-psi(i,0))
+        zet(i,0) = 2.0_wp*(psi(i,  1)-psi(i,0))
      end do
 
   end if
@@ -94,7 +94,7 @@ subroutine boundaryzet(zet, psi, m, n, comm)
   if (rank == size-1) then
 
      do i = 1, m
-        zet(i,n+1) = 2.0*(psi(i,n)-psi(i,n+1))
+        zet(i,n+1) = 2.0_wp*(psi(i,n)-psi(i,n+1))
      end do
 
   end if
