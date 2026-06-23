@@ -27,6 +27,9 @@ subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale)
 
   logical :: header_needed
   integer :: fsize
+  character(len=256) :: datafile
+  integer :: ln, stat
+
 
 ! Compute local velocities and colours
 
@@ -48,10 +51,14 @@ subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale)
   end do
 
 !  Write out
-
+  
   open(unit=iounitcol, file='colourmap_ser.dat', form='formatted')
   open(unit=iounitvel, file='velocity_ser.dat',  form='formatted')
-  open(unit=iounitin, file='inputs.dat', form='formatted', status='unknown', &
+  
+  call get_environment_variable('CFD_INPUTS', datafile, ln, stat)
+  if (stat /= 0 .or. ln == 0) datafile = '../inputs.dat'  ! fallback
+
+  open(unit=iounitin, file=trim(datafile), form='formatted', status='unknown', &
       access='sequential', position='append')
 
   ! Write input data header if file is empty
@@ -91,6 +98,7 @@ subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale)
      end do
   end do
 
+  close(unit=iounitin)
   close(unit=iounitcol)
   close(unit=iounitvel)
 
