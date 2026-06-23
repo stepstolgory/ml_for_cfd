@@ -7,9 +7,14 @@ module cfdio
 
 contains
 
-subroutine writedatafiles(psi, m, n, scale, comm)
+subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale, comm)
 
   integer :: m, n, scale, comm
+
+  integer :: wr, h, wb, b, numiter
+  real(wp) :: re
+  double precision :: time
+
   real(wp) ::  psi(0:m+1, 0:n+1)
 
   real(wp), allocatable :: vel(:,:,:)
@@ -18,9 +23,14 @@ subroutine writedatafiles(psi, m, n, scale, comm)
   real(wp) :: modvsq, hue
   integer :: size, rank, irank, i, j, k,  ierr, ix, iy
 
-  integer, parameter :: tag = 1, iounitvel = 10, iounitcol = 11
+  integer, parameter :: tag = 1, iounitvel = 10, iounitcol = 11, iounitin = 12
 
   integer, dimension(MPI_STATUS_SIZE) :: status
+
+  logical :: header_needed
+  integer :: fsize
+  character(len=256) :: datafile
+  integer :: ln, stat
 
   call mpi_comm_size(comm, size, ierr)
   call mpi_comm_rank(comm, rank, ierr)
@@ -93,6 +103,31 @@ subroutine writedatafiles(psi, m, n, scale, comm)
 
      close(unit=iounitcol)
      close(unit=iounitvel)
+
+      call get_environment_variable('CFD_INPUTS', datafile, ln, stat)
+      if (stat /= 0 .or. ln == 0) datafile = '../inputs.dat'   ! fallback
+
+      open(unit=iounitin, file=trim(datafile), form='formatted', status='unknown', &
+            access='sequential', position='append')
+
+      ! Write input data header if file is empty
+      inquire(unit=iounitin, size=fsize)
+
+      ! If size <= 0 then the file either doesn't exist or is empty
+      header_needed = (fsize <= 0)
+
+      if (header_needed) then
+         write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
+         write(iounitin,'(a)') '# precision = 32 corresponds to single and precision = 64 to double.'
+         write(iounitin,'(a)') '# time taken in seconds'
+         write(iounitin,'(a)') 'precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,time'
+      end if      
+
+      ! Write input data to file
+      write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f6.3,",",i0,",",i0,",",g11.4)') &
+         wp*8, size, wr, h, wb, b, re*scale, numiter, scale, time
+
+      close(unit=iounitin)
 
   else
 

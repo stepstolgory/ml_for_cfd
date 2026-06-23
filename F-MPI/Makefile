@@ -1,7 +1,7 @@
 MF=	Makefile
 MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
-FC=	ftn
+FC= mpif90	
 # default build is double; "make PREC=single" builds single
 ifeq ($(PREC),single)
   PPFLAGS= -DSINGLE
