@@ -1,163 +1,163 @@
 module boundary
-  
-  use precision
-  use mpi
 
-  implicit none
+    use precision
+    use mpi
+
+    implicit none
 
 contains
 
-subroutine boundarypsi(psi, m, n, b, h, wr, wb, comm)
+    subroutine boundarypsi(psi, m, n, b, h, wr, wb, comm)
 
-  integer :: m, n, b, h, wr, wb, comm
+        integer :: m, n, b, h, wr, wb, comm
 
-  real(wp), dimension(0:m+1, 0:n+1) :: psi
+        real(wp), dimension(0:m+1, 0:n+1) :: psi
 
-  integer, dimension(MPI_STATUS_SIZE) :: status
+        integer, dimension(MPI_STATUS_SIZE) :: status
 
-  integer :: size, rank, ierr, i, j
-  integer :: jstart, jstop
+        integer :: size, rank, ierr, i, j
+        integer :: jstart, jstop
 
-  integer :: maxWidth
-  maxWidth = max(wr, wb)
+        integer :: maxWidth
+        maxWidth = max(wr, wb)
 
-  call mpi_comm_size(comm, size, ierr)
-  call mpi_comm_rank(comm, rank, ierr)
+        call mpi_comm_size(comm, size, ierr)
+        call mpi_comm_rank(comm, rank, ierr)
 
-  jstart = n*rank + 1
-  jstop  = jstart + n - 1
+        jstart = n*rank + 1
+        jstop  = jstart + n - 1
 
-!  Set the boundary conditions on the bottom edge
+        !  Set the boundary conditions on the bottom edge
 
-  if (rank == 0) then
+        if (rank == 0) then
 
-     do i = b+1, b+wb-1
-        psi(i, 0) = float(i-b)
-     end do
+            do i = b+1, b+wb-1
+                psi(i, 0) = float(i-b)
+            end do
 
-     do i = b+wb, m
-        psi(i, 0) = float(maxWidth)
-     end do
+            do i = b+wb, m
+                psi(i, 0) = float(maxWidth)
+            end do
 
-  end if
+        end if
 
-!  Set the boundary conditions on the right hand side
+        !  Set the boundary conditions on the right hand side
 
-  do j = 1, h
+        do j = 1, h
 
-     if (j .ge. jstart .and. j .le. jstop) then
-        psi(m+1,j-jstart+1) = float(maxWidth)
-     end if
+            if (j .ge. jstart .and. j .le. jstop) then
+                psi(m+1,j-jstart+1) = float(maxWidth)
+            end if
 
-  end do
+        end do
 
-  do j = h+1, h+wr-1
+        do j = h+1, h+wr-1
 
-     if (j .ge. jstart .and. j .le. jstop) then
-        psi(m+1,j-jstart+1) = float(wr-j+h)
-     end if
+            if (j .ge. jstart .and. j .le. jstop) then
+                psi(m+1,j-jstart+1) = float(wr-j+h)
+            end if
 
-  end do
+        end do
 
-end subroutine boundarypsi
+    end subroutine boundarypsi
 
-subroutine boundaryzet(zet, psi, m, n, comm)
+    subroutine boundaryzet(zet, psi, m, n, comm)
 
-  integer :: m, n, comm
+        integer :: m, n, comm
 
-  real(wp), dimension(0:m+1, 0:n+1) :: zet, psi
+        real(wp), dimension(0:m+1, 0:n+1) :: zet, psi
 
-  integer, dimension(MPI_STATUS_SIZE) :: status
+        integer, dimension(MPI_STATUS_SIZE) :: status
 
-  integer :: size, rank, ierr, i, j
+        integer :: size, rank, ierr, i, j
 
-  call mpi_comm_size(comm, size, ierr)
-  call mpi_comm_rank(comm, rank, ierr)
+        call mpi_comm_size(comm, size, ierr)
+        call mpi_comm_rank(comm, rank, ierr)
 
-! Set the zeta boundary conditions which depend on psi
+        ! Set the zeta boundary conditions which depend on psi
 
-  do j = 1, n
+        do j = 1, n
 
-     zet(0,  j) = 2.0_wp*(psi(1,j) - psi(0,  j))
-     zet(m+1,j) = 2.0_wp*(psi(m,j) - psi(m+1,j))
+            zet(0,  j) = 2.0_wp*(psi(1,j) - psi(0,  j))
+            zet(m+1,j) = 2.0_wp*(psi(m,j) - psi(m+1,j))
 
-  end do
+        end do
 
-  if (rank == 0) then
+        if (rank == 0) then
 
-     do i = 1, m
-        zet(i,0) = 2.0_wp*(psi(i,  1)-psi(i,0))
-     end do
+            do i = 1, m
+                zet(i,0) = 2.0_wp*(psi(i,  1)-psi(i,0))
+            end do
 
-  end if
+        end if
 
-  if (rank == size-1) then
+        if (rank == size-1) then
 
-     do i = 1, m
-        zet(i,n+1) = 2.0_wp*(psi(i,n)-psi(i,n+1))
-     end do
+            do i = 1, m
+                zet(i,n+1) = 2.0_wp*(psi(i,n)-psi(i,n+1))
+            end do
 
-  end if
+        end if
 
-end subroutine boundaryzet
+    end subroutine boundaryzet
 
-subroutine haloswap(x, m, n, comm)
+    subroutine haloswap(x, m, n, comm)
 
-  integer :: m, n, comm, rank, uprank, dnrank, size, ierr
+        integer :: m, n, comm, rank, uprank, dnrank, size, ierr
 
-  real(wp) :: x(0:m+1, 0:n+1)
+        real(wp) :: x(0:m+1, 0:n+1)
 
-  integer, parameter :: tag = 1
+        integer, parameter :: tag = 1
 
-  integer, dimension(MPI_STATUS_SIZE) :: status
+        integer, dimension(MPI_STATUS_SIZE) :: status
 
-  call mpi_comm_size(comm, size, ierr)
-  call mpi_comm_rank(comm, rank, ierr)
+        call mpi_comm_size(comm, size, ierr)
+        call mpi_comm_rank(comm, rank, ierr)
 
-!  No need to halo swap for serial code
+        !  No need to halo swap for serial code
 
-  if (size > 1) then
+        if (size > 1) then
 
-!  Send upper boundaries and receive lower ones
+            !  Send upper boundaries and receive lower ones
 
-     if (rank == 0) then
+            if (rank == 0) then
 
-        call mpi_send(x(1,n), m, MPI_WP, rank+1, &
-                     tag, comm, ierr)
+                call mpi_send(x(1,n), m, MPI_WP, rank+1, &
+                        tag, comm, ierr)
 
-     else if (rank == size-1) then
+            else if (rank == size-1) then
 
-        call mpi_recv(x(1,0), m, MPI_WP, rank-1, &
-                      tag, comm, status, ierr)
-     else
+                call mpi_recv(x(1,0), m, MPI_WP, rank-1, &
+                        tag, comm, status, ierr)
+            else
 
-        call mpi_sendrecv(x(1,n), m, MPI_WP, rank+1, tag, &
-                          x(1,0), m, MPI_WP, rank-1, tag, &
-                          comm, status, ierr)
+                call mpi_sendrecv(x(1,n), m, MPI_WP, rank+1, tag, &
+                        x(1,0), m, MPI_WP, rank-1, tag, &
+                        comm, status, ierr)
 
-     end if
+            end if
 
-!  Send lower boundaries and receive upper ones
+            !  Send lower boundaries and receive upper ones
 
-     if (rank == 0) then
+            if (rank == 0) then
 
-        call mpi_recv(x(1,n+1), m, MPI_WP, rank+1, &
-                      tag, comm, status, ierr)
+                call mpi_recv(x(1,n+1), m, MPI_WP, rank+1, &
+                        tag, comm, status, ierr)
 
-     else if (rank == size-1) then
+            else if (rank == size-1) then
 
-        call mpi_send(x(1,1), m, MPI_WP, rank-1, &
-                     tag, comm, ierr)
+                call mpi_send(x(1,1), m, MPI_WP, rank-1, &
+                        tag, comm, ierr)
 
-     else
+            else
 
-        call mpi_sendrecv(x(1,1)  , m, MPI_WP, rank-1, tag, &
-                         x(1,n+1), m, MPI_WP, rank+1, tag, &
-                         comm, status, ierr)
-     end if
+                call mpi_sendrecv(x(1,1)  , m, MPI_WP, rank-1, tag, &
+                        x(1,n+1), m, MPI_WP, rank+1, tag, &
+                        comm, status, ierr)
+            end if
 
-end if
+        end if
 
-end subroutine haloswap
+    end subroutine haloswap
 
 end module boundary

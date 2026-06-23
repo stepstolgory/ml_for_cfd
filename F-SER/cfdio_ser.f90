@@ -1,203 +1,203 @@
 module cfdio
 
-  use precision
+    use precision
 
-  implicit none
+    implicit none
 
 contains
 
-subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale)
+    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale)
 
-  ! wr, h, wb, b must be their unscaled values
-  integer :: m, n, scale
+        ! wr, h, wb, b must be their unscaled values
+        integer :: m, n, scale
 
-  integer :: wr, h, wb, b, numiter
-  real(wp) :: re
-  double precision :: time
+        integer :: wr, h, wb, b, numiter
+        real(wp) :: re
+        double precision :: time
 
-  real(wp) ::  psi(0:m+1, 0:n+1)
+        real(wp) ::  psi(0:m+1, 0:n+1)
 
-  real(wp), allocatable :: vel(:,:,:)
-  integer, allocatable :: rgb(:,:,:)
+        real(wp), allocatable :: vel(:,:,:)
+        integer, allocatable :: rgb(:,:,:)
 
-  real(wp) :: modvsq, hue
-  integer :: i, j
+        real(wp) :: modvsq, hue
+        integer :: i, j
 
-  integer, parameter :: iounitvel = 10, iounitcol = 11, iounitin = 12
+        integer, parameter :: iounitvel = 10, iounitcol = 11, iounitin = 12
 
-  logical :: header_needed
-  integer :: fsize
-  character(len=256) :: datafile
-  integer :: ln, stat
+        logical :: header_needed
+        integer :: fsize
+        character(len=256) :: datafile
+        integer :: ln, stat
 
 
-! Compute local velocities and colours
+        ! Compute local velocities and colours
 
-  allocate(rgb(3,m,n))
-  allocate(vel(2,m,n))
+        allocate(rgb(3,m,n))
+        allocate(vel(2,m,n))
 
-  do i = 1, m
-     do j = 1, n
+        do i = 1, m
+            do j = 1, n
 
-        vel(1,i,j) =   (psi(i,j+1)-psi(i,j-1)) / 2.0_wp
-        vel(2,i,j) = - (psi(i+1,j)-psi(i-1,j)) / 2.0_wp
+                vel(1,i,j) =   (psi(i,j+1)-psi(i,j-1)) / 2.0_wp
+                vel(2,i,j) = - (psi(i+1,j)-psi(i-1,j)) / 2.0_wp
 
-        modvsq = vel(1,i,j)**2 + vel(2,i,j)**2
-        hue = modvsq**0.4
+                modvsq = vel(1,i,j)**2 + vel(2,i,j)**2
+                hue = modvsq**0.4
 
-        call hue2rgb(hue, rgb(1,i,j), rgb(2,i,j), rgb(3,i,j))
+                call hue2rgb(hue, rgb(1,i,j), rgb(2,i,j), rgb(3,i,j))
 
-     end do
-  end do
+            end do
+        end do
 
-!  Write out
-  
-  open(unit=iounitcol, file='colourmap_ser.dat', form='formatted')
-  open(unit=iounitvel, file='velocity_ser.dat',  form='formatted')
-  
-  call get_environment_variable('CFD_INPUTS', datafile, ln, stat)
-  if (stat /= 0 .or. ln == 0) datafile = '../inputs.dat'  ! fallback
+        !  Write out
 
-  open(unit=iounitin, file=trim(datafile), form='formatted', status='unknown', &
-      access='sequential', position='append')
+        open(unit=iounitcol, file='colourmap_ser.dat', form='formatted')
+        open(unit=iounitvel, file='velocity_ser.dat',  form='formatted')
 
-  ! Write input data header if file is empty
-    inquire(unit=iounitin, size=fsize)
+        call get_environment_variable('CFD_INPUTS', datafile, ln, stat)
+        if (stat /= 0 .or. ln == 0) datafile = '../inputs.dat'  ! fallback
 
-    ! If size <= 0 then the file either doesn't exist or is empty
-    header_needed = (fsize <= 0)
+        open(unit=iounitin, file=trim(datafile), form='formatted', status='unknown', &
+                access='sequential', position='append')
 
-    if (header_needed) then
-      write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
-      write(iounitin,'(a)') '# precision = 32 corresponds to single and precision = 64 to double.'
-      write(iounitin,'(a)') '# time taken in seconds'
-      write(iounitin,'(a)') 'precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,time'
-    end if
+        ! Write input data header if file is empty
+        inquire(unit=iounitin, size=fsize)
 
-  ! Write input data to file
-    write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f6.3,",",i0,",",i0,",",g11.4)') &
-      wp*8, 1, wr, h, wb, b, re*scale, numiter, scale, time
+        ! If size <= 0 then the file either doesn't exist or is empty
+        header_needed = (fsize <= 0)
 
-  do j = 1, n
-     do i = 1, m
-
-!  Write colour map of velocity magnitude at every point
-
-        write(iounitcol,fmt='(i4,1x,i4,1x,i3,1x,i3,1x,i3)') &
-              i, j, rgb(1,i,j), rgb(2,i,j), rgb(3,i,j)
-
-!  Only write velocity vectors every "scale" points
-
-        if (mod(i-1,scale) == (scale-1)/2 .and. &
-            mod(j-1,scale) == (scale-1)/2         ) then
-
-           write(iounitvel,fmt='(i4,1x,i4,1x,g15.8,1x,g15.8)') &
-                 i, j, vel(1,i,j), vel(2,i,j)
+        if (header_needed) then
+            write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
+            write(iounitin,'(a)') '# precision = 32 corresponds to single and precision = 64 to double.'
+            write(iounitin,'(a)') '# time taken in seconds'
+            write(iounitin,'(a)') 'precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,time'
         end if
 
-     end do
-  end do
+        ! Write input data to file
+        write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f6.3,",",i0,",",i0,",",g11.4)') &
+                wp*8, 1, wr, h, wb, b, re*scale, numiter, scale, time
 
-  close(unit=iounitin)
-  close(unit=iounitcol)
-  close(unit=iounitvel)
+        do j = 1, n
+            do i = 1, m
 
-end subroutine writedatafiles
+                !  Write colour map of velocity magnitude at every point
 
+                write(iounitcol,fmt='(i4,1x,i4,1x,i3,1x,i3,1x,i3)') &
+                        i, j, rgb(1,i,j), rgb(2,i,j), rgb(3,i,j)
 
-subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
+                !  Only write velocity vectors every "scale" points
 
-  integer :: m, n, wr, wb, b, h, scale
-  real(wp) :: re
-  integer, parameter :: iounit = 10
+                if (mod(i-1,scale) == (scale-1)/2 .and. &
+                        mod(j-1,scale) == (scale-1)/2         ) then
 
-  open(unit=iounit, file='cfd_ser.plt', form='formatted')
+                    write(iounitvel,fmt='(i4,1x,i4,1x,g15.8,1x,g15.8)') &
+                            i, j, vel(1,i,j), vel(2,i,j)
+                end if
 
-  write(iounit,*) 'set size square'
-  write(iounit,*) 'set key off'
-  write(iounit,*) 'unset xtics'
-  write(iounit,*) 'unset ytics'
- write(iounit,fmt='('' set title "r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f5.2,''\n '', i2, '' bit precision. " '')') wr, wb, h, b, re, wp*8
+            end do
+        end do
 
-  write(iounit,fmt='('' set xrange ['',i4,'':'',i4, '']'')') 1-scale, m+scale
-  write(iounit,fmt='('' set yrange ['',i4,'':'',i4, '']'')') 1-scale, n+scale
+        close(unit=iounitin)
+        close(unit=iounitcol)
+        close(unit=iounitvel)
 
-  write(iounit,fmt='('' plot "colourmap_ser.dat" w rgbimage, "velocity_ser.dat" u 1:2:&
-       &('',i2,''*0.75*$3/sqrt($3**2+$4**2)):&
-       &('',i2,''*0.75*$4/sqrt($3**2+$4**2)) &
-       &with vectors  lc rgb "#ffffff"'')') scale, scale
-
-  close(unit=iounit)
-
-end subroutine writeplotfile
+    end subroutine writedatafiles
 
 
-subroutine hue2rgb(hue, r, g, b)
+    subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
 
-  real(wp) :: hue
+        integer :: m, n, wr, wb, b, h, scale
+        real(wp) :: re
+        integer, parameter :: iounit = 10
 
-  integer :: r, g, b
-  integer, parameter :: rgbmax = 255
+        open(unit=iounit, file='cfd_ser.plt', form='formatted')
 
-  r = rgbmax*colfunc(hue-1.0)
-  g = rgbmax*colfunc(hue-0.5)
-  b = rgbmax*colfunc(hue    )
+        write(iounit,*) 'set size square'
+        write(iounit,*) 'set key off'
+        ! write(iounit,*) 'unset xtics'
+        ! write(iounit,*) 'unset ytics'
+        write(iounit,fmt='('' set title "m = '',i3,'', n = '', i3,'', scale = '',i2,'', r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f5.2,''\n '', i2, '' bit precision. " '')')m/scale, n/scale, scale, wr, wb, h, b, re*scale, wp*8
 
-end subroutine hue2rgb
+        write(iounit,fmt='('' set xrange ['',i4,'':'',i4, '']'')') 1-scale, m+scale
+        write(iounit,fmt='('' set yrange ['',i4,'':'',i4, '']'')') 1-scale, n+scale
+
+        write(iounit,fmt='('' plot "colourmap_ser.dat" w rgbimage, "velocity_ser.dat" u 1:2:&
+                &('',i2,''*0.75*$3/sqrt($3**2+$4**2)):&
+                &('',i2,''*0.75*$4/sqrt($3**2+$4**2)) &
+                &with vectors  lc rgb "#ffffff"'')') scale, scale
+
+        close(unit=iounit)
+
+    end subroutine writeplotfile
 
 
-real(wp) function colfunc(x)
+    subroutine hue2rgb(hue, r, g, b)
 
-  real(wp) :: x, absx, val
+        real(wp) :: hue
 
-  real(wp), parameter :: x1 = 0.2, x2 = 0.5
+        integer :: r, g, b
+        integer, parameter :: rgbmax = 255
 
-  absx = abs(x)
+        r = rgbmax*colfunc(hue-1.0)
+        g = rgbmax*colfunc(hue-0.5)
+        b = rgbmax*colfunc(hue    )
 
-  if (absx .gt. x2) then
-     val = 0.0
-  else if (absx .lt. x1) then
-     val = 1.0
-  else
-     val = 1.0 - ((absx-x1)/(x2-x1))**2
-  end if
+    end subroutine hue2rgb
 
-  colfunc = val
 
-end function colfunc
+    real(wp) function colfunc(x)
 
-double precision function gettime()
+        real(wp) :: x, absx, val
 
-  logical, save :: firstcall = .true.
+        real(wp), parameter :: x1 = 0.2, x2 = 0.5
 
-  integer, parameter :: int32kind = selected_int_kind( 9)
-  integer, parameter :: int64kind = selected_int_kind(18)
+        absx = abs(x)
 
-  integer, parameter :: intkind = int64kind
+        if (absx .gt. x2) then
+            val = 0.0
+        else if (absx .lt. x1) then
+            val = 1.0
+        else
+            val = 1.0 - ((absx-x1)/(x2-x1))**2
+        end if
 
-  integer(kind = intkind) :: count,rate
+        colfunc = val
 
-  double precision, save :: ticktime
+    end function colfunc
 
-  if (firstcall) then
+    double precision function gettime()
 
-     firstcall = .false.
+        logical, save :: firstcall = .true.
 
-     call system_clock(count, rate)
+        integer, parameter :: int32kind = selected_int_kind( 9)
+        integer, parameter :: int64kind = selected_int_kind(18)
 
-     ticktime = 1.0d0/dble(rate)
-     gettime  = dble(count)*ticktime
+        integer, parameter :: intkind = int64kind
 
-!     write(*,*) 'Clock resolution is ', ticktime*1.0e6, ', usecs'
+        integer(kind = intkind) :: count,rate
 
-  else
+        double precision, save :: ticktime
 
-     call system_clock(count)
+        if (firstcall) then
 
-     gettime = dble(count)*ticktime
+            firstcall = .false.
 
-  end if
+            call system_clock(count, rate)
 
-end function gettime
+            ticktime = 1.0d0/dble(rate)
+            gettime  = dble(count)*ticktime
+
+            !     write(*,*) 'Clock resolution is ', ticktime*1.0e6, ', usecs'
+
+        else
+
+            call system_clock(count)
+
+            gettime = dble(count)*ticktime
+
+        end if
+
+    end function gettime
 
 end module cfdio

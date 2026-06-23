@@ -1,409 +1,431 @@
 program cfd
 
-  use mpi
+    use mpi
 
-  use precision
-  use boundary
-  use jacobi
-  use cfdio
+    use precision
+    use boundary
+    use jacobi
+    use cfdio
 
-  implicit none
+    implicit none
 
-! Output frequency
+    ! Output frequency
 
-  integer, parameter :: printfreq = 1000
+    integer, parameter :: printfreq = 1000
 
-! Variables associated with convergence
+    ! Variables associated with convergence
 
-  real(wp) :: localerror, error, localbnorm, bnorm
+    real(wp) :: localerror, error, localbnorm, bnorm
 
-! Set tolerance for convergence; zero or negative means do not check
+    ! Set tolerance for convergence; zero or negative means do not check
 
-  real(wp), parameter :: tolerance = 0.0_wp
+    real(wp), parameter :: tolerance = 0.0_wp
 
-! Main arrays
+    ! Main arrays
 
-  real(wp), allocatable ::  psi(:,:), zet(:,:)
-  real(wp), allocatable ::  psitmp(:,:), zettmp(:,:)
+    real(wp), allocatable ::  psi(:,:), zet(:,:)
+    real(wp), allocatable ::  psitmp(:,:), zettmp(:,:)
 
-! Command-line arguments
+    ! Command-line arguments
 
-  integer :: scalefactor,  numiter
+    integer :: scalefactor,  numiter
 
-  real(wp) :: re = -1.0  ! re = 3.7 seems to be stability limit with Jacobi
+    real(wp) :: re = -1.0  ! re = 3.7 seems to be stability limit with Jacobi
 
-! Command-line parsing variables
-  integer :: nargs, i
+    ! Command-line parsing variables
+    integer :: nargs, i
 
-  integer, parameter :: maxline = 32
-  character(len=maxline) :: tmparg
+    integer, parameter :: maxline = 32
+    character(len=maxline) :: tmparg
 
-!  Basic sizes of simulation
+    !  Basic sizes of simulation
 
-  integer  :: bbase = 10 ! distance of bottom home from left boundary
-  integer  :: hbase = 15 ! distance of right hole from bottom boundary
+    integer  :: bbase = 10 ! distance of bottom home from left boundary
+    integer  :: hbase = 15 ! distance of right hole from bottom boundary
 
-  integer  :: wrbase = 5 ! width of hole on right side
-  integer  :: wbbase = 5 ! width of hole on bottom
+    integer  :: wrbase = 5 ! width of hole on right side
+    integer  :: wbbase = 5 ! width of hole on bottom
 
-  integer :: mbase = 32
-  integer :: nbase = 32
+    integer :: mbase = 32
+    integer :: nbase = 32
 
-  logical :: irrotational = .true., checkerr = .false.
+    logical :: irrotational = .true., checkerr = .false.
 
-!  Some auxiliary parameters and variables
+    !  Some auxiliary parameters and variables
 
-  integer :: m, n, ln, b, h, wr, wb
-  integer :: iter
+    integer :: m, n, ln, b, h, wr, wb
+    integer :: iter
 
-  double precision :: tstart, tstop, ttot, titer, modvsq, hue
+    double precision :: tstart, tstop, ttot, titer, modvsq, hue
 
-!  Variables needed for parallelisation
+    !  Variables needed for parallelisation
 
-  integer :: comm, rank, size, ierr
+    integer :: comm, rank, size, ierr
 
-!  Are we stopping based on tolerance?
+    !  Are we stopping based on tolerance?
 
-  if (tolerance .gt. 0.0) checkerr = .true.
+    if (tolerance .gt. 0.0) checkerr = .true.
 
-!  Parallel initialisation
+    !  Parallel initialisation
 
-  comm = MPI_COMM_WORLD
+    comm = MPI_COMM_WORLD
 
-  call mpi_init(ierr)
+    call mpi_init(ierr)
 
-  call mpi_comm_rank(comm, rank, ierr)
-  call mpi_comm_size(comm, size, ierr)
+    call mpi_comm_rank(comm, rank, ierr)
+    call mpi_comm_size(comm, size, ierr)
 
-!  Read in parameters
+    !  Read in parameters
 
-   if (command_argument_count() .lt. 2) then
+    if (command_argument_count() .lt. 2) then
         write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole]'
+        location of bottom hole] [-mbase width of box] [-nbase height of box]'
         stop
-   end if
+    end if
 
-   if (rank == 0) then
+    if (rank == 0) then
 
-      call get_command_argument(1, tmparg)
-      read(tmparg,*) scalefactor
-      call get_command_argument(2, tmparg)
-      read(tmparg,*) numiter
+        call get_command_argument(1, tmparg)
+        read(tmparg,*) scalefactor
+        call get_command_argument(2, tmparg)
+        read(tmparg,*) numiter
 
-      nargs = command_argument_count()
-      i = 3
+        nargs = command_argument_count()
+        i = 3
 
-do while (i .le. nargs)
-        call get_command_argument(i, tmparg)
+        do while (i .le. nargs)
+            call get_command_argument(i, tmparg)
 
-        select case (trim(tmparg))
+            select case (trim(tmparg))
 
-        case ("-r")
-                if (i .lt. nargs) then
+                case ("-r")
+                    if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) re
                         irrotational = .false.
-                end if
+                    end if
 
 
-        case ("-wrbase")
-                if (i .lt. nargs) then
+                case ("-wrbase")
+                    if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) wrbase
                         i = i + 1
-                end if
-        case ("-wbbase")
-                if (i .lt. nargs) then
+                    end if
+                case ("-wbbase")
+                    if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) wbbase
                         i = i + 1
-                end if
-        case ("-bbase")
-                if (i .lt. nargs) then
+                    end if
+                case ("-bbase")
+                    if (i .lt. nargs) then
                         call get_command_argument(i+1,tmparg)
                         read(tmparg, *) bbase
                         i = i + 1
-                end if
-        case ("-hbase")
-                if (i .lt. nargs) then
+                    end if
+                case ("-hbase")
+                    if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) hbase
                         i = i + 1
-                end if
-        end select
+                    end if
+                case ("-mbase")
+                    if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) mbase
+                        i = i + 1
+                    end if
+                case ("-nbase")
+                    if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) nbase
+                        i = i + 1
+                    end if
+            end select
 
-        i = i + 1
+            i = i + 1
 
         end do
 
-     if (.not. checkerr) then
-    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3)') &
-          scalefactor, numiter, wrbase, wbbase, hbase, bbase
- else
-    write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3, &
+        if (.not. checkerr) then
+            write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3)') &
+                    scalefactor, numiter, wrbase, wbbase, hbase, bbase
+        else
+            write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3, &
     '', tolerance = '', g11.4)') &
-          scalefactor, numiter, wrbase, wbbase, hbase, bbase
- end if
+                    scalefactor, numiter, wrbase, wbbase, hbase, bbase
+        end if
 
-     if (irrotational) then
+        if (irrotational) then
 
-        write(*,*) 'Irrotational flow'
+            write(*,*) 'Irrotational flow'
 
-     else
+        else
 
-        write(*,fmt='('' Reynolds number = '', f6.3)') re
-
-     end if
-
-  end if
-
-!  Broadcast runtime parameters to all the other processors
-
-  call mpi_bcast(scalefactor,  1, MPI_INTEGER, 0, comm, ierr)
-  call mpi_bcast(numiter,      1, MPI_INTEGER, 0, comm, ierr)
-  call mpi_bcast(re, 1,  MPI_WP, 0, comm, ierr)
-  call mpi_bcast(irrotational, 1, MPI_LOGICAL, 0, comm, ierr)
-  
-  ! Need to broadcast the other runtime parameters
-
-  call mpi_bcast(wrbase, 1, MPI_INTEGER, 0, comm, ierr)
-  call mpi_bcast(wbbase, 1, MPI_INTEGER, 0, comm, ierr)
-  call mpi_bcast(hbase,  1, MPI_INTEGER, 0, comm, ierr)
-  call mpi_bcast(bbase,  1, MPI_INTEGER, 0, comm, ierr)
-
-!  Calculate b, h & w and m & n
-
-  b = bbase*scalefactor
-  h = hbase*scalefactor
-  wr = wrbase*scalefactor
-  wb = wbbase*scalefactor
-  m = mbase*scalefactor
-  n = nbase*scalefactor
-
-  re = re / dble(scalefactor)
-
-!  Calculate local size
-
-  ln = n/size
-
-!  Consistency check
-
-  if (size*ln /= n) then
-
-     if (rank == 0) write(*,*) 'ERROR: n = ', n, ' does not divide onto ', &
-          size, ' processes'
-
-     call mpi_finalize(ierr)
-     stop
-
-  end if
-
-  if (rank == 0) then
-     write(*,fmt='('' Running CFD on '', i4, '' x '', i4, '' grid using '', &
-                  &i4, '' process(es) and '', i2, '' bit precision.'' )') m, n, size, wp*8
-  end if
-
-!  Allocate arrays, including halos on psi and tmp
-
-  allocate(psi(0:m+1, 0:ln+1))
-  allocate(zet(0:m+1, 0:ln+1))
-
-  allocate(psitmp(0:m+1, 0:ln+1))
-
-  if (.not. irrotational) then
-
-     allocate(zettmp(0:m+1, 0:ln+1))
-
-  end if
-
-!  Zero the psi array
-
-  psi(:,:) = 0.0
-  zet(:,:) = 0.0
-
-!  Set the psi boundary condtions which are constant
-
-   call boundarypsi(psi, m, ln, b, h, wr, wb, comm)
-
-!  Compute normalisation factor for error
-
-   localbnorm = sum(psi(:,:)**2)
-
-!  Do a boundary swap of psi
-
-   call haloswap(psi, m, ln, comm)
-
-   if (.not. irrotational) then
-
-!    Update the zeta boundary condtions which depend on psi
-
-     call boundaryzet(zet, psi, m, ln, comm)
-
-!    Update the normalisation
-
-     localbnorm = localbnorm + sum(zet(:,:)**2)
-
-!  Do a boundary swap of zeta
-
-     call haloswap(zet, m, ln, comm)
-
-  end if
-
-  call mpi_allreduce(localbnorm, bnorm, 1, MPI_WP, &
-       MPI_SUM, MPI_COMM_WORLD, ierr)
-
-   bnorm = sqrt(bnorm)
-
-!  Begin iterative Jacobi loop
-
-  if (rank == 0) then
-     write(*,*)
-     write(*,*) 'Starting main loop ...'
-     write(*,*)
-  end if
-
-!  Barriers purely to get consistent timing - not needed for correctness
-
-  call mpi_barrier(comm, ierr)
-
-  tstart = mpi_wtime()
-
-  do iter = 1, numiter
-
-!  Compute the new psi based on the old one
-
-     if (irrotational) then
-
-!  Call function with no vorticity
-
-        call jacobistep(psitmp, psi, m, ln)
-
-     else
-
-!  Call function containing vorticity
-
-        call jacobistepvort(zettmp, psitmp, zet, psi, m, ln, re)
-
-     end if
-
-!  Compute current error value if required
-
-     if (checkerr .or. iter == numiter) then
-
-        localerror = deltasq(psitmp, psi, m, ln)
-
-        if (.not. irrotational) then
-
-           localerror = localerror + deltasq(zettmp, zet, m, ln)
+            write(*,fmt='('' Reynolds number = '', f6.3)') re
 
         end if
 
-        call mpi_allreduce(localerror, error, 1, MPI_WP, &
-                           MPI_SUM, MPI_COMM_WORLD, ierr)
-
-        error = sqrt(error)
-
-        error = error / bnorm
-
-     end if
-
-!  Quit early if we have reached required tolerance
-
-     if (checkerr) then
-        if (error .lt. tolerance) then
-           if (rank == 0) write(*,*) 'CONVERGED iteration ', iter, &
-                                     ': terminating'
-           exit
+        if (b+wb >= m) then
+            write(*, *) 'Warning: bottom hole is outside of the box.'
         end if
-     end if
 
-!  Copy back
+        if (h+wr >= n) then
+            write(*, *) 'Warning: right hole is outside of the box.'
+        end if
 
-     psi(1:m, 1:ln) = psitmp(1:m, 1:ln)
+    end if
 
-     if (.not. irrotational) then
+    !  Broadcast runtime parameters to all the other processors
 
-        zet(1:m, 1:ln) = zettmp(1:m, 1:ln)
+    call mpi_bcast(scalefactor,  1, MPI_INTEGER, 0, comm, ierr)
+    call mpi_bcast(numiter,      1, MPI_INTEGER, 0, comm, ierr)
+    call mpi_bcast(re, 1,  MPI_WP, 0, comm, ierr)
+    call mpi_bcast(irrotational, 1, MPI_LOGICAL, 0, comm, ierr)
 
-     end if
+    ! Need to broadcast the other runtime parameters
 
-!  Do a boundary swap
+    call mpi_bcast(wrbase, 1, MPI_INTEGER, 0, comm, ierr)
+    call mpi_bcast(wbbase, 1, MPI_INTEGER, 0, comm, ierr)
+    call mpi_bcast(hbase,  1, MPI_INTEGER, 0, comm, ierr)
+    call mpi_bcast(bbase,  1, MPI_INTEGER, 0, comm, ierr)
+    call mpi_bcast(mbase,  1, MPI_INTEGER, 0, comm, ierr)
+    call mpi_bcast(nbase,  1, MPI_INTEGER, 0, comm, ierr)
 
-     call haloswap(psi, m, ln, comm)
+    !  Calculate b, h & w and m & n
 
-     if (.not. irrotational) then
+    b = bbase*scalefactor
+    h = hbase*scalefactor
+    wr = wrbase*scalefactor
+    wb = wbbase*scalefactor
+    m = mbase*scalefactor
+    n = nbase*scalefactor
 
-        call haloswap(zet, m, ln, comm)
+    re = re / dble(scalefactor)
 
-!    Update the zeta boundary condtions which depend on psi
+    !  Calculate local size
+
+    ln = n/size
+
+    !  Consistency check
+
+    if (size*ln /= n) then
+
+        if (rank == 0) write(*,*) 'ERROR: n = ', n, ' does not divide onto ', &
+                size, ' processes'
+
+        call mpi_finalize(ierr)
+        stop
+
+    end if
+
+    if (rank == 0) then
+        write(*,fmt='('' Running CFD on '', i4, '' x '', i4, '' grid using '', &
+                &i4, '' process(es) and '', i2, '' bit precision.'' )') m, n, size, wp*8
+    end if
+
+    !  Allocate arrays, including halos on psi and tmp
+
+    allocate(psi(0:m+1, 0:ln+1))
+    allocate(zet(0:m+1, 0:ln+1))
+
+    allocate(psitmp(0:m+1, 0:ln+1))
+
+    if (.not. irrotational) then
+
+        allocate(zettmp(0:m+1, 0:ln+1))
+
+    end if
+
+    !  Zero the psi array
+
+    psi(:,:) = 0.0
+    zet(:,:) = 0.0
+
+    !  Set the psi boundary condtions which are constant
+
+    call boundarypsi(psi, m, ln, b, h, wr, wb, comm)
+
+    !  Compute normalisation factor for error
+
+    localbnorm = sum(psi(:,:)**2)
+
+    !  Do a boundary swap of psi
+
+    call haloswap(psi, m, ln, comm)
+
+    if (.not. irrotational) then
+
+        !    Update the zeta boundary condtions which depend on psi
 
         call boundaryzet(zet, psi, m, ln, comm)
 
-     end if
+        !    Update the normalisation
 
-!  End iterative Jacobi loop
+        localbnorm = localbnorm + sum(zet(:,:)**2)
 
-     if (mod(iter,printfreq) == 0) then
+        !  Do a boundary swap of zeta
 
-        if (rank == 0) then
+        call haloswap(zet, m, ln, comm)
 
-           if (.not. checkerr) then
-              write(*,*) 'completed iteration ', iter
-           else
-              write(*,*) 'completed iteration ', iter, ', error = ', error
-           end if
+    end if
+
+    call mpi_allreduce(localbnorm, bnorm, 1, MPI_WP, &
+            MPI_SUM, MPI_COMM_WORLD, ierr)
+
+    bnorm = sqrt(bnorm)
+
+    !  Begin iterative Jacobi loop
+
+    if (rank == 0) then
+        write(*,*)
+        write(*,*) 'Starting main loop ...'
+        write(*,*)
+    end if
+
+    !  Barriers purely to get consistent timing - not needed for correctness
+
+    call mpi_barrier(comm, ierr)
+
+    tstart = mpi_wtime()
+
+    do iter = 1, numiter
+
+        !  Compute the new psi based on the old one
+
+        if (irrotational) then
+
+            !  Call function with no vorticity
+
+            call jacobistep(psitmp, psi, m, ln)
+
+        else
+
+            !  Call function containing vorticity
+
+            call jacobistepvort(zettmp, psitmp, zet, psi, m, ln, re)
 
         end if
-     end if
 
-  end do
+        !  Compute current error value if required
 
-  if (iter .gt. numiter) iter = numiter
+        if (checkerr .or. iter == numiter) then
 
-  call mpi_barrier(comm, ierr)
+            localerror = deltasq(psitmp, psi, m, ln)
 
-  tstop = mpi_wtime()
+            if (.not. irrotational) then
 
-  ttot  = tstop-tstart
-  titer = ttot/dble(iter)
+                localerror = localerror + deltasq(zettmp, zet, m, ln)
 
-  if (rank == 0) then
+            end if
 
-     write(*,*)
-     write(*,*) '... finished'
-     write(*,*)
-     write(*,fmt='('' After    '', i6, '' iterations, error is '', g11.4)') &
-          iter, error
-     write(*,fmt='('' Time for '', i6, '' iterations was '',&
-          &g11.4, '' seconds'')') iter, ttot
-     write(*,fmt='('' Each individual iteration took '', g11.4, '' seconds'')') &
-          titer
-     write(*,*)
-     write(*,*) 'Writing output file ...'
+            call mpi_allreduce(localerror, error, 1, MPI_WP, &
+                    MPI_SUM, MPI_COMM_WORLD, ierr)
 
-  end if
+            error = sqrt(error)
 
-!  Output results
+            error = error / bnorm
 
-  call writedatafiles(psi, m, ln, wrbase, hbase, wbbase, bbase, re, numiter, ttot, scalefactor, comm)
+        end if
 
-!  Output gnuplot file
+        !  Quit early if we have reached required tolerance
 
-  if (rank == 0) then
+        if (checkerr) then
+            if (error .lt. tolerance) then
+                if (rank == 0) write(*,*) 'CONVERGED iteration ', iter, &
+                        ': terminating'
+                exit
+            end if
+        end if
 
-     call writeplotfile(m, n, wr, wb, b, h, re, scalefactor)
+        !  Copy back
 
-  end if
+        psi(1:m, 1:ln) = psitmp(1:m, 1:ln)
 
-! Finish
+        if (.not. irrotational) then
 
-  call mpi_finalize(ierr)
+            zet(1:m, 1:ln) = zettmp(1:m, 1:ln)
 
-  if (rank == 0) then
-     write(*,*) ' ... finished'
-     write(*,*)
-     write(*,*) 'CFD completed'
-     write(*,*)
-  end if
+        end if
+
+        !  Do a boundary swap
+
+        call haloswap(psi, m, ln, comm)
+
+        if (.not. irrotational) then
+
+            call haloswap(zet, m, ln, comm)
+
+            !    Update the zeta boundary condtions which depend on psi
+
+            call boundaryzet(zet, psi, m, ln, comm)
+
+        end if
+
+        !  End iterative Jacobi loop
+
+        if (mod(iter,printfreq) == 0) then
+
+            if (rank == 0) then
+
+                if (.not. checkerr) then
+                    write(*,*) 'completed iteration ', iter
+                else
+                    write(*,*) 'completed iteration ', iter, ', error = ', error
+                end if
+
+            end if
+        end if
+
+    end do
+
+    if (iter .gt. numiter) iter = numiter
+
+    call mpi_barrier(comm, ierr)
+
+    tstop = mpi_wtime()
+
+    ttot  = tstop-tstart
+    titer = ttot/dble(iter)
+
+    if (rank == 0) then
+
+        write(*,*)
+        write(*,*) '... finished'
+        write(*,*)
+        write(*,fmt='('' After    '', i6, '' iterations, error is '', g11.4)') &
+                iter, error
+        write(*,fmt='('' Time for '', i6, '' iterations was '',&
+                &g11.4, '' seconds'')') iter, ttot
+        write(*,fmt='('' Each individual iteration took '', g11.4, '' seconds'')') &
+                titer
+        write(*,*)
+        write(*,*) 'Writing output file ...'
+
+    end if
+
+    !  Output results
+
+    call writedatafiles(psi, m, ln, wrbase, hbase, wbbase, bbase, re, numiter, ttot, scalefactor, comm)
+
+    !  Output gnuplot file
+
+    if (rank == 0) then
+
+        call writeplotfile(m, n, wrbase, wbbase, bbase, hbase, re, scalefactor)
+
+    end if
+
+    ! Finish
+
+    call mpi_finalize(ierr)
+
+    if (rank == 0) then
+        write(*,*) ' ... finished'
+        write(*,*)
+        write(*,*) 'CFD completed'
+        write(*,*)
+    end if
 
 end program cfd

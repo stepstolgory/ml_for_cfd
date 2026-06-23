@@ -1,5 +1,5 @@
 module precision
-    
+
     implicit none
 
 #ifdef SINGLE
