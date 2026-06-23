@@ -303,7 +303,7 @@ do while (i .le. nargs)
 
 !  Output results
 
-  call writedatafiles(psi, m, n, scalefactor)
+  call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re, numiter, ttot, scalefactor)
 
 !  Output gnuplot file
 

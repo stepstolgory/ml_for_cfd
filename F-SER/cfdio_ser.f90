@@ -6,9 +6,15 @@ module cfdio
 
 contains
 
-subroutine writedatafiles(psi, m, n, scale)
+subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale)
 
+  ! wr, h, wb, b must be their unscaled values
   integer :: m, n, scale
+
+  integer :: wr, h, wb, b, numiter
+  real(wp) :: re
+  double precision :: time
+
   real(wp) ::  psi(0:m+1, 0:n+1)
 
   real(wp), allocatable :: vel(:,:,:)
@@ -17,7 +23,10 @@ subroutine writedatafiles(psi, m, n, scale)
   real(wp) :: modvsq, hue
   integer :: i, j
 
-  integer, parameter :: iounitvel = 10, iounitcol = 11
+  integer, parameter :: iounitvel = 10, iounitcol = 11, iounitin = 12
+
+  logical :: header_needed
+  integer :: fsize
 
 ! Compute local velocities and colours
 
@@ -42,6 +51,25 @@ subroutine writedatafiles(psi, m, n, scale)
 
   open(unit=iounitcol, file='colourmap_ser.dat', form='formatted')
   open(unit=iounitvel, file='velocity_ser.dat',  form='formatted')
+  open(unit=iounitin, file='inputs.dat', form='formatted', status='unknown', &
+      access='sequential', position='append')
+
+  ! Write input data header if file is empty
+    inquire(unit=iounitin, size=fsize)
+
+    ! If size <= 0 then the file either doesn't exist or is empty
+    header_needed = (fsize <= 0)
+
+    if (header_needed) then
+      write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
+      write(iounitin,'(a)') '# precision = 32 corresponds to single and precision = 64 to double.'
+      write(iounitin,'(a)') '# time taken in seconds'
+      write(iounitin,'(a)') 'precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,time'
+    end if
+
+  ! Write input data to file
+    write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f6.3,",",i0,",",i0,",",g11.4)') &
+      wp*8, 1, wr, h, wb, b, re*scale, numiter, scale, time
 
   do j = 1, n
      do i = 1, m
