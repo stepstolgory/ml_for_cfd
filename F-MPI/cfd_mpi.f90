@@ -167,11 +167,11 @@ program cfd
 
         end if
 
-        if (b+wb >= m) then
+        if (b+wb >= mbase) then
             write(*, *) 'Warning: bottom hole is outside of the box.'
         end if
 
-        if (h+wr >= n) then
+        if (h+wr >= nbase) then
             write(*, *) 'Warning: right hole is outside of the box.'
         end if
 
