@@ -138,6 +138,55 @@ contains
 
     end subroutine writedatafiles
 
+    subroutine writerawfieldfiles(psi, m, n, comm)
+
+        integer :: m, n, comm          ! n is the local slab height (ln)
+        integer, parameter :: iounit = 10, tag = 1
+
+        real(wp) :: psi(0:m+1, 0:n+1)
+
+        real(wp), allocatable :: buf(:,:)
+        integer, dimension(MPI_STATUS_SIZE) :: status
+        integer :: size, rank, ierr, irank, i, j
+
+        call mpi_comm_size(comm, size, ierr)
+        call mpi_comm_rank(comm, rank, ierr)
+
+        allocate(buf(m, n))
+
+        if (rank == 0) then
+
+            open(unit=iounit, file='psi_mpi.dat', form='formatted')
+
+            ! Write header comments
+            write(iounit, '(a)') '# x increases left to right, y increases top to bottom'
+                
+            do irank = 0, size-1
+
+                if (irank == 0) then
+                buf(1:m, 1:n) = psi(1:m, 1:n)      ! rank 0's own interior
+                else
+                call mpi_recv(buf, m*n, MPI_WP, irank, tag, comm, status, ierr)
+                end if
+
+                do j = 1, n
+                write(iounit, '(*(g0,:,","))') (buf(i,j), i = 1, m)
+                end do
+
+            end do
+
+            close(unit=iounit)
+
+        else
+
+            buf(1:m, 1:n) = psi(1:m, 1:n)            ! pack interior contiguously
+            call mpi_ssend(buf, m*n, MPI_WP, 0, tag, comm, ierr)
+
+        end if
+
+        deallocate(buf)
+
+    end subroutine writerawfieldfiles
 
     subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
 
@@ -164,6 +213,7 @@ contains
         close(unit=iounit)
 
     end subroutine writeplotfile
+
 
 
     subroutine hue2rgb(hue, r, g, b)

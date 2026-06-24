@@ -408,6 +408,7 @@ program cfd
     !  Output results
 
     call writedatafiles(psi, m, ln, wrbase, hbase, wbbase, bbase, re, numiter, ttot, scalefactor, comm)
+    call writerawfieldfiles(psi, m, ln, comm)
 
     !  Output gnuplot file
 
