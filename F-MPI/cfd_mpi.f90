@@ -28,7 +28,7 @@ program cfd
 
     ! Command-line arguments
 
-    integer :: scalefactor,  numiter
+    integer :: scalefactor,  numiter, nrun = 1
 
     real(wp) :: re = -1.0  ! re = 3.7 seems to be stability limit with Jacobi
 
@@ -79,7 +79,7 @@ program cfd
 
     if (command_argument_count() .lt. 2) then
         write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole] [-mbase width of box] [-nbase height of box]'
+        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number]'
         stop
     end if
 
@@ -140,6 +140,12 @@ program cfd
                     if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) nbase
+                        i = i + 1
+                    end if
+                case ("-nrun")
+                    if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) nrun
                         i = i + 1
                     end if
             end select
@@ -407,7 +413,7 @@ program cfd
 
     !  Output results
 
-    call writedatafiles(psi, m, ln, wrbase, hbase, wbbase, bbase, re, numiter, ttot, scalefactor, comm)
+    call writedatafiles(psi, m, ln, wrbase, hbase, wbbase, bbase, re, numiter, ttot, scalefactor, nrun, comm)
     call writerawfieldfiles(psi, m, ln, comm)
 
     !  Output gnuplot file

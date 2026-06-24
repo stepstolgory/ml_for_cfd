@@ -7,9 +7,9 @@ module cfdio
 
 contains
 
-    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale, comm)
+    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale, nrun, comm)
 
-        integer :: m, n, scale, comm
+        integer :: m, n, scale, nrun, comm
 
         integer :: wr, h, wb, b, numiter
         real(wp) :: re
@@ -120,12 +120,12 @@ contains
                 write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
                 write(iounitin,'(a)') '# precision = 32 corresponds to single and precision = 64 to double.'
                 write(iounitin,'(a)') '# time taken in seconds'
-                write(iounitin,'(a)') 'precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,time'
+                write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,time'
             end if
 
             ! Write input data to file
-            write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f6.3,",",i0,",",i0,",",g11.4)') &
-                    wp*8, size, wr, h, wb, b, re*scale, numiter, scale, time
+            write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f6.3,",",i0,",",i0,",",g11.4)') &
+                    nrun, wp*8, size, wr, h, wb, b, re*scale, numiter, scale, time
 
             close(unit=iounitin)
 
