@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+import argparse
+import os
+from typing import Optional, Tuple, Union
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.colors import PowerNorm, TwoSlopeNorm
+
+ArrayOrPath = Union[str, "os.PathLike[str]", np.ndarray]
+
+
+def load_psi(path: Union[str, "os.PathLike[str]"]) -> np.ndarray:
+    
+    frame = pd.read_csv(path, sep=r"[\s,]+", header=None,
+                        engine="python", comment="#")
+    # Drop any fully empty edge column/row (e.g. from a stray leading delimiter).
+    frame = frame.dropna(axis=1, how="all").dropna(axis=0, how="all")
+
+    psi = frame.to_numpy(dtype=float)
+    if psi.ndim != 2 or psi.shape[0] < 2 or psi.shape[1] < 2:
+        raise ValueError(
+            f"Expected a 2D psi grid; got shape {psi.shape}. Each line should "
+            "hold one row of the field as comma separated values."
+        )
+    if np.isnan(psi).any():
+        raise ValueError(
+            "psi file contains non-numeric or ragged data (NaNs after load); "
+            "check the delimiter and that every row has the same length."
+        )
+    return psi
+
+
+def grid_size(psi: np.ndarray) -> Tuple[int, int]:
+    """Return the grid size as (m, n) = (nx, ny) for a [y, x] psi array."""
+    return psi.shape[1], psi.shape[0]
+
+
+def _as_array(psi: ArrayOrPath) -> np.ndarray:
+    """Accept either a loaded array or a path to a psi file."""
+    return psi if isinstance(psi, np.ndarray) else load_psi(psi)
+
+def compute_velocity(psi: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Compute velocity components from psi, at every grid point.
+
+    psi is indexed [y, x]. With unit grid spacing, numpy's gradient gives the
+    same central difference the solver uses at interior points, and a
+    one-sided difference on the outer ring (where no halo is available).
+
+        u =  d(psi)/dy  -> gradient along axis 0 (y)
+        v = -d(psi)/dx  -> minus gradient along axis 1 (x)
+
+    Both returned arrays have the same shape as psi, (n, m), indexed [y, x].
+    """
+    dpsi_dy = np.gradient(psi, axis=0)
+    dpsi_dx = np.gradient(psi, axis=1)
+    return dpsi_dy, -dpsi_dx
+
+
+def speed_squared(u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Velocity magnitude squared."""
+    return u ** 2 + v ** 2
+
+
+def _fig_size(m: int, n: int, base: float = 6.0, cap: float = 14.0) -> Tuple[float, float]:
+    """Pick a figure size that respects the m x n aspect ratio without going huge."""
+    aspect = n / max(m, 1)
+    if aspect >= 1.0:
+        return base, min(cap, base * aspect)
+    return min(cap, base / aspect), base
+
+
+def _show_field(ax, field: np.ndarray, *, cmap, norm=None, vmin=None, vmax=None):
+    """
+    Draw a scalar field indexed [y, x] with x horizontal and y vertical.
+    """
+    ny, nx = field.shape
+    image = ax.imshow(
+        field,
+        origin="lower",
+        extent=(0.5, nx + 0.5, 0.5, ny + 0.5),
+        aspect="equal",
+        cmap=cmap,
+        norm=norm,
+        vmin=vmin,
+        vmax=vmax,
+        interpolation="nearest",
+    )
+    ax.set_xlabel("x")
+    ax.set_ylabel("y")
+    return image
+
+
+def _quiver_unit_vectors(ax, u: np.ndarray, v: np.ndarray, *,
+                         step: int, colour: str) -> None:
+    """
+    Overplot unit velocity vectors, subsampled by `step`.
+    """
+    ny, nx = u.shape
+    xs = np.arange(1, nx + 1)[::step]
+    ys = np.arange(1, ny + 1)[::step]
+    X, Y = np.meshgrid(xs, ys)          # shape (len(ys), len(xs)) = [y, x]
+
+    us = u[::step, ::step]
+    vs = v[::step, ::step]
+    mag = np.hypot(us, vs)
+    mask = mag > 0
+    un = np.zeros_like(us)
+    vn = np.zeros_like(vs)
+    un[mask] = us[mask] / mag[mask]
+    vn[mask] = vs[mask] / mag[mask]
+
+    ax.quiver(
+        X, Y, un, vn,
+        color=colour,
+        pivot="middle",
+        angles="xy",
+        scale_units="xy",
+        scale=1.0 / (0.75 * step),   # unit vector drawn ~0.75*step cells long
+        width=0.003,
+        headwidth=3.0,
+    )
+
+
+def plot_velocity_field(
+    psi: ArrayOrPath,
+    *,
+    ax=None,
+    cmap: str = "jet",
+    gamma: float = 0.4,
+    vector_step: Optional[int] = None,
+    n_vectors: int = 25,
+    vector_colour: str = "white",
+    title: str = "Velocity magnitude and direction",
+):
+    psi = _as_array(psi)
+    m, n = grid_size(psi)
+    u, v = compute_velocity(psi)
+    mod2 = speed_squared(u, v)
+
+    created = ax is None
+    if created:
+        fig, ax = plt.subplots(figsize=_fig_size(m, n))
+    else:
+        fig = ax.figure
+
+    vmax = float(mod2.max()) or 1.0
+    norm = PowerNorm(gamma=gamma, vmin=0.0, vmax=vmax)
+    image = _show_field(ax, mod2, cmap=cmap, norm=norm)
+    cbar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
+    cbar.set_label(r"$|v|^2$")
+
+    if vector_step is None:
+        vector_step = max(1, min(m, n) // max(n_vectors, 1))
+    _quiver_unit_vectors(ax, u, v, step=vector_step, colour=vector_colour)
+
+    ax.set_title(title)
+    if created:
+        fig.tight_layout()
+    return ax
+
+def plot_psi_field(
+    psi: ArrayOrPath,
+    *,
+    ax=None,
+    cmap: str = "jet",
+    title: str = "Streamfunction psi",
+):
+    """Colour map of the psi field. Returns the matplotlib Axes."""
+    psi = _as_array(psi)
+    m, n = grid_size(psi)
+
+    created = ax is None
+    if created:
+        fig, ax = plt.subplots(figsize=_fig_size(m, n))
+    else:
+        fig = ax.figure
+
+    image = _show_field(ax, psi, cmap=cmap)
+    cbar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
+    cbar.set_label(r"$\psi$")
+    ax.set_title(title)
+    if created:
+        fig.tight_layout()
+    return ax
+
+
+def compute_norms(diff: np.ndarray,
+                  reference: Optional[np.ndarray] = None) -> dict:
+    
+    a = np.abs(diff)
+    out = {
+        "l1": float(a.mean()),
+        "l2": float(np.sqrt((diff ** 2).mean())),
+        "linf": float(a.max()),
+    }
+    if reference is not None:
+        denom_l1 = float(np.abs(reference).mean())
+        denom_l2 = float(np.sqrt((reference ** 2).mean()))
+        denom_linf = float(np.abs(reference).max())
+        out["rel_l1"] = out["l1"] / denom_l1 if denom_l1 else float("nan")
+        out["rel_l2"] = out["l2"] / denom_l2 if denom_l2 else float("nan")
+        out["rel_linf"] = out["linf"] / denom_linf if denom_linf else float("nan")
+    return out
+
+
+def _panel(fig, ax, field, *, cmap, label, title, norm=None, vmin=None, vmax=None):
+    image = _show_field(ax, field, cmap=cmap, norm=norm, vmin=vmin, vmax=vmax)
+    cbar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
+    cbar.set_label(label)
+    ax.set_title(title)
+    return image
+
+
+def _diverging_panel(fig, ax, field, *, cmap, label, title):
+    amax = float(np.abs(field).max()) or 1.0
+    norm = TwoSlopeNorm(vcenter=0.0, vmin=-amax, vmax=amax)
+    return _panel(fig, ax, field, cmap=cmap, label=label, title=title, norm=norm)
+
+
+def plot_diff(
+    psi_a: ArrayOrPath,
+    psi_b: ArrayOrPath,
+    *,
+    labels: Tuple[str, str] = ("A", "B"),
+    cmap_diff: str = "RdBu_r",
+    suptitle: Optional[str] = None,
+):
+    
+    a = _as_array(psi_a)
+    b = _as_array(psi_b)
+    if a.shape != b.shape:
+        raise ValueError(
+            f"psi grids must match in shape; got {a.shape} and {b.shape}. "
+            "The two runs must use the same grid size."
+        )
+
+    psi_diff = a - b
+    ua, va = compute_velocity(a)
+    ub, vb = compute_velocity(b)
+    mod2_a, mod2_b = speed_squared(ua, va), speed_squared(ub, vb)
+    mod2_diff = mod2_a - mod2_b
+
+    psi_norms = compute_norms(psi_diff, reference=b)
+    vel_norms = compute_norms(mod2_diff, reference=mod2_b)
+
+    fig, axes = plt.subplots(2, 3, figsize=(15, 9))
+
+    psi_vmin = min(a.min(), b.min())
+    psi_vmax = max(a.max(), b.max())
+    v_norm = PowerNorm(gamma=0.4, vmin=0.0,
+                       vmax=max(mod2_a.max(), mod2_b.max()) or 1.0)
+
+    _panel(fig, axes[0, 0], a, cmap="jet",
+           vmin=psi_vmin, vmax=psi_vmax, label=r"$\psi$",
+           title=f"psi ({labels[0]})")
+    _panel(fig, axes[0, 1], b, cmap="jet",
+           vmin=psi_vmin, vmax=psi_vmax, label=r"$\psi$",
+           title=f"psi ({labels[1]})")
+    _diverging_panel(fig, axes[0, 2], psi_diff, cmap=cmap_diff,
+                     label=r"$\Delta\psi$",
+                     title=(f"psi diff ({labels[0]} - {labels[1]})\n"
+                            f"L2={psi_norms['l2']:.3e}  "
+                            f"Linf={psi_norms['linf']:.3e}"))
+
+    _panel(fig, axes[1, 0], mod2_a, cmap="jet", norm=v_norm,
+           label=r"$|v|^2$", title=f"|v|^2 ({labels[0]})")
+    _panel(fig, axes[1, 1], mod2_b, cmap="jet", norm=v_norm,
+           label=r"$|v|^2$", title=f"|v|^2 ({labels[1]})")
+    _diverging_panel(fig, axes[1, 2], mod2_diff, cmap=cmap_diff,
+                     label=r"$\Delta |v|^2$",
+                     title=(f"|v|^2 diff ({labels[0]} - {labels[1]})\n"
+                            f"L2={vel_norms['l2']:.3e}  "
+                            f"Linf={vel_norms['linf']:.3e}"))
+
+    if suptitle:
+        fig.suptitle(suptitle, fontsize=14)
+    fig.tight_layout()
+
+    return fig, {"psi": psi_norms, "speed_squared": vel_norms}
+
+def _print_norms(norms: dict) -> None:
+    print("Error norms (field under test vs reference):")
+    for field, vals in norms.items():
+        print(f"  {field}:")
+        for key, val in vals.items():
+            print(f"    {key:9s} = {val:.6e}")
+
+
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Visualise CFD psi output and compare two runs.")
+    parser.add_argument("psi", help="path to a psi file")
+    parser.add_argument("--compare", metavar="PSI2",
+                        help="second psi file; produce a difference plot "
+                             "(first = under test, second = reference)")
+    parser.add_argument("--labels", nargs=2, default=["A", "B"],
+                        metavar=("LABEL_A", "LABEL_B"),
+                        help="labels for the two fields in a comparison")
+    parser.add_argument("--save", metavar="PREFIX",
+                        help="save figures to PREFIX_*.png instead of showing")
+    parser.add_argument("--gamma", type=float, default=0.4,
+                        help="PowerNorm gamma for the velocity colour map "
+                             "(0.4 mirrors gnuplot, 1.0 is linear)")
+    args = parser.parse_args(argv)
+    labels = tuple(args.labels)
+
+    if args.compare:
+        fig, norms = plot_diff(args.psi, args.compare, labels=labels,
+                               suptitle=f"{labels[0]} vs {labels[1]}")
+        _print_norms(norms)
+        if args.save:
+            out = f"{args.save}_diff.png"
+            fig.savefig(out, dpi=150, bbox_inches="tight")
+            print(f"saved {out}")
+        else:
+            plt.show()
+        return
+
+    psi = load_psi(args.psi)
+    m, n = grid_size(psi)
+    print(f"Loaded psi with grid {m} x {n} (array {psi.shape}).")
+
+    ax_v = plot_velocity_field(psi, gamma=args.gamma)
+    ax_p = plot_psi_field(psi)
+    if args.save:
+        ax_v.figure.savefig(f"{args.save}_velocity.png", dpi=150,
+                            bbox_inches="tight")
+        ax_p.figure.savefig(f"{args.save}_psi.png", dpi=150,
+                            bbox_inches="tight")
+        print(f"saved {args.save}_velocity.png and {args.save}_psi.png")
+    else:
+        plt.show()
+
+
+if __name__ == "__main__":
+    main()
