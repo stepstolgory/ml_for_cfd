@@ -328,6 +328,9 @@ program cfd
 
     call writeplotfile(m, n, wrbase, wbbase, bbase, hbase, re, scalefactor)
 
+    ! Output raw field
+    call writerawfieldfile(psi, m, n)
+
     ! Finish
 
     write(*,*) ' ... finished'

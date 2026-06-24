@@ -104,6 +104,24 @@ contains
 
     end subroutine writedatafiles
 
+    subroutine writerawfieldfile(psi, m, n)
+
+        integer :: m, n
+        integer, parameter :: iounit = 10
+        real(wp) :: psi(0:m+1, 0:n+1)
+
+        integer :: i, j
+
+        open(unit=iounit, file='psi_ser.dat', form='formatted')
+        ! Write header comments
+        write(iounit, '(a)') '# x increases left to right, y increases top to bottom'
+        do j = 1, n
+            write(iounit, '(*(g0,:,","))') (psi(i,j), i = 1, m)
+        end do
+
+        close(unit=iounit)
+
+    end subroutine writerawfieldfile
 
     subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
 
