@@ -4,16 +4,23 @@ module cfdio
 
     implicit none
 
+    ! In-solver gnuplot outputs (velocity_*.dat, colourmap_*.dat, and the .plt
+    ! that plots them) are disabled: velocity is derived in post-processing
+    ! (calc_vel) at full precision and plotting is done in Python. Set to
+    ! .true. to restore them.
+    logical, parameter :: write_field_outputs = .false.
+
 contains
 
-    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale, nrun, tolerance, outdir)
+    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale, nrun, tolerance, error, converged, outdir)
 
         ! wr, h, wb, b must be their unscaled values
         integer :: m, n, scale, nrun
 
         integer :: wr, h, wb, b, numiter
-        real(wp) :: re
-        double precision :: time
+        real(wp) :: re, error
+        logical :: converged
+        double precision :: time, tolerance
 
         real(wp) ::  psi(0:m+1, 0:n+1)
 
@@ -36,6 +43,8 @@ contains
 
         ! Compute local velocities and colours
 
+        if (write_field_outputs) then
+
         allocate(rgb(3,m,n))
         allocate(vel(2,m,n))
 
@@ -53,8 +62,12 @@ contains
             end do
         end do
 
+        end if
+
         !  Write out
         
+        if (write_field_outputs) then
+
         if (len_trim(outdir) > 0) then
             write(colour_file_name, '(a,a,i0,a)') trim(outdir), '/colourmap_', nrun, '.dat'
             write(velocity_file_name, '(a,a,i0,a)') trim(outdir), '/velocity_', nrun, '.dat'
@@ -65,6 +78,8 @@ contains
 
         open(unit=iounitcol, file=colour_file_name, form='formatted')
         open(unit=iounitvel, file=velocity_file_name,  form='formatted')
+
+        end if
 
         call get_environment_variable('CFD_INPUTS', datafile, ln, stat)
         if (stat /= 0 .or. ln == 0) datafile = '../inputs.dat'  ! fallback
@@ -82,12 +97,14 @@ contains
             write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
             write(iounitin,'(a)') '# precision = 32 corresponds to single and precision = 64 to double.'
             write(iounitin,'(a)') '# time taken in seconds'
-            write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,tol,time'
+            write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,tol,time,error,converged'
         end if
 
         ! Write input data to file
-        write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f6.3,",",i0,",",i0,",",g11.4,",",g11.4)') & 
-                nrun, wp*8, 1, wr, h, wb, b, re*scale, numiter, scale, tolerance, time
+        write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f0.3,",",i0,",",i0,",",g11.4,",",g11.4,",",g11.4,",",l1)') &
+                nrun, wp*8, 1, wr, h, wb, b, re*scale, numiter, scale, tolerance, time, error, converged
+
+        if (write_field_outputs) then
 
         do j = 1, n
             do i = 1, m
@@ -109,9 +126,12 @@ contains
             end do
         end do
 
-        close(unit=iounitin)
         close(unit=iounitcol)
         close(unit=iounitvel)
+
+        end if
+
+        close(unit=iounitin)
 
     end subroutine writedatafiles
 
@@ -152,6 +172,10 @@ contains
 
         character(len=*) :: outdir
         character(len=512) :: plot_file_name
+
+        ! The .plt only drives gnuplot over the colourmap/velocity files; skip
+        ! writing it when those are disabled (plotting is done in Python).
+        if (.not. write_field_outputs) return
 
         if (len_trim(outdir) > 0) then
             plot_file_name = trim(outdir)//'/cfd_ser.plt'

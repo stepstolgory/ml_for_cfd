@@ -53,7 +53,7 @@ program cfd
     integer  :: mbase = 32
     integer  :: nbase = 32
 
-    logical :: irrotational = .true., checkerr = .false.
+    logical :: irrotational = .true., checkerr = .false., converged = .false.
 
     !  Some auxiliary parameters and variables
 
@@ -286,6 +286,7 @@ program cfd
 
         if (checkerr) then
             if (error .lt. tolerance) then
+                converged = .true.
                 write(*,*) 'CONVERGED iteration ', iter, ': terminating'
                 exit
             end if
@@ -344,7 +345,7 @@ program cfd
 
     !  Output results
 
-    call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re, iter, ttot, scalefactor, nrun, tolerance, outdir)
+    call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir)
 
     !  Output gnuplot file
 
