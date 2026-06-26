@@ -4,5 +4,6 @@
 *.plt
 *.png
 cfd.exe
+cfd_*.exe
 .claude/
 __pycache__/
