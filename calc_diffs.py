@@ -4,17 +4,18 @@ import numpy as np
 import pandas as pd
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Save the single minus double difference field as a CSV table.")
-    parser.add_argument("single", help="single-precision psi file")
-    parser.add_argument("double", help="double-precision psi file")
-    parser.add_argument("--out", default="diff.dat",
-                        help="output data file (default: diff.dat)")
-    args = parser.parse_args()
+def diff_table(single, double) -> pd.DataFrame:
+    """
+    Build the single-minus-double difference table for a matched pair of psi
+    fields. Accepts loaded arrays or paths to psi files.
 
-    a = load_psi(args.single)            # single, [y, x]
-    b = load_psi(args.double)            # double, [y, x]
+    Returns a DataFrame with columns x, y, d_psi, d_u_x, d_u_y where (x, y) are
+    integer grid coordinates with (0, 0) at the bottom left, and the d_* values
+    are single minus double for the streamfunction and the two velocity
+    components.
+    """
+    a = single if isinstance(single, np.ndarray) else load_psi(single)   # single, [y, x]
+    b = double if isinstance(double, np.ndarray) else load_psi(double)   # double, [y, x]
     if a.shape != b.shape:
         raise ValueError(f"grids must match; got {a.shape} and {b.shape}")
 
@@ -24,15 +25,32 @@ def main():
     n, m = a.shape                       # (ny, nx)
     X, Y = np.meshgrid(np.arange(m), np.arange(n))   # (0,0) bottom left
 
-    table = pd.DataFrame({
+    return pd.DataFrame({
         "x": X.ravel(),
         "y": Y.ravel(),
         "d_psi": (a - b).ravel(),        # single - double
         "d_u_x": (ua - ub).ravel(),
         "d_u_y": (va - vb).ravel(),
     })
-    table.to_csv(args.out, index=False, float_format="%.16e")
-    print(f"saved {args.out}")
+
+
+def write_diff(single, double, out="diff.dat", float_format="%.16e") -> str:
+    """Compute the single-double diff table and write it to `out`. Returns out."""
+    diff_table(single, double).to_csv(out, index=False, float_format=float_format)
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Save the single minus double difference field as a CSV table.")
+    parser.add_argument("single", help="single-precision psi file")
+    parser.add_argument("double", help="double-precision psi file")
+    parser.add_argument("--out", default="diff.dat",
+                        help="output data file (default: diff.dat)")
+    args = parser.parse_args()
+
+    out = write_diff(args.single, args.double, out=args.out)
+    print(f"saved {out}")
 
 
 if __name__ == "__main__":
