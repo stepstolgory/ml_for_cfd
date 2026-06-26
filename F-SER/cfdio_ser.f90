@@ -6,7 +6,7 @@ module cfdio
 
 contains
 
-    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale, nrun)
+    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale, nrun, tolerance, outdir)
 
         ! wr, h, wb, b must be their unscaled values
         integer :: m, n, scale, nrun
@@ -30,6 +30,9 @@ contains
         character(len=256) :: datafile
         integer :: ln, stat
 
+        character(len=*) :: outdir
+        character(len=512) :: colour_file_name, velocity_file_name
+
 
         ! Compute local velocities and colours
 
@@ -51,9 +54,17 @@ contains
         end do
 
         !  Write out
+        
+        if (len_trim(outdir) > 0) then
+            write(colour_file_name, '(a,a,i0,a)') trim(outdir), '/colourmap_', nrun, '.dat'
+            write(velocity_file_name, '(a,a,i0,a)') trim(outdir), '/velocity_', nrun, '.dat'
+        else
+            write(colour_file_name, '(a,i0,a)') 'colourmap_', nrun, '.dat'
+            write(velocity_file_name, '(a,i0,a)') 'velocity_', nrun, '.dat'
+        end if
 
-        open(unit=iounitcol, file='colourmap_ser.dat', form='formatted')
-        open(unit=iounitvel, file='velocity_ser.dat',  form='formatted')
+        open(unit=iounitcol, file=colour_file_name, form='formatted')
+        open(unit=iounitvel, file=velocity_file_name,  form='formatted')
 
         call get_environment_variable('CFD_INPUTS', datafile, ln, stat)
         if (stat /= 0 .or. ln == 0) datafile = '../inputs.dat'  ! fallback
@@ -71,12 +82,12 @@ contains
             write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
             write(iounitin,'(a)') '# precision = 32 corresponds to single and precision = 64 to double.'
             write(iounitin,'(a)') '# time taken in seconds'
-            write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,time'
+            write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,tol,time'
         end if
 
         ! Write input data to file
-        write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f6.3,",",i0,",",i0,",",g11.4)') & 
-                nrun, wp*8, 1, wr, h, wb, b, re*scale, numiter, scale, time
+        write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f6.3,",",i0,",",i0,",",g11.4,",",g11.4)') & 
+                nrun, wp*8, 1, wr, h, wb, b, re*scale, numiter, scale, tolerance, time
 
         do j = 1, n
             do i = 1, m
@@ -104,15 +115,24 @@ contains
 
     end subroutine writedatafiles
 
-    subroutine writerawfieldfile(psi, m, n)
+    subroutine writerawfieldfile(psi, m, n, nrun, outdir)
 
-        integer :: m, n
+        integer :: m, n, nrun
         integer, parameter :: iounit = 10
         real(wp) :: psi(0:m+1, 0:n+1)
 
         integer :: i, j
 
-        open(unit=iounit, file='psi_ser.dat', form='formatted')
+        character(len=*) :: outdir
+        character(len=512) :: psi_file_name
+        
+        if (len_trim(outdir) > 0) then
+            write(psi_file_name, '(a,a,i0,a)') trim(outdir), '/psi_', nrun, '.dat'
+        else
+            write(psi_file_name, '(a,i0,a)') 'psi_', nrun, '.dat'
+        end if
+
+        open(unit=iounit, file=psi_file_name, form='formatted')
         ! Write header comments
         write(iounit, '(a)') '# x increases left to right, y increases top to bottom'
         do j = 1, n
@@ -123,13 +143,23 @@ contains
 
     end subroutine writerawfieldfile
 
-    subroutine writeplotfile(m, n, wr, wb, b, h, re, scale)
+    subroutine writeplotfile(m, n, wr, wb, b, h, re, scale, nrun, outdir)
 
-        integer :: m, n, wr, wb, b, h, scale
+        integer :: m, n, wr, wb, b, h, scale, nrun
         real(wp) :: re
         integer, parameter :: iounit = 10
+        
 
-        open(unit=iounit, file='cfd_ser.plt', form='formatted')
+        character(len=*) :: outdir
+        character(len=512) :: plot_file_name
+
+        if (len_trim(outdir) > 0) then
+            plot_file_name = trim(outdir)//'/cfd_ser.plt'
+        else
+            plot_file_name = 'cfd_ser.plt'
+        end if
+
+        open(unit=iounit, file=plot_file_name, form='formatted')
 
         write(iounit,*) 'set size square'
         write(iounit,*) 'set key off'
@@ -140,10 +170,10 @@ contains
         write(iounit,fmt='('' set xrange ['',i4,'':'',i4, '']'')') 1-scale, m+scale
         write(iounit,fmt='('' set yrange ['',i4,'':'',i4, '']'')') 1-scale, n+scale
 
-        write(iounit,fmt='('' plot "colourmap_ser.dat" w rgbimage, "velocity_ser.dat" u 1:2:&
+        write(iounit,fmt='('' plot "colourmap_'',i0,''.dat" w rgbimage, "velocity_'',i0, ''.dat" u 1:2:&
                 &('',i2,''*0.75*$3/sqrt($3**2+$4**2)):&
                 &('',i2,''*0.75*$4/sqrt($3**2+$4**2)) &
-                &with vectors  lc rgb "#ffffff"'')') scale, scale
+                &with vectors  lc rgb "#ffffff"'')') nrun, nrun, scale, scale
 
         close(unit=iounit)
 

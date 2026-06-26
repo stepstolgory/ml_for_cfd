@@ -48,4 +48,4 @@ tar:
 	tar cvf cfd.tar $(MF) $(INC) $(SRC)
 
 clean:
-	rm -f $(OBJ) $(EXE) $(BUILDDIR)/*.mod velocity_mpi.dat colourmap_mpi.dat cfd_mpi.plt core
+	rm -f $(OBJ) $(EXE) $(BUILDDIR)/*.mod velocity_mpi.dat colourmap_mpi.dat cfd_mpi.plt psi_mpi.dat core

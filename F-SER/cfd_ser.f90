@@ -17,7 +17,7 @@ program cfd
 
     ! Set tolerance for convergence; zero or negative means do not check
 
-    real(wp), parameter :: tolerance = 0.0_wp
+    real(wp) :: tolerance = 0.0_wp
 
     ! Main arrays
 
@@ -37,6 +37,10 @@ program cfd
 
     integer, parameter :: maxline = 32
     character(len=maxline) :: tmparg
+
+    !  Output directory (empty means current directory)
+
+    character(len=256) :: outdir = ''
 
     !  Basic sizes of simulation
 
@@ -60,14 +64,13 @@ program cfd
 
     !  Are we stopping based on tolerance?
 
-    if (tolerance .gt. 0.0) checkerr = .true.
 
     !  Parallel initialisation
 
     !  Read in parameters
     if (command_argument_count() .lt. 2) then
         write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number]'
+        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-outdir output directory]'
         stop
     end if
 
@@ -132,19 +135,32 @@ program cfd
                     read(tmparg, *) nrun
                     i = i + 1
                 end if
+            case ("-tol")
+                if (i .lt. nargs) then
+                    call get_command_argument(i+1, tmparg)
+                    read(tmparg, *) tolerance
+                    i = i + 1
+                end if
+            case ("-outdir")
+                if (i .lt. nargs) then
+                    call get_command_argument(i+1, outdir)
+                    i = i + 1
+                end if
         end select
 
         i = i + 1
 
     end do
 
+    if (tolerance .gt. 0.0) checkerr = .true.
+
     if (.not. checkerr) then
         write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3)') &
                 scalefactor, numiter, wrbase, wbbase, hbase, bbase
     else
         write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3, &
-    '', tolerance = '', g11.4)') &
-                scalefactor, numiter, wrbase, wbbase, hbase, bbase
+    '', tolerance = '', g11.9)') &
+                scalefactor, numiter, wrbase, wbbase, hbase, bbase, tolerance
     end if
 
     if (irrotational) then
@@ -328,14 +344,14 @@ program cfd
 
     !  Output results
 
-    call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re, numiter, ttot, scalefactor, nrun)
+    call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re, iter, ttot, scalefactor, nrun, tolerance, outdir)
 
     !  Output gnuplot file
 
-    call writeplotfile(m, n, wrbase, wbbase, bbase, hbase, re, scalefactor)
+    call writeplotfile(m, n, wrbase, wbbase, bbase, hbase, re, scalefactor, nrun, outdir)
 
     ! Output raw field
-    call writerawfieldfile(psi, m, n)
+    call writerawfieldfile(psi, m, n, nrun, outdir)
 
     ! Finish
 
