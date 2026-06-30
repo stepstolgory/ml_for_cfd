@@ -474,7 +474,7 @@ def plot_diff_table(
                      title=(f"psi diff ({labels[0]} - {labels[1]})\n"
                             f"L2={psi_norms['l2']:.3e}  "
                             f"Linf={psi_norms['linf']:.3e}"))
-    _panel(fig, axes[0, 1], d_speed, cmap=cmap_diff,
+    _panel(fig, axes[0, 1], d_speed, cmap='viridis',
            vmin=0.0, vmax=float(d_speed.max()) or 1.0,
            label=r"$|\Delta v|$",
            title=(f"velocity-difference magnitude\n"
