@@ -10,4 +10,4 @@ __pycache__/
 dataset
 *.slurm
 *.tar
-*.pdf
+*.pdfML/
