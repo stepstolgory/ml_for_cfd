@@ -352,9 +352,9 @@ def compute_norms(diff: np.ndarray,
     
     a = np.abs(diff)
     out = {
-        "l1": float(a.mean()),
-        "l2": float(np.sqrt((diff ** 2).mean())),
-        "linf": float(a.max()),
+        "l1": float(a.mean()), # Mean absolute difference
+        "l2": float(np.sqrt((diff ** 2).mean())), # Mean squared distance
+        "linf": float(a.max()), # Maximum difference
     }
     if reference is not None:
         denom_l1 = float(np.abs(reference).mean())
