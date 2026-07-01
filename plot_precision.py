@@ -51,6 +51,9 @@ PREC_LABEL = {DOUBLE: "double (64-bit)", SINGLE: "single (32-bit)"}
 def load_inputs(path: str) -> pd.DataFrame:
     """Load an inputs.dat metadata table, coercing the numeric columns."""
     df = pd.read_csv(path, comment="#", skipinitialspace=True)
+    if not df[df.converged == 'F'].empty:
+        df = df.drop(df[df.converged == 'F'].index)
+        print("Dropped runs:\n", df["run_number"].to_string(index=False))
     df.columns = [str(c).strip() for c in df.columns]
     for col in NUMERIC_COLUMNS:
         if col in df.columns:
