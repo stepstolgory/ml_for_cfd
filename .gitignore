@@ -7,8 +7,9 @@ cfd.exe
 cfd_*.exe
 .claude/
 __pycache__/
-dataset
+dataset*/
 *.slurm
 *.tar
 *.pdf
 ML/
+
