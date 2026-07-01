@@ -53,7 +53,6 @@ def load_inputs(path: str) -> pd.DataFrame:
     df = pd.read_csv(path, comment="#", skipinitialspace=True)
     if not df[df.converged == 'F'].empty:
         df = df.drop(df[df.converged == 'F'].index)
-        print("Dropped runs:\n", df["run_number"].to_string(index=False))
     df.columns = [str(c).strip() for c in df.columns]
     for col in NUMERIC_COLUMNS:
         if col in df.columns:
@@ -94,7 +93,7 @@ def _colours(n: int) -> list:
     if n <= 10:
         cmap = plt.get_cmap("tab10")
         return [cmap(i) for i in range(n)]
-    cmap = plt.get_cmap("viridis")
+    cmap = plt.get_cmap("tab20")
     return [cmap(i / (n - 1)) for i in range(n)]
 
 
