@@ -354,15 +354,22 @@ def compute_norms(diff: np.ndarray,
     out = {
         "l1": float(a.mean()), # Mean absolute difference
         "l2": float(np.sqrt((diff ** 2).mean())), # Mean squared distance
+        "median" : float(np.median(a)),
         "linf": float(a.max()), # Maximum difference
+        "range" : float(a.max()-a.min()),
     }
     if reference is not None:
         denom_l1 = float(np.abs(reference).mean())
         denom_l2 = float(np.sqrt((reference ** 2).mean()))
         denom_linf = float(np.abs(reference).max())
+        denom_median = float(np.median(np.abs(reference)))
+        denom_range = float(np.abs(reference).max()- np.abs(reference).min())
+
         out["rel_l1"] = out["l1"] / denom_l1 if denom_l1 else float("nan")
         out["rel_l2"] = out["l2"] / denom_l2 if denom_l2 else float("nan")
         out["rel_linf"] = out["linf"] / denom_linf if denom_linf else float("nan")
+        out["rel_median"] = out["median"] / denom_median if denom_median else float("nan")
+        out["rel_range"] = out["range"] / denom_range if denom_range else float("nan")
     return out
 
 
