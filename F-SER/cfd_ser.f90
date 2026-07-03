@@ -11,13 +11,16 @@ program cfd
 
     integer, parameter :: printfreq = 1000
 
-    ! Variables associated with convergence
+    ! Variables associated with convergence.  Norms accumulate in np ("norm
+    ! precision", == wp for single/double, double for half -- see precision).
 
-    real(wp) :: error, bnorm
+    real(np) :: error, bnorm
 
     ! Set tolerance for convergence; zero or negative means do not check
+    ! (double precision: a half-precision tolerance like 1e-8 would
+    ! underflow to zero and silently disable the check)
 
-    real(wp) :: tolerance = 0.0_wp
+    double precision :: tolerance = 0.0d0
 
     ! Main arrays
 
@@ -28,7 +31,11 @@ program cfd
 
     integer :: scalefactor,  numiter, nrun = 1
 
-    real(wp) :: re  =  -1.0 ! re = 3.7 seems to be stability limit with Jacobi
+    ! The Reynolds number is parsed and kept in double so the metadata records
+    ! the exact requested value whatever wp is; the solver works with the
+    ! wp copy re (scaled by the grid factor below).
+    double precision :: re_in = -1.0d0  ! re = 3.7 seems to be stability limit with Jacobi
+    real(wp) :: re
 
 
     ! Command-line parsing variables
@@ -70,7 +77,7 @@ program cfd
     !  Read in parameters
     if (command_argument_count() .lt. 2) then
         write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-outdir output directory]'
+        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-outdir output directory]'
         stop
     end if
 
@@ -90,7 +97,7 @@ program cfd
             case ("-r")
                 if (i .lt. nargs) then
                     call get_command_argument(i+1, tmparg)
-                    read(tmparg, *) re
+                    read(tmparg, *) re_in
                     irrotational = .false.
                 end if
             case ("-wrbase")
@@ -159,7 +166,7 @@ program cfd
                 scalefactor, numiter, wrbase, wbbase, hbase, bbase
     else
         write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3, &
-    '', tolerance = '', g11.9)') &
+    '', tolerance = '', g11.4)') &
                 scalefactor, numiter, wrbase, wbbase, hbase, bbase, tolerance
     end if
 
@@ -169,8 +176,16 @@ program cfd
 
     else
 
-        write(*,fmt='('' Reynolds number = '', f6.3)') re
+        write(*,fmt='('' Reynolds number = '', f6.3)') re_in
 
+    end if
+
+    if (bbase+wbbase >= mbase) then
+        write(*, *) 'Warning: bottom hole is outside of the box.'
+    end if
+
+    if (hbase+wrbase >= nbase) then
+        write(*, *) 'Warning: right hole is outside of the box.'
     end if
 
     !  Calculate b, h, wr & wb and m & n
@@ -182,15 +197,7 @@ program cfd
     m = mbase*scalefactor
     n = nbase*scalefactor
 
-    re = re / dble(scalefactor)
-
-    if (b+wb >= m) then
-        write(*, *) 'Warning: bottom hole is outside of the box.'
-    end if
-
-    if (h+wr >= n) then
-        write(*, *) 'Warning: right hole is outside of the box.'
-    end if
+    re = real(re_in / dble(scalefactor), wp)
 
     !  Calculate local size
     write(*,fmt='('' Running CFD on '', i4, '' x '', i4, &
@@ -218,9 +225,10 @@ program cfd
 
     call boundarypsi(psi, m, n, b, h, wr, wb)
 
-    !  Compute normalisation factor for error
+    !  Compute normalisation factor for error (accumulated in np: a half
+    !  precision sum of squares would overflow at 65504)
 
-    bnorm = sum(psi(:,:)**2)
+    bnorm = sum(real(psi(:,:), np)**2)
 
     !  Do a boundary swap of psi
 
@@ -232,7 +240,7 @@ program cfd
 
         !    Update the normalisation
 
-        bnorm = bnorm + sum(zet(:,:)**2)
+        bnorm = bnorm + sum(real(zet(:,:), np)**2)
 
     end if
 
@@ -345,14 +353,14 @@ program cfd
 
     !  Output results
 
-    call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir)
+    call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re_in, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir)
+
+    ! Output raw field
+    call writerawfieldfile(psi, m, n, nrun, outdir)
 
     !  Output gnuplot file
 
     call writeplotfile(m, n, wrbase, wbbase, bbase, hbase, re, scalefactor, nrun, outdir)
-
-    ! Output raw field
-    call writerawfieldfile(psi, m, n, nrun, outdir)
 
     ! Finish
 

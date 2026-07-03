@@ -35,14 +35,16 @@ contains
 
     end subroutine jacobistepvort
 
-    real(wp) function deltasq(new, old, m, n)
+    ! The difference is taken in wp (that is the precision experiment) but the
+    ! sum of squares accumulates in np: for half precision a wp accumulator
+    ! would overflow at 65504 and lose the small terms entirely.  For single
+    ! and double np == wp, so their behaviour is unchanged.
+    real(np) function deltasq(new, old, m, n)
 
         integer :: m, n
         real(wp), dimension(0:m+1, 0:n+1) :: new, old
 
-        integer :: ierr
-
-        deltasq =   sum((new(1:m,1:n)-old(1:m,1:n))**2)
+        deltasq = sum(real(new(1:m,1:n)-old(1:m,1:n), np)**2)
 
     end function deltasq
 

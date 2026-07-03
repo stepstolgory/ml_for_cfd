@@ -101,10 +101,13 @@ build_precision() {
         return
     fi
     echo "=== building $prec precision ==="
-    if [[ "$prec" == "single" ]]; then
-        make -C "$SRCDIR" clean >/dev/null; make -C "$SRCDIR" PREC=single
-    else
+    # PREC maps straight to the Makefile (single / half); double is the
+    # default build. Note PREC=half needs a compiler with 16-bit REALs
+    # (CCE); gfortran will stop with a clear #error.
+    if [[ "$prec" == "double" ]]; then
         make -C "$SRCDIR" clean >/dev/null; make -C "$SRCDIR"
+    else
+        make -C "$SRCDIR" clean >/dev/null; make -C "$SRCDIR" PREC="$prec"
     fi
     cp "$SRCDIR/build/cfd.exe" "$exe"
 }

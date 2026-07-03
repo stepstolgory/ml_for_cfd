@@ -13,9 +13,10 @@ program cfd
 
     integer, parameter :: printfreq = 1000
 
-    ! Variables associated with convergence
+    ! Variables associated with convergence.  Norms accumulate in np ("norm
+    ! precision", == wp for single/double, double for half -- see precision).
 
-    real(wp) :: localerror, error, localbnorm, bnorm
+    real(np) :: localerror, error, localbnorm, bnorm
 
     ! Set tolerance for convergence; zero or negative means do not check
 
@@ -30,7 +31,11 @@ program cfd
 
     integer :: scalefactor,  numiter, nrun = 1
 
-    real(wp) :: re = -1.0  ! re = 3.7 seems to be stability limit with Jacobi
+    ! The Reynolds number is parsed and kept in double so the metadata records
+    ! the exact requested value whatever wp is; the solver works with the
+    ! wp copy re (scaled by the grid factor below).
+    double precision :: re_in = -1.0d0  ! re = 3.7 seems to be stability limit with Jacobi
+    real(wp) :: re
 
     ! Command-line parsing variables
     integer :: nargs, i
@@ -83,7 +88,7 @@ program cfd
 
     if (command_argument_count() .lt. 2) then
         write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-outdir output directory]'
+        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-outdir output directory]'
         stop
     end if
 
@@ -105,7 +110,7 @@ program cfd
                 case ("-r")
                     if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
-                        read(tmparg, *) re
+                        read(tmparg, *) re_in
                         irrotational = .false.
                     end if
 
@@ -186,7 +191,7 @@ program cfd
 
         else
 
-            write(*,fmt='('' Reynolds number = '', f6.3)') re
+            write(*,fmt='('' Reynolds number = '', f6.3)') re_in
 
         end if
 
@@ -204,7 +209,7 @@ program cfd
 
     call mpi_bcast(scalefactor,  1, MPI_INTEGER, 0, comm, ierr)
     call mpi_bcast(numiter,      1, MPI_INTEGER, 0, comm, ierr)
-    call mpi_bcast(re, 1,  MPI_WP, 0, comm, ierr)
+    call mpi_bcast(re_in, 1,  MPI_DOUBLE_PRECISION, 0, comm, ierr)
     call mpi_bcast(irrotational, 1, MPI_LOGICAL, 0, comm, ierr)
 
     ! Need to broadcast the other runtime parameters
@@ -227,7 +232,7 @@ program cfd
     m = mbase*scalefactor
     n = nbase*scalefactor
 
-    re = re / dble(scalefactor)
+    re = real(re_in / dble(scalefactor), wp)
 
     !  Calculate local size
 
@@ -272,9 +277,10 @@ program cfd
 
     call boundarypsi(psi, m, ln, b, h, wr, wb, comm)
 
-    !  Compute normalisation factor for error
+    !  Compute normalisation factor for error (accumulated in np: a half
+    !  precision sum of squares would overflow at 65504)
 
-    localbnorm = sum(psi(:,:)**2)
+    localbnorm = sum(real(psi(:,:), np)**2)
 
     !  Do a boundary swap of psi
 
@@ -288,7 +294,7 @@ program cfd
 
         !    Update the normalisation
 
-        localbnorm = localbnorm + sum(zet(:,:)**2)
+        localbnorm = localbnorm + sum(real(zet(:,:), np)**2)
 
         !  Do a boundary swap of zeta
 
@@ -296,7 +302,7 @@ program cfd
 
     end if
 
-    call mpi_allreduce(localbnorm, bnorm, 1, MPI_WP, &
+    call mpi_allreduce(localbnorm, bnorm, 1, MPI_NP, &
             MPI_SUM, MPI_COMM_WORLD, ierr)
 
     bnorm = sqrt(bnorm)
@@ -345,7 +351,7 @@ program cfd
 
             end if
 
-            call mpi_allreduce(localerror, error, 1, MPI_WP, &
+            call mpi_allreduce(localerror, error, 1, MPI_NP, &
                     MPI_SUM, MPI_COMM_WORLD, ierr)
 
             error = sqrt(error)
@@ -433,7 +439,7 @@ program cfd
 
     !  Output results
 
-    call writedatafiles(psi, m, ln, wrbase, hbase, wbbase, bbase, re, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir, comm)
+    call writedatafiles(psi, m, ln, wrbase, hbase, wbbase, bbase, re_in, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir, comm)
     call writerawfieldfiles(psi, m, ln, nrun, outdir, comm)
 
     !  Output gnuplot file

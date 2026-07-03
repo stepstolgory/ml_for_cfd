@@ -2,9 +2,22 @@ MF=	Makefile
 MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
 FC=	gfortran
-# default build is double; "make PREC=single" builds single
+# default build is double; "make PREC=single" builds single and
+# "make PREC=half" builds IEEE half (16-bit; needs CCE ftn -- see precision_ser.f90)
+#
+# NOTE: make does not know PREC changed between invocations (it is a command
+# variable, not a file dependency), so switching PREC WITHOUT "make clean"
+# first silently relinks the previous precision's stale .o files. Always
+# clean before rebuilding at a different PREC.
+PREC ?= double
+ifeq ($(filter $(PREC),double single half),)
+  $(error Unrecognised PREC=$(PREC); expected one of: double, single, half)
+endif
 ifeq ($(PREC),single)
   PPFLAGS= -DSINGLE
+endif
+ifeq ($(PREC),half)
+  PPFLAGS= -DHALF
 endif
 FFLAGS=	-g -cpp $(PPFLAGS)
 LFLAGS=

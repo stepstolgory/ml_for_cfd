@@ -120,19 +120,22 @@ contains
 
             !  Send upper boundaries and receive lower ones
 
+            !  Counts are m*WP_COUNT: one count unit per element for single/
+            !  double, and bytes for half (see precision_mpi.F90).
+
             if (rank == 0) then
 
-                call mpi_send(x(1,n), m, MPI_WP, rank+1, &
+                call mpi_send(x(1,n), m*WP_COUNT, MPI_WP, rank+1, &
                         tag, comm, ierr)
 
             else if (rank == size-1) then
 
-                call mpi_recv(x(1,0), m, MPI_WP, rank-1, &
+                call mpi_recv(x(1,0), m*WP_COUNT, MPI_WP, rank-1, &
                         tag, comm, status, ierr)
             else
 
-                call mpi_sendrecv(x(1,n), m, MPI_WP, rank+1, tag, &
-                        x(1,0), m, MPI_WP, rank-1, tag, &
+                call mpi_sendrecv(x(1,n), m*WP_COUNT, MPI_WP, rank+1, tag, &
+                        x(1,0), m*WP_COUNT, MPI_WP, rank-1, tag, &
                         comm, status, ierr)
 
             end if
@@ -141,18 +144,18 @@ contains
 
             if (rank == 0) then
 
-                call mpi_recv(x(1,n+1), m, MPI_WP, rank+1, &
+                call mpi_recv(x(1,n+1), m*WP_COUNT, MPI_WP, rank+1, &
                         tag, comm, status, ierr)
 
             else if (rank == size-1) then
 
-                call mpi_send(x(1,1), m, MPI_WP, rank-1, &
+                call mpi_send(x(1,1), m*WP_COUNT, MPI_WP, rank-1, &
                         tag, comm, ierr)
 
             else
 
-                call mpi_sendrecv(x(1,1)  , m, MPI_WP, rank-1, tag, &
-                        x(1,n+1), m, MPI_WP, rank+1, tag, &
+                call mpi_sendrecv(x(1,1)  , m*WP_COUNT, MPI_WP, rank-1, tag, &
+                        x(1,n+1), m*WP_COUNT, MPI_WP, rank+1, tag, &
                         comm, status, ierr)
             end if
 

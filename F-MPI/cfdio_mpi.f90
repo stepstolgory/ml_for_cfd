@@ -18,7 +18,10 @@ contains
         integer :: m, n, scale, nrun, comm
 
         integer :: wr, h, wb, b, numiter
-        real(wp) :: re, error
+        ! re is the unscaled Reynolds number kept in double so the metadata
+        ! row is exact for every wp; error is the np convergence norm.
+        double precision :: re
+        real(np) :: error
         logical :: converged
         double precision :: time, tolerance
 
@@ -92,7 +95,7 @@ contains
                     call mpi_recv(rgb, 3*m*n, MPI_INTEGER, irank, tag, &
                             comm, status, ierr)
 
-                    call mpi_recv(vel, 2*m*n, MPI_WP, irank, tag, &
+                    call mpi_recv(vel, 2*m*n*WP_COUNT, MPI_WP, irank, tag, &
                             comm, status, ierr)
 
                 end if
@@ -144,14 +147,14 @@ contains
 
             if (header_needed) then
                 write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
-                write(iounitin,'(a)') '# precision = 32 corresponds to single and precision = 64 to double.'
+                write(iounitin,'(a)') '# precision = 16 corresponds to half, 32 to single and 64 to double.'
                 write(iounitin,'(a)') '# time taken in seconds'
                 write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,tol,time,error,converged'
             end if
 
             ! Write input data to file
             write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f0.3,",",i0,",",i0,",",g11.4,",",g11.4,",",g11.4,",",l1)') &
-                    nrun, wp*8, size, wr, h, wb, b, re*scale, numiter, scale, tolerance, time, error, converged
+                    nrun, wp*8, size, wr, h, wb, b, re, numiter, scale, tolerance, time, error, converged
 
             close(unit=iounitin)
 
@@ -159,7 +162,7 @@ contains
 
             if (write_field_outputs) then
             call mpi_ssend(rgb, 3*m*n, MPI_INTEGER, 0, tag, comm, ierr)
-            call mpi_ssend(vel, 2*m*n, MPI_WP, 0, tag, comm, ierr)
+            call mpi_ssend(vel, 2*m*n*WP_COUNT, MPI_WP, 0, tag, comm, ierr)
             end if
 
         end if
@@ -203,7 +206,7 @@ contains
                 if (irank == 0) then
                 buf(1:m, 1:n) = psi(1:m, 1:n)      ! rank 0's own interior
                 else
-                call mpi_recv(buf, m*n, MPI_WP, irank, tag, comm, status, ierr)
+                call mpi_recv(buf, m*n*WP_COUNT, MPI_WP, irank, tag, comm, status, ierr)
                 end if
 
                 do j = 1, n
@@ -217,7 +220,7 @@ contains
         else
 
             buf(1:m, 1:n) = psi(1:m, 1:n)            ! pack interior contiguously
-            call mpi_ssend(buf, m*n, MPI_WP, 0, tag, comm, ierr)
+            call mpi_ssend(buf, m*n*WP_COUNT, MPI_WP, 0, tag, comm, ierr)
 
         end if
 
