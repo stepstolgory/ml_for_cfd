@@ -1,15 +1,26 @@
+# --- Build artefacts (Fortran) ---
 *.mod
 *.o
+cfd.exe
+cfd_*.exe
+
+# --- Solver / analysis outputs ---
 *.dat
 *.plt
 *.png
-cfd.exe
-cfd_*.exe
-.claude/
-__pycache__/
-dataset*/
-*.slurm
+
+# --- Large data, archives, documents (kept locally, not in git) ---
+data/
 *.tar
 *.pdf
+
+# --- Machine-specific / generated ---
+.claude/
+__pycache__/
+*.slurm
+
+# --- Untracked large ML workspace (source not in this repo) ---
 ML/
-test_folder/
+
+# --- Smoke-test working directories (the *.sh drivers are tracked) ---
+tests/*_smoke/
