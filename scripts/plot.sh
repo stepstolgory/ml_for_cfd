@@ -7,23 +7,27 @@
 #   ./plot.sh [-d diffs_dir] [-o out_dir] [-- extra plot_fields.py args...]
 #
 # Options:
-#   -d   directory holding diff_<scale>.dat files (default: mpi_scale_results/diffs)
-#   -o   directory to write the PNGs into          (default: figs)
+#   -d   directory holding diff_<scale>.dat files
+#                            (default: data/datasets/mpi_scale_results/diffs)
+#   -o   directory to write the PNGs into          (default: results/figs)
 #   --   everything after this is passed straight to plot_fields.py
 #
 # Examples:
-#   ./plot.sh
-#   ./plot.sh -o figs
-#   ./plot.sh -d mpi_scale_results/diffs -o figs -- --gamma 1.0
+#   scripts/plot.sh
+#   scripts/plot.sh -o results/figs
+#   scripts/plot.sh -d data/datasets/mpi_scale_results/diffs -o results/figs -- --gamma 1.0
 #
 
 set -euo pipefail
 
+# Resolve this script's own directory so plot_fields.py is found regardless of CWD.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 SCALES=(1 2 4 8 16 32)
 
-FIELD_PY="plot_fields.py"
-DIFFS_DIR="mpi_scale_results/diffs"
-OUTDIR="figs"
+FIELD_PY="$SCRIPT_DIR/plot_fields.py"
+DIFFS_DIR="data/datasets/mpi_scale_results/diffs"
+OUTDIR="results/figs"
 EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do

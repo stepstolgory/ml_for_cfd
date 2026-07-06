@@ -20,7 +20,7 @@
 #   -p NRANKS      MPI ranks                   (default: 4)
 #   -n NUMITER     iteration cap               (default: 1000000)
 #   -t TOL         convergence tolerance       (default: 1e-8)
-#   -o OUTROOT     output root directory       (default: dataset)
+#   -o OUTROOT     output root directory       (default: data/datasets/dataset)
 #   --res LIST     Reynolds numbers, space- or comma-separated; use 'irrot'
 #                  (or -1) for irrotational flow      (default: irrot)
 #   --scales LIST  scale factors                       (default: 1 2 4 8 16)
@@ -32,9 +32,11 @@
 #   --dry-run      print what would run, without building or running
 #   -h, --help     show this help
 #
+# Run from the repository root, e.g.
+#
 # Examples:
-#   ./collect_data.sh --res "100 400 1000" --scales "1 2 4 8"
-#   ./collect_data.sh -m serial --res irrot --scales "1 2 4"
+#   scripts/collect_data.sh --res "100 400 1000" --scales "1 2 4 8"
+#   scripts/collect_data.sh -m serial --res irrot --scales "1 2 4"
 #
 
 set -euo pipefail
@@ -45,7 +47,7 @@ MODE="mpi"
 NRANKS=4
 NUMITER=1000000
 TOL="1e-8"
-OUTROOT="dataset"
+OUTROOT="data/datasets/dataset"
 RES="irrot"
 SCALES="1 2 4 8 16"
 PRECISIONS="double single"
@@ -196,4 +198,4 @@ for pi in "${!PREC_ARR[@]}"; do
 done
 
 echo "=== sweep complete: $n_done run(s), $n_skip skipped. Output in '$OUTROOT' ==="
-[[ "$DRY_RUN" -eq 0 ]] && echo "next: python dataset.py qc $OUTROOT/inputs.dat && python dataset.py diff $OUTROOT/inputs.dat"
+[[ "$DRY_RUN" -eq 0 ]] && echo "next: python scripts/dataset.py qc $OUTROOT/inputs.dat && python scripts/dataset.py diff $OUTROOT/inputs.dat"

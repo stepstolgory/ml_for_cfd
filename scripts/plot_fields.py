@@ -11,10 +11,10 @@ The kind is detected from the columns, or can be forced with ``--kind``. By
 default the figure is shown interactively; pass ``--outdir`` and/or ``--name``
 to save it to a file of your choosing instead.
 
-Examples:
-  python plot_fields.py mpi_scale_results/double/velocity_5.dat
-  python plot_fields.py mpi_scale_results/diffs/diff_16.dat \
-      --outdir figs --name diff_scale16
+Examples (run from the repository root):
+  python scripts/plot_fields.py data/datasets/mpi_scale_results/double/velocity_5.dat
+  python scripts/plot_fields.py data/datasets/mpi_scale_results/diffs/diff_16.dat \
+      --outdir results/figs --name diff_scale16
 """
 from __future__ import annotations
 

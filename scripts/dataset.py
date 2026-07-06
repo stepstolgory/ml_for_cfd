@@ -29,12 +29,12 @@ which the ML pipeline consumes — keep their existing names and schema.
 Pairing key (precision-independent): n_ranks, scale, re, r_width, r_loc,
 b_width, b_loc. Runs that share this key but differ in precision form a pair.
 
-Examples:
-  python dataset.py index mpi_scale_results/inputs.dat
-  python dataset.py index mpi_scale_results/inputs.dat --precision half
-  python dataset.py diff  mpi_scale_results/inputs.dat -o mpi_scale_results/diffs
-  python dataset.py diff  mpi_scale_results/inputs.dat --precision half
-  python dataset.py qc    mpi_scale_results/inputs.dat
+Examples (run from the repository root):
+  python scripts/dataset.py index data/datasets/mpi_scale_results/inputs.dat
+  python scripts/dataset.py index data/datasets/mpi_scale_results/inputs.dat --precision half
+  python scripts/dataset.py diff  data/datasets/mpi_scale_results/inputs.dat
+  python scripts/dataset.py diff  data/datasets/mpi_scale_results/inputs.dat --precision half
+  python scripts/dataset.py qc    data/datasets/mpi_scale_results/inputs.dat
 """
 from __future__ import annotations
 

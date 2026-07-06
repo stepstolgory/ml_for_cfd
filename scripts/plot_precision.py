@@ -23,10 +23,10 @@ comparison is unchanged when no half runs exist.
 By default the figure is shown interactively; pass ``--outdir`` and/or
 ``--name`` to save it where you want.
 
-Examples:
-  python plot_precision.py mpi_scale_results/inputs.dat
-  python plot_precision.py inputs.dat --outdir figs --name precision_sweep
-  python plot_precision.py inputs.dat --re 100 400 1000   # only these Re
+Examples (run from the repository root):
+  python scripts/plot_precision.py data/datasets/mpi_scale_results/inputs.dat
+  python scripts/plot_precision.py inputs.dat --outdir results/figs --name precision_sweep
+  python scripts/plot_precision.py inputs.dat --re 100 400 1000   # only these Re
 """
 from __future__ import annotations
 
