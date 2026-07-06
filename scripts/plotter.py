@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
-from typing import Optional, Tuple, Union
+from typing import Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -14,9 +14,8 @@ ArrayOrPath = Union[str, "os.PathLike[str]", np.ndarray]
 
 
 def load_psi(path: Union[str, "os.PathLike[str]"]) -> np.ndarray:
-    
-    frame = pd.read_csv(path, sep=r"[\s,]+", header=None,
-                        engine="python", comment="#")
+
+    frame = pd.read_csv(path, sep=r"[\s,]+", header=None, engine="python", comment="#")
     # Drop any fully empty edge column/row (e.g. from a stray leading delimiter).
     frame = frame.dropna(axis=1, how="all").dropna(axis=0, how="all")
 
@@ -34,7 +33,7 @@ def load_psi(path: Union[str, "os.PathLike[str]"]) -> np.ndarray:
     return psi
 
 
-def grid_size(psi: np.ndarray) -> Tuple[int, int]:
+def grid_size(psi: np.ndarray) -> tuple[int, int]:
     """Return the grid size as (m, n) = (nx, ny) for a [y, x] psi array."""
     return psi.shape[1], psi.shape[0]
 
@@ -74,8 +73,11 @@ def table_to_grid(table: pd.DataFrame, column: str) -> np.ndarray:
         raise ValueError(
             f"Column '{column}' not found; available columns are {list(table.columns)}."
         )
-    grid = (table.pivot(index="y", columns="x", values=column)
-                 .sort_index().sort_index(axis=1))
+    grid = (
+        table.pivot(index="y", columns="x", values=column)
+        .sort_index()
+        .sort_index(axis=1)
+    )
     if grid.isna().to_numpy().any():
         raise ValueError(
             f"Column '{column}' does not fill a complete rectangular grid; "
@@ -84,7 +86,7 @@ def table_to_grid(table: pd.DataFrame, column: str) -> np.ndarray:
     return grid.to_numpy(dtype=float)
 
 
-def compute_velocity(psi: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+def compute_velocity(psi: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """
     Compute velocity components from psi, at every grid point.
 
@@ -104,7 +106,7 @@ def compute_velocity(psi: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
 
 def speed_squared(u: np.ndarray, v: np.ndarray) -> np.ndarray:
     """Velocity magnitude squared."""
-    return u ** 2 + v ** 2
+    return u**2 + v**2
 
 
 def _run_number(psi_path: Union[str, "os.PathLike[str]"]) -> int:
@@ -144,32 +146,39 @@ def save_velocity(
     psi file; pass outdir to change it. Returns the path written.
     """
     psi = load_psi(psi_path)
-    u, v = compute_velocity(psi)        # u = u_x = d(psi)/dy, v = u_y = -d(psi)/dx
-    m, n = grid_size(psi)               # (nx, ny)
+    u, v = compute_velocity(psi)  # u = u_x = d(psi)/dy, v = u_y = -d(psi)/dx
+    m, n = grid_size(psi)  # (nx, ny)
 
     if nrun is None:
         nrun = _run_number(psi_path)
     if outdir is None:
         outdir = os.path.dirname(str(psi_path))
 
-    xs = np.arange(m)                   # x = 0 .. m-1, left to right
-    ys = np.arange(n)                   # y = 0 .. n-1, bottom to top
-    X, Y = np.meshgrid(xs, ys)          # shape (n, m), aligned with u and v
+    xs = np.arange(m)  # x = 0 .. m-1, left to right
+    ys = np.arange(n)  # y = 0 .. n-1, bottom to top
+    X, Y = np.meshgrid(xs, ys)  # shape (n, m), aligned with u and v
 
-    table = pd.DataFrame({
-        "x": X.ravel(),
-        "y": Y.ravel(),
-        "u_x": u.ravel(),
-        "u_y": v.ravel(),
-    })
+    table = pd.DataFrame(
+        {
+            "x": X.ravel(),
+            "y": Y.ravel(),
+            "u_x": u.ravel(),
+            "u_y": v.ravel(),
+        }
+    )
 
-    out_path = (os.path.join(outdir, f"velocity_{nrun}.dat")
-                if outdir else f"velocity_{nrun}.dat")
+    out_path = (
+        os.path.join(outdir, f"velocity_{nrun}.dat")
+        if outdir
+        else f"velocity_{nrun}.dat"
+    )
     table.to_csv(out_path, index=False, float_format=float_format)
     return out_path
 
 
-def _fig_size(m: int, n: int, base: float = 6.0, cap: float = 14.0) -> Tuple[float, float]:
+def _fig_size(
+    m: int, n: int, base: float = 6.0, cap: float = 14.0
+) -> tuple[float, float]:
     """Pick a figure size that respects the m x n aspect ratio without going huge."""
     aspect = n / max(m, 1)
     if aspect >= 1.0:
@@ -198,15 +207,16 @@ def _show_field(ax, field: np.ndarray, *, cmap, norm=None, vmin=None, vmax=None)
     return image
 
 
-def _quiver_unit_vectors(ax, u: np.ndarray, v: np.ndarray, *,
-                         step: int, colour: str) -> None:
+def _quiver_unit_vectors(
+    ax, u: np.ndarray, v: np.ndarray, *, step: int, colour: str
+) -> None:
     """
     Overplot unit velocity vectors, subsampled by `step`.
     """
     ny, nx = u.shape
     xs = np.arange(1, nx + 1)[::step]
     ys = np.arange(1, ny + 1)[::step]
-    X, Y = np.meshgrid(xs, ys)          # shape (len(ys), len(xs)) = [y, x]
+    X, Y = np.meshgrid(xs, ys)  # shape (len(ys), len(xs)) = [y, x]
 
     us = u[::step, ::step]
     vs = v[::step, ::step]
@@ -218,12 +228,15 @@ def _quiver_unit_vectors(ax, u: np.ndarray, v: np.ndarray, *,
     vn[mask] = vs[mask] / mag[mask]
 
     ax.quiver(
-        X, Y, un, vn,
+        X,
+        Y,
+        un,
+        vn,
         color=colour,
         pivot="middle",
         angles="xy",
         scale_units="xy",
-        scale=1.0 / (0.75 * step),   # unit vector drawn ~0.75*step cells long
+        scale=1.0 / (0.75 * step),  # unit vector drawn ~0.75*step cells long
         width=0.003,
         headwidth=3.0,
     )
@@ -247,7 +260,7 @@ def _draw_velocity(
     """
     fig = ax.figure
     mod2 = speed_squared(u, v)
-    n, m = mod2.shape                   # (ny, nx)
+    n, m = mod2.shape  # (ny, nx)
 
     vmax = float(mod2.max()) or 1.0
     norm = PowerNorm(gamma=gamma, vmin=0.0, vmax=vmax)
@@ -283,8 +296,17 @@ def plot_velocity_field(
     if created:
         fig, ax = plt.subplots(figsize=_fig_size(m, n))
 
-    _draw_velocity(ax, u, v, cmap=cmap, gamma=gamma, vector_step=vector_step,
-                   n_vectors=n_vectors, vector_colour=vector_colour, title=title)
+    _draw_velocity(
+        ax,
+        u,
+        v,
+        cmap=cmap,
+        gamma=gamma,
+        vector_step=vector_step,
+        n_vectors=n_vectors,
+        vector_colour=vector_colour,
+        title=title,
+    )
     if created:
         ax.figure.tight_layout()
     return ax
@@ -315,11 +337,21 @@ def plot_velocity_table(
     if created:
         fig, ax = plt.subplots(figsize=_fig_size(m, n))
 
-    _draw_velocity(ax, u, v, cmap=cmap, gamma=gamma, vector_step=vector_step,
-                   n_vectors=n_vectors, vector_colour=vector_colour, title=title)
+    _draw_velocity(
+        ax,
+        u,
+        v,
+        cmap=cmap,
+        gamma=gamma,
+        vector_step=vector_step,
+        n_vectors=n_vectors,
+        vector_colour=vector_colour,
+        title=title,
+    )
     if created:
         ax.figure.tight_layout()
     return ax
+
 
 def plot_psi_field(
     psi: ArrayOrPath,
@@ -347,28 +379,29 @@ def plot_psi_field(
     return ax
 
 
-def compute_norms(diff: np.ndarray,
-                  reference: Optional[np.ndarray] = None) -> dict:
-    
+def compute_norms(diff: np.ndarray, reference: Optional[np.ndarray] = None) -> dict:
+
     a = np.abs(diff)
     out = {
-        "l1": float(a.mean()), # Mean absolute difference
-        "l2": float(np.sqrt((diff ** 2).mean())), # Mean squared distance
-        "median" : float(np.median(a)),
-        "linf": float(a.max()), # Maximum difference
-        "range" : float(a.max()-a.min()),
+        "l1": float(a.mean()),  # Mean absolute difference
+        "l2": float(np.sqrt((diff**2).mean())),  # Mean squared distance
+        "median": float(np.median(a)),
+        "linf": float(a.max()),  # Maximum difference
+        "range": float(a.max() - a.min()),
     }
     if reference is not None:
         denom_l1 = float(np.abs(reference).mean())
-        denom_l2 = float(np.sqrt((reference ** 2).mean()))
+        denom_l2 = float(np.sqrt((reference**2).mean()))
         denom_linf = float(np.abs(reference).max())
         denom_median = float(np.median(np.abs(reference)))
-        denom_range = float(np.abs(reference).max()- np.abs(reference).min())
+        denom_range = float(np.abs(reference).max() - np.abs(reference).min())
 
         out["rel_l1"] = out["l1"] / denom_l1 if denom_l1 else float("nan")
         out["rel_l2"] = out["l2"] / denom_l2 if denom_l2 else float("nan")
         out["rel_linf"] = out["linf"] / denom_linf if denom_linf else float("nan")
-        out["rel_median"] = out["median"] / denom_median if denom_median else float("nan")
+        out["rel_median"] = (
+            out["median"] / denom_median if denom_median else float("nan")
+        )
         out["rel_range"] = out["range"] / denom_range if denom_range else float("nan")
     return out
 
@@ -391,11 +424,11 @@ def plot_diff(
     psi_a: ArrayOrPath,
     psi_b: ArrayOrPath,
     *,
-    labels: Tuple[str, str] = ("A", "B"),
+    labels: tuple[str, str] = ("A", "B"),
     cmap_diff: str = "RdBu_r",
     suptitle: Optional[str] = None,
 ):
-    
+
     a = _as_array(psi_a)
     b = _as_array(psi_b)
     if a.shape != b.shape:
@@ -417,30 +450,71 @@ def plot_diff(
 
     psi_vmin = min(a.min(), b.min())
     psi_vmax = max(a.max(), b.max())
-    v_norm = PowerNorm(gamma=0.4, vmin=0.0,
-                       vmax=max(mod2_a.max(), mod2_b.max()) or 1.0)
+    v_norm = PowerNorm(gamma=0.4, vmin=0.0, vmax=max(mod2_a.max(), mod2_b.max()) or 1.0)
 
-    _panel(fig, axes[0, 0], a, cmap="jet",
-           vmin=psi_vmin, vmax=psi_vmax, label=r"$\psi$",
-           title=f"psi ({labels[0]})")
-    _panel(fig, axes[0, 1], b, cmap="jet",
-           vmin=psi_vmin, vmax=psi_vmax, label=r"$\psi$",
-           title=f"psi ({labels[1]})")
-    _diverging_panel(fig, axes[0, 2], psi_diff, cmap=cmap_diff,
-                     label=r"$\Delta\psi$",
-                     title=(f"psi diff ({labels[0]} - {labels[1]})\n"
-                            f"L2={psi_norms['l2']:.3e}  "
-                            f"Linf={psi_norms['linf']:.3e}"))
+    _panel(
+        fig,
+        axes[0, 0],
+        a,
+        cmap="jet",
+        vmin=psi_vmin,
+        vmax=psi_vmax,
+        label=r"$\psi$",
+        title=f"psi ({labels[0]})",
+    )
+    _panel(
+        fig,
+        axes[0, 1],
+        b,
+        cmap="jet",
+        vmin=psi_vmin,
+        vmax=psi_vmax,
+        label=r"$\psi$",
+        title=f"psi ({labels[1]})",
+    )
+    _diverging_panel(
+        fig,
+        axes[0, 2],
+        psi_diff,
+        cmap=cmap_diff,
+        label=r"$\Delta\psi$",
+        title=(
+            f"psi diff ({labels[0]} - {labels[1]})\n"
+            f"L2={psi_norms['l2']:.3e}  "
+            f"Linf={psi_norms['linf']:.3e}"
+        ),
+    )
 
-    _panel(fig, axes[1, 0], mod2_a, cmap="jet", norm=v_norm,
-           label=r"$|v|^2$", title=f"|v|^2 ({labels[0]})")
-    _panel(fig, axes[1, 1], mod2_b, cmap="jet", norm=v_norm,
-           label=r"$|v|^2$", title=f"|v|^2 ({labels[1]})")
-    _diverging_panel(fig, axes[1, 2], mod2_diff, cmap=cmap_diff,
-                     label=r"$\Delta |v|^2$",
-                     title=(f"|v|^2 diff ({labels[0]} - {labels[1]})\n"
-                            f"L2={vel_norms['l2']:.3e}  "
-                            f"Linf={vel_norms['linf']:.3e}"))
+    _panel(
+        fig,
+        axes[1, 0],
+        mod2_a,
+        cmap="jet",
+        norm=v_norm,
+        label=r"$|v|^2$",
+        title=f"|v|^2 ({labels[0]})",
+    )
+    _panel(
+        fig,
+        axes[1, 1],
+        mod2_b,
+        cmap="jet",
+        norm=v_norm,
+        label=r"$|v|^2$",
+        title=f"|v|^2 ({labels[1]})",
+    )
+    _diverging_panel(
+        fig,
+        axes[1, 2],
+        mod2_diff,
+        cmap=cmap_diff,
+        label=r"$\Delta |v|^2$",
+        title=(
+            f"|v|^2 diff ({labels[0]} - {labels[1]})\n"
+            f"L2={vel_norms['l2']:.3e}  "
+            f"Linf={vel_norms['linf']:.3e}"
+        ),
+    )
 
     if suptitle:
         fig.suptitle(suptitle, fontsize=14)
@@ -452,7 +526,7 @@ def plot_diff(
 def plot_diff_table(
     table: Union[pd.DataFrame, str, "os.PathLike[str]"],
     *,
-    labels: Tuple[str, str] = ("single", "double"),
+    labels: tuple[str, str] = ("single", "double"),
     cmap_diff: str = "RdBu_r",
     suptitle: Optional[str] = None,
 ):
@@ -469,28 +543,55 @@ def plot_diff_table(
     d_psi = table_to_grid(df, "d_psi")
     d_ux = table_to_grid(df, "d_u_x")
     d_uy = table_to_grid(df, "d_u_y")
-    d_speed = np.hypot(d_ux, d_uy)      # |Δv| at each point
+    d_speed = np.hypot(d_ux, d_uy)  # |Δv| at each point
 
     psi_norms = compute_norms(d_psi)
     vel_norms = compute_norms(d_speed)
 
     fig, axes = plt.subplots(2, 2, figsize=(13, 11))
 
-    _diverging_panel(fig, axes[0, 0], d_psi, cmap=cmap_diff,
-                     label=r"$\Delta\psi$",
-                     title=(f"psi diff ({labels[0]} - {labels[1]})\n"
-                            f"L2={psi_norms['l2']:.3e}  "
-                            f"Linf={psi_norms['linf']:.3e}"))
-    _panel(fig, axes[0, 1], d_speed, cmap='viridis',
-           vmin=0.0, vmax=float(d_speed.max()) or 1.0,
-           label=r"$|\Delta v|$",
-           title=(f"velocity-difference magnitude\n"
-                  f"L2={vel_norms['l2']:.3e}  "
-                  f"Linf={vel_norms['linf']:.3e}"))
-    _diverging_panel(fig, axes[1, 0], d_ux, cmap=cmap_diff,
-                     label=r"$\Delta u_x$", title=r"$u_x$ difference")
-    _diverging_panel(fig, axes[1, 1], d_uy, cmap=cmap_diff,
-                     label=r"$\Delta u_y$", title=r"$u_y$ difference")
+    _diverging_panel(
+        fig,
+        axes[0, 0],
+        d_psi,
+        cmap=cmap_diff,
+        label=r"$\Delta\psi$",
+        title=(
+            f"psi diff ({labels[0]} - {labels[1]})\n"
+            f"L2={psi_norms['l2']:.3e}  "
+            f"Linf={psi_norms['linf']:.3e}"
+        ),
+    )
+    _panel(
+        fig,
+        axes[0, 1],
+        d_speed,
+        cmap="viridis",
+        vmin=0.0,
+        vmax=float(d_speed.max()) or 1.0,
+        label=r"$|\Delta v|$",
+        title=(
+            f"velocity-difference magnitude\n"
+            f"L2={vel_norms['l2']:.3e}  "
+            f"Linf={vel_norms['linf']:.3e}"
+        ),
+    )
+    _diverging_panel(
+        fig,
+        axes[1, 0],
+        d_ux,
+        cmap=cmap_diff,
+        label=r"$\Delta u_x$",
+        title=r"$u_x$ difference",
+    )
+    _diverging_panel(
+        fig,
+        axes[1, 1],
+        d_uy,
+        cmap=cmap_diff,
+        label=r"$\Delta u_y$",
+        title=r"$u_y$ difference",
+    )
 
     if suptitle:
         fig.suptitle(suptitle, fontsize=14)
@@ -509,23 +610,41 @@ def _print_norms(norms: dict) -> None:
 
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(
-        description="Visualise CFD psi output and compare two runs.")
+        description="Visualise CFD psi output and compare two runs."
+    )
     parser.add_argument("psi", help="path to a psi file")
-    parser.add_argument("--compare", metavar="PSI2",
-                        help="second psi file; produce a difference plot "
-                             "(first = under test, second = reference)")
-    parser.add_argument("--labels", nargs=2, default=["A", "B"],
-                        metavar=("LABEL_A", "LABEL_B"),
-                        help="labels for the two fields in a comparison")
-    parser.add_argument("--save", metavar="PREFIX",
-                        help="save figures to PREFIX_*.png instead of showing")
-    parser.add_argument("--gamma", type=float, default=0.4,
-                        help="PowerNorm gamma for the velocity colour map "
-                             "(0.4 mirrors gnuplot, 1.0 is linear)")
-    parser.add_argument("--save-velocity", action="store_true",
-                        help="write velocity_<nrun>.dat (columns x, y, u_x, "
-                             "u_y) next to the psi file, then exit without "
-                             "plotting")
+    parser.add_argument(
+        "--compare",
+        metavar="PSI2",
+        help="second psi file; produce a difference plot "
+        "(first = under test, second = reference)",
+    )
+    parser.add_argument(
+        "--labels",
+        nargs=2,
+        default=["A", "B"],
+        metavar=("LABEL_A", "LABEL_B"),
+        help="labels for the two fields in a comparison",
+    )
+    parser.add_argument(
+        "--save",
+        metavar="PREFIX",
+        help="save figures to PREFIX_*.png instead of showing",
+    )
+    parser.add_argument(
+        "--gamma",
+        type=float,
+        default=0.4,
+        help="PowerNorm gamma for the velocity colour map "
+        "(0.4 mirrors gnuplot, 1.0 is linear)",
+    )
+    parser.add_argument(
+        "--save-velocity",
+        action="store_true",
+        help="write velocity_<nrun>.dat (columns x, y, u_x, "
+        "u_y) next to the psi file, then exit without "
+        "plotting",
+    )
     args = parser.parse_args(argv)
     labels = tuple(args.labels)
 
@@ -536,8 +655,12 @@ def main(argv=None) -> None:
         return
 
     if args.compare:
-        fig, norms = plot_diff(args.psi, args.compare, labels=labels,
-                               suptitle=f"{labels[0]} vs {labels[1]}")
+        fig, norms = plot_diff(
+            args.psi,
+            args.compare,
+            labels=labels,
+            suptitle=f"{labels[0]} vs {labels[1]}",
+        )
         _print_norms(norms)
         if args.save:
             out = f"{args.save}_diff.png"
@@ -554,10 +677,8 @@ def main(argv=None) -> None:
     ax_v = plot_velocity_field(psi, gamma=args.gamma)
     ax_p = plot_psi_field(psi)
     if args.save:
-        ax_v.figure.savefig(f"{args.save}_velocity.png", dpi=150,
-                            bbox_inches="tight")
-        ax_p.figure.savefig(f"{args.save}_psi.png", dpi=150,
-                            bbox_inches="tight")
+        ax_v.figure.savefig(f"{args.save}_velocity.png", dpi=150, bbox_inches="tight")
+        ax_p.figure.savefig(f"{args.save}_psi.png", dpi=150, bbox_inches="tight")
         print(f"saved {args.save}_velocity.png and {args.save}_psi.png")
     else:
         plt.show()
