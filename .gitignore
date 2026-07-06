@@ -18,6 +18,8 @@ data/
 .claude/
 __pycache__/
 *.slurm
+_cache/
+*.json
 
 # --- Untracked large ML workspace (source not in this repo) ---
 ML/
