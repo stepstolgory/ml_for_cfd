@@ -645,7 +645,7 @@ def main(argv=None) -> None:
         "u_y) next to the psi file, then exit without "
         "plotting",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(   )
     labels = tuple(args.labels)
 
     if args.save_velocity:

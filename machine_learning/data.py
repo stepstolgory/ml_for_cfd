@@ -29,6 +29,17 @@ def load_index(index_csv: str = config.INDEX_CSV) -> pd.DataFrame:
     return df
 
 
+def _reroot(psi_path: str) -> str:
+    """Re-root a stored psi path under config.DATASET_DIR.
+
+    Index CSVs store absolute paths, which go stale if the dataset moves (e.g.
+    the 2026-07-06 repo reorg). The last three components
+    (re_<re>/<single|double>/psi_<n>.dat) are stable, so rebuild from those.
+    """
+    tail = "/".join(psi_path.replace("\\", "/").split("/")[-3:])
+    return os.path.join(config.DATASET_DIR, tail)
+
+
 def _cache_path(psi_path: str) -> str:
     tag = hashlib.md5(os.path.abspath(psi_path).encode()).hexdigest()[:16]
     base = os.path.splitext(os.path.basename(psi_path))[0]
@@ -82,8 +93,8 @@ def pairs_from_index(df: pd.DataFrame | None = None) -> list[Pair]:
                 grid_nx=int(r["grid_nx"]),
                 grid_ny=int(r["grid_ny"]),
                 both_converged=bool(r["both_converged"]),
-                single_psi=r["single_psi"],
-                double_psi=r["double_psi"],
+                single_psi=_reroot(r["single_psi"]),
+                double_psi=_reroot(r["double_psi"]),
                 single_time=float(r["single_time"]),
                 double_time=float(r["double_time"]),
                 single_error=float(r["single_error"]),

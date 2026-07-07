@@ -17,7 +17,7 @@ DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 RESULTS_DIR = os.path.join(PROJECT_ROOT, "results")
 
 # Dataset folder for training
-DATASET_DIR = os.path.join(DATA_DIR, "datasets/dataset_mixed_tol")
+DATASET_DIR = os.path.join(DATA_DIR, "datasets/dataset")
 INDEX_CSV = os.path.join(DATASET_DIR, "dataset_index.csv")
 
 CACHE_DIR = os.path.join(ML_DIR, "_cache")  # Cache large data files for faster access
@@ -29,4 +29,3 @@ for _d in (CACHE_DIR, CSV_OUT_DIR, FIGS_DIR):
 
 # Reproducibility
 SEED = 0
-

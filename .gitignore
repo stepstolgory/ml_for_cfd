@@ -32,3 +32,6 @@ ML/
 
 # --- Smoke-test working directories (the *.sh drivers are tracked) ---
 tests/*_smoke/
+
+#Lazyvim related files
+*.toml

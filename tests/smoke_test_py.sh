@@ -25,7 +25,7 @@ sed -i -E 's/^5,32,/5,16,/; s/^6,32,/6,16,/' inputs.dat
 echo "=== inputs.dat:"; cat inputs.dat
 
 cd ~/summer_internship
-PY=ML/.venv/bin/python
+PY=.venv/bin/python
 
 echo; echo "=== dataset.py qc ==="
 $PY scripts/dataset.py qc tests/py_smoke/inputs.dat
