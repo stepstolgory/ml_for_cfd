@@ -10,9 +10,15 @@ cfd_*.exe
 *.png
 
 # --- Large data, archives, documents (kept locally, not in git) ---
-data/
+# 'data' is a symlink to ~/cfd_data (the 12 GB tree lives outside the repo);
+# no trailing slash so git ignores the symlink itself, not just a directory.
+data
 *.tar
 *.pdf
+
+# --- Python environments ---
+.venv/
+venv/
 
 # --- Machine-specific / generated ---
 .claude/
