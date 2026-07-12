@@ -35,3 +35,4 @@ tests/*_smoke/
 
 #Lazyvim related files
 *.toml
+.fortls*
