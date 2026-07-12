@@ -13,14 +13,14 @@ module cfdio
 
 contains
 
-    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale, nrun, tolerance, error, converged, outdir,  comm)
+    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, v_infill, numiter, time, scale, nrun, tolerance, error, converged, outdir,  comm)
 
         integer :: m, n, scale, nrun, comm
 
         integer :: wr, h, wb, b, numiter
         ! re is the unscaled Reynolds number kept in double so the metadata
         ! row is exact for every wp; error is the np convergence norm.
-        double precision :: re
+        double precision :: re, v_infill
         real(np) :: error
         logical :: converged
         double precision :: time, tolerance
@@ -149,12 +149,12 @@ contains
                 write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
                 write(iounitin,'(a)') '# precision = 16 corresponds to half, 32 to single and 64 to double.'
                 write(iounitin,'(a)') '# time taken in seconds'
-                write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,tol,time,error,converged'
+                write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,v_infill,numiter,scale,tol,time,error,converged'
             end if
 
             ! Write input data to file
-            write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f0.3,",",i0,",",i0,",",g11.4,",",g11.4,",",g11.4,",",l1)') &
-                    nrun, wp*8, size, wr, h, wb, b, re, numiter, scale, tolerance, time, error, converged
+            write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f0.3,",",g11.4,",",i0,",",i0,",",g11.4,",",g11.4,",",g11.4,",",l1)') &
+                    nrun, wp*8, size, wr, h, wb, b, re, v_infill, numiter, scale, tolerance, time, error, converged
 
             close(unit=iounitin)
 
@@ -175,7 +175,6 @@ contains
         integer, parameter :: iounit = 10, tag = 1
 
         real(wp) :: psi(0:m+1, 0:n+1)
-
         real(wp), allocatable :: buf(:,:)
         integer, dimension(MPI_STATUS_SIZE) :: status
         integer :: size, rank, ierr, irank, i, j
@@ -189,7 +188,6 @@ contains
         allocate(buf(m, n))
 
         if (rank == 0) then
-
             if (len_trim(outdir) > 0) then
                 write(psi_file_name, '(a,a,i0,a)') trim(outdir), '/psi_', nrun, '.dat'
             else
@@ -207,14 +205,12 @@ contains
                 buf(1:m, 1:n) = psi(1:m, 1:n)      ! rank 0's own interior
                 else
                 call mpi_recv(buf, m*n*WP_COUNT, MPI_WP, irank, tag, comm, status, ierr)
-                end if
-
+                end if 
                 do j = 1, n
                 write(iounit, '(*(g0,:,","))') (buf(i,j), i = 1, m)
                 end do
 
             end do
-
             close(unit=iounit)
 
         else

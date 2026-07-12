@@ -7,7 +7,7 @@ module boundary
 
 contains
 
-    subroutine boundarypsi(psi, m, n, b, h, wr, wb, comm)
+    subroutine boundarypsi(psi, m, n, b, h, wr, wb, v_infill, comm)
 
         integer :: m, n, b, h, wr, wb, comm
 
@@ -19,6 +19,7 @@ contains
         integer :: jstart, jstop
 
         integer :: maxWidth
+        double precision :: v_infill 
         maxWidth = max(wr, wb)
 
         call mpi_comm_size(comm, size, ierr)
@@ -33,12 +34,16 @@ contains
 
             do i = b+1, b+wb-1
                 psi(i, 0) = float(i-b)
+                !psi(i,0) = 1
             end do
 
             do i = b+wb, m
                 psi(i, 0) = float(maxWidth)
+                !psi(i,0)=0
             end do
-
+          
+            v_infill = (psi(h+wr, 0) - psi(h-1,0)) / wr
+            write(*,fmt='(''Characteristic speed: '', g12.7 )') v_infill
         end if
 
         !  Set the boundary conditions on the right hand side
@@ -58,9 +63,9 @@ contains
             end if
 
         end do
-
     end subroutine boundarypsi
 
+    
     subroutine boundaryzet(zet, psi, m, n, comm)
 
         integer :: m, n, comm

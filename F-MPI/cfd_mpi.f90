@@ -34,7 +34,8 @@ program cfd
     ! The Reynolds number is parsed and kept in double so the metadata records
     ! the exact requested value whatever wp is; the solver works with the
     ! wp copy re (scaled by the grid factor below).
-    double precision :: re_in = -1.0d0  ! re = 3.7 seems to be stability limit with Jacobi
+    double precision :: re_in= -1.0d0  ! re = 3.7 seems to be stability limit with Jacobi
+    double precision :: v_infill
     real(wp) :: re
 
     ! Command-line parsing variables
@@ -134,7 +135,7 @@ program cfd
                         i = i + 1
                     end if
                 case ("-hbase")
-                    if (i .lt. nargs) then
+                     if (i .lt. nargs) then
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) hbase
                         i = i + 1
@@ -275,7 +276,7 @@ program cfd
 
     !  Set the psi boundary condtions which are constant
 
-    call boundarypsi(psi, m, ln, b, h, wr, wb, comm)
+    call boundarypsi(psi, m, ln, b, h, wr, wb, v_infill, comm)
 
     !  Compute normalisation factor for error (accumulated in np: a half
     !  precision sum of squares would overflow at 65504)
@@ -320,9 +321,7 @@ program cfd
     call mpi_barrier(comm, ierr)
 
     tstart = mpi_wtime()
-
     do iter = 1, numiter
-
         !  Compute the new psi based on the old one
 
         if (irrotational) then
@@ -438,14 +437,11 @@ program cfd
     end if
 
     !  Output results
-
-    call writedatafiles(psi, m, ln, wrbase, hbase, wbbase, bbase, re_in, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir, comm)
+    call writedatafiles(psi, m, ln, wrbase, hbase, wbbase, bbase, re_in, v_infill, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir, comm)
     call writerawfieldfiles(psi, m, ln, nrun, outdir, comm)
-
     !  Output gnuplot file
 
     if (rank == 0) then
-
         call writeplotfile(m, n, wrbase, wbbase, bbase, hbase, re, scalefactor, nrun, outdir)
 
     end if
