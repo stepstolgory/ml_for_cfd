@@ -7,6 +7,10 @@ from __future__ import annotations
 
 import os
 
+# ------------------------
+# Constants
+# ------------------------
+MAX_SIDE_LENGTH: int = 1024
 # -----------------------
 # Paths
 # -----------------------
@@ -17,7 +21,7 @@ DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 RESULTS_DIR = os.path.join(PROJECT_ROOT, "results")
 
 # Dataset folder for training
-DATASET_DIR = os.path.join(DATA_DIR, "datasets/dataset")
+DATASET_DIR = os.path.join(DATA_DIR, "datasets/dataset_5e6")
 INDEX_CSV = os.path.join(DATASET_DIR, "dataset_index.csv")
 
 CACHE_DIR = os.path.join(ML_DIR, "_cache")  # Cache large data files for faster access

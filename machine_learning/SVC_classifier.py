@@ -1,19 +1,33 @@
 import argparse
 
+
 import config
 import numpy as np
 import pandas as pd
 import scipy.stats as stats
-from scipy.ndimage import uniform_filter
-from ml_plotter import visualise_phaseA_data
+from ml_plotter import (
+    visualise_phaseA_data,
+    visualise_phaseB_data,
+    visualise_score_distribution,
+    plot_permutation_test,
+    plot_roc,
+)
 from plotter import compute_velocity
+from scipy.ndimage import uniform_filter
 from sklearn.inspection import permutation_importance
-from sklearn.metrics import accuracy_score, classification_report
+from sklearn.metrics import (
+    accuracy_score,
+    classification_report,
+    roc_curve,
+    roc_auc_score,
+)
 from sklearn.model_selection import (
     GroupKFold,
     StratifiedKFold,
+    cross_val_predict,
     cross_val_score,
     train_test_split,
+    permutation_test_score,
 )
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -61,6 +75,20 @@ def _scale_data(train, test):
 def _normalise(field: np.ndarray) -> np.ndarray:
     rms = np.sqrt(np.mean(field**2))
     return field / rms
+
+
+def _setup(phase: int, n_splits: int = 5):
+    df = load_data(phase)
+    y = df["label"]
+    X = df.drop(columns="label")
+    model = make_pipeline(StandardScaler(), SVC(kernel="rbf", random_state=config.SEED))
+    if phase == 0:
+        groups = None
+        cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=config.SEED)
+    else:
+        groups = X.pop("key")
+        cv = GroupKFold(n_splits=n_splits)
+    return X, y, groups, model, cv
 
 
 def featurise_A(field: np.ndarray, pair: Pair):
@@ -116,14 +144,14 @@ def load_data(phase: int = 0) -> pd.DataFrame:
     rows = []
     pairs = pairs_from_index()
     for p in pairs:
-        if p.both_converged:
-            sp, dp, _res = p.load()
-            if phase == 0:
-                rows.append(featurise_A(sp, p) | {"label": 0})
-                rows.append(featurise_A(dp, p) | {"label": 1})
-            else:
-                rows.append(featurise_B(sp, p) | {"label": 0})
-                rows.append(featurise_B(dp, p) | {"label": 1})
+        # if p.both_converged:
+        sp, dp, _res = p.load()
+        if phase == 0:
+            rows.append(featurise_A(sp, p) | {"label": 0})
+            rows.append(featurise_A(dp, p) | {"label": 1})
+        else:
+            rows.append(featurise_B(sp, p) | {"label": 0})
+            rows.append(featurise_B(dp, p) | {"label": 1})
     df = pd.DataFrame(rows)
     return df
 
@@ -152,19 +180,9 @@ def train_SVC(phase: int = 0):
 
 
 def crossval_SVC(phase: int = 0, n_splits: int = 5):
-    df = load_data(phase)
-    y = df["label"]
-    X = df.drop(columns="label")
+    X, y, groups, model, cv = _setup(phase, n_splits)
 
-    model = make_pipeline(StandardScaler(), SVC(kernel="rbf", random_state=config.SEED))
-
-    if phase == 0:
-        cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=config.SEED)
-        scores = cross_val_score(model, X, y, cv=cv, scoring="accuracy")
-    else:
-        groups = X.pop("key") if "key" in X.columns else None
-        cv = GroupKFold(n_splits=n_splits)
-        scores = cross_val_score(model, X, y, cv=cv, groups=groups)
+    scores = cross_val_score(model, X, y, cv=cv, groups=groups, scoring="accuracy")
 
     print(f"CV accuracy: {scores.mean():.2%} +- {scores.std():.2%} (baseline 50.00%)")
     print("per-fold:", np.round(scores, 3))
@@ -172,17 +190,12 @@ def crossval_SVC(phase: int = 0, n_splits: int = 5):
 
 
 def importance_SVC(phase: int = 0, n_splits: int = 5):
-    df = load_data(phase)
-    y = df["label"]
-    X = df.drop(columns="label")
-
-    model = make_pipeline(StandardScaler(), SVC(kernel="rbf", random_state=config.SEED))
+    X, y, groups, model, _ = _setup(phase, n_splits)
     if phase == 0:
         X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=0.2, stratify=y, random_seed=config.SEED
+            X, y, test_size=0.2, stratify=y, random_state=config.SEED
         )
     else:
-        groups = X.pop("key")
         train_idx, test_idx = next(GroupKFold(n_splits=n_splits).split(X, y, groups))
         X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
         y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
@@ -205,6 +218,43 @@ def importance_SVC(phase: int = 0, n_splits: int = 5):
     return r
 
 
+def scores_SVC(phase: int = 0, n_splits: int = 5):
+    X, y, groups, model, cv = _setup(phase, n_splits)
+    scores = cross_val_predict(
+        model, X, y, cv=cv, groups=groups, method="decision_function"
+    )
+
+    visualise_score_distribution(scores, y.to_numpy())
+    return scores
+
+
+def permutation_SVC(phase: int = 0, n_permutations: int = 200):
+    X, y, groups, model, cv = _setup(phase)
+    score, perm_scores, pvalue = permutation_test_score(
+        model,
+        X,
+        y,
+        cv=cv,
+        groups=groups,
+        scoring="accuracy",
+        n_permutations=n_permutations,
+        random_state=config.SEED,
+    )
+    plot_permutation_test(score, perm_scores, pvalue)
+    return score, pvalue
+
+
+def roc_SVC(phase: int = 0):
+    X, y, groups, model, cv = _setup(phase)
+    scores = cross_val_predict(
+        model, X, y, cv=cv, groups=groups, method="decision_function"
+    )
+    fpr, tpr, _ = roc_curve(y, scores)
+    auc = roc_auc_score(y, scores)
+    plot_roc(fpr, tpr, auc)
+    return auc
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -216,8 +266,12 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    train_SVC(int(args.phase != "A"))
+    # train_SVC(int(args.phase != "A"))
     crossval_SVC(int(args.phase != "A"))
 
-    importance_SVC(int(args.phase != "A"))
+    # importance_SVC(int(args.phase != "A"))
     # visualise_phaseA_data(load_data())
+    visualise_phaseB_data(load_data(phase=1))
+    scores_SVC(int(args.phase != "A"))
+    permutation_SVC(int(args.phase != "A"))
+    roc_SVC(int(args.phase != "A"))
