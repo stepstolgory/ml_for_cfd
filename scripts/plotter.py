@@ -544,7 +544,6 @@ def plot_diff_table(
     d_ux = table_to_grid(df, "d_u_x")
     d_uy = table_to_grid(df, "d_u_y")
     d_speed = np.hypot(d_ux, d_uy)  # |Δv| at each point
-
     psi_norms = compute_norms(d_psi)
     vel_norms = compute_norms(d_speed)
 
@@ -645,7 +644,7 @@ def main(argv=None) -> None:
         "u_y) next to the psi file, then exit without "
         "plotting",
     )
-    args = parser.parse_args(   )
+    args = parser.parse_args()
     labels = tuple(args.labels)
 
     if args.save_velocity:
