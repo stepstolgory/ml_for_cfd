@@ -86,7 +86,7 @@ def table_to_grid(table: pd.DataFrame, column: str) -> np.ndarray:
     return grid.to_numpy(dtype=float)
 
 
-def compute_velocity(psi: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def compute_velocity(psi: np.ndarray, v_in: float = 1) -> tuple[np.ndarray, np.ndarray]:
     """
     Compute velocity components from psi, at every grid point.
 
@@ -99,8 +99,8 @@ def compute_velocity(psi: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
     Both returned arrays have the same shape as psi, (n, m), indexed [y, x].
     """
-    dpsi_dy = np.gradient(psi, axis=0)
-    dpsi_dx = np.gradient(psi, axis=1)
+    dpsi_dy = np.gradient(psi, axis=0) / v_in
+    dpsi_dx = np.gradient(psi, axis=1) / v_in
     return dpsi_dy, -dpsi_dx
 
 
@@ -283,15 +283,16 @@ def plot_velocity_field(
     ax=None,
     cmap: str = "jet",
     gamma: float = 0.4,
+    v_in: float = 1.0,
     vector_step: Optional[int] = None,
     n_vectors: int = 25,
     vector_colour: str = "white",
     title: str = "Velocity magnitude and direction",
 ):
     psi = _as_array(psi)
+    print(psi.dtype)
     m, n = grid_size(psi)
-    u, v = compute_velocity(psi)
-
+    u, v = compute_velocity(psi, v_in)
     created = ax is None
     if created:
         fig, ax = plt.subplots(figsize=_fig_size(m, n))
@@ -612,6 +613,7 @@ def main(argv=None) -> None:
         description="Visualise CFD psi output and compare two runs."
     )
     parser.add_argument("psi", help="path to a psi file")
+    parser.add_argument("-v", type=float, help="infill velocity", default=1.0)
     parser.add_argument(
         "--compare",
         metavar="PSI2",
@@ -673,7 +675,7 @@ def main(argv=None) -> None:
     m, n = grid_size(psi)
     print(f"Loaded psi with grid {m} x {n} (array {psi.shape}).")
 
-    ax_v = plot_velocity_field(psi, gamma=args.gamma)
+    ax_v = plot_velocity_field(psi, gamma=args.gamma, v_in=args.v)
     ax_p = plot_psi_field(psi)
     if args.save:
         ax_v.figure.savefig(f"{args.save}_velocity.png", dpi=150, bbox_inches="tight")

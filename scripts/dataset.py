@@ -29,12 +29,19 @@ which the ML pipeline consumes — keep their existing names and schema.
 Pairing key (precision-independent): n_ranks, scale, re, r_width, r_loc,
 b_width, b_loc. Runs that share this key but differ in precision form a pair.
 
+``--key-v-infill`` adds v_infill to that key. The infill speed sets the whole
+psi boundary condition, so runs that differ in it are different problems and
+must not be paired -- pass this whenever a dataset sweeps the solver's -v. It
+is opt-in because the key is otherwise unchanged for datasets that hold v_infill
+fixed (and because metadata written before v_infill existed lacks the column).
+
 Examples (run from the repository root):
   python scripts/dataset.py index data/datasets/mpi_scale_results/inputs.dat
   python scripts/dataset.py index data/datasets/mpi_scale_results/inputs.dat --precision half
   python scripts/dataset.py diff  data/datasets/mpi_scale_results/inputs.dat
   python scripts/dataset.py diff  data/datasets/mpi_scale_results/inputs.dat --precision half
   python scripts/dataset.py qc    data/datasets/mpi_scale_results/inputs.dat
+  python scripts/dataset.py index data/datasets/v_sweep/inputs.dat --key-v-infill
 """
 from __future__ import annotations
 
@@ -57,16 +64,20 @@ PRECISION_BITS = {name: bits for bits, name in PRECISION_NAMES.items()}
 # Columns that, together, identify one discrete problem independent of precision.
 KEY_COLUMNS = ("n_ranks", "scale", "re", "r_width", "r_loc", "b_width", "b_loc")
 
+# Columns that also identify the problem but are only keyed on when asked for
+# (see --key-v-infill), mapped to the tag they contribute to a config key.
+OPTIONAL_KEY_COLUMNS = {"v_infill": "vi"}
+
 
 # --------------------------------------------------------------------------- #
 # Loading and indexing
 # --------------------------------------------------------------------------- #
 
-def load_metadata(path: str) -> pd.DataFrame:
+def load_metadata(path: str, extra_keys: tuple[str, ...] = ()) -> pd.DataFrame:
     """Load an inputs.dat run-metadata table, coercing numeric columns."""
     df = pd.read_csv(path, comment="#", skipinitialspace=True)
     df.columns = [str(c).strip() for c in df.columns]
-    required = {"run_number", "precision"} | set(KEY_COLUMNS)
+    required = {"run_number", "precision"} | set(KEY_COLUMNS) | set(extra_keys)
     missing = required - set(df.columns)
     if missing:
         raise ValueError(f"{path} is missing column(s) {sorted(missing)}; "
@@ -75,14 +86,23 @@ def load_metadata(path: str) -> pd.DataFrame:
         coerced = pd.to_numeric(df[col], errors="coerce")
         if coerced.notna().any():        # keep genuinely non-numeric columns as-is
             df[col] = coerced
+    for col in extra_keys:               # a blank here would silently merge runs
+        if df[col].isna().any():
+            blank = [int(r) for r in df.loc[df[col].isna(), "run_number"]]
+            raise ValueError(f"{path}: column '{col}' is being used as part of "
+                             f"the pairing key but is missing/non-numeric for "
+                             f"run(s) {blank}.")
     return df
 
 
-def config_key(row: pd.Series) -> str:
+def config_key(row: pd.Series, extra_keys: tuple[str, ...] = ()) -> str:
     """A short, precision-independent identifier for one run's configuration."""
-    return (f"nr{int(row['n_ranks'])}_s{int(row['scale'])}_re{row['re']:g}"
-            f"_rw{int(row['r_width'])}_rl{int(row['r_loc'])}"
-            f"_bw{int(row['b_width'])}_bl{int(row['b_loc'])}")
+    key = (f"nr{int(row['n_ranks'])}_s{int(row['scale'])}_re{row['re']:g}"
+           f"_rw{int(row['r_width'])}_rl{int(row['r_loc'])}"
+           f"_bw{int(row['b_width'])}_bl{int(row['b_loc'])}")
+    for col in extra_keys:
+        key += f"_{OPTIONAL_KEY_COLUMNS[col]}{row[col]:g}"
+    return key
 
 
 def find_psi_files(runs_root: str) -> Dict[int, str]:
@@ -119,7 +139,8 @@ def psi_shape(path: str) -> tuple[int, int]:
 
 
 def build_pairs(df: pd.DataFrame,
-                reduced: int = SINGLE) -> tuple[pd.DataFrame, List[str]]:
+                reduced: int = SINGLE,
+                extra_keys: tuple[str, ...] = ()) -> tuple[pd.DataFrame, List[str]]:
     """
     Pair `reduced`-precision (16 or 32 bit) and double runs by configuration.
 
@@ -128,10 +149,14 @@ def build_pairs(df: pd.DataFrame,
     name (single_* / half_*) and double_*.  If a configuration has several
     runs at the same precision (e.g. a re-run), the highest run number wins
     and a warning is recorded.
+
+    `extra_keys` names further metadata columns that must also match for two
+    runs to count as the same problem (see OPTIONAL_KEY_COLUMNS); they are
+    carried through onto the pair rows.
     """
     rname = PRECISION_NAMES[reduced]
     df = df.copy()
-    df["key"] = df.apply(config_key, axis=1)
+    df["key"] = df.apply(config_key, axis=1, extra_keys=extra_keys)
     warnings: List[str] = []
     rows = []
 
@@ -153,13 +178,16 @@ def build_pairs(df: pd.DataFrame,
 
         s, d = by_prec[reduced], by_prec[DOUBLE]
         row = {"key": key, "scale": int(s["scale"]), "re": float(s["re"]),
-               "n_ranks": int(s["n_ranks"]),
+               "n_ranks": int(s["n_ranks"])}
+        for col in extra_keys:       # matched by construction, so take either side
+            row[col] = float(s[col])
+        row.update({
                f"{rname}_run": int(s["run_number"]),
                "double_run": int(d["run_number"]),
                f"{rname}_iters": int(s["numiter"]) if "numiter" in s else None,
                "double_iters": int(d["numiter"]) if "numiter" in d else None,
                f"{rname}_time": float(s["time"]) if "time" in s else None,
-               "double_time": float(d["time"]) if "time" in d else None}
+               "double_time": float(d["time"]) if "time" in d else None})
         for opt in ("error", "converged"):     # picked up if the solver records them
             if opt in s.index:
                 row[f"{rname}_{opt}"] = s[opt]
@@ -199,9 +227,15 @@ def _default_suffix(reduced: int) -> str:
     return "" if reduced == SINGLE else f"_{PRECISION_NAMES[reduced]}"
 
 
-def _index(df, runs_root, reduced: int) -> pd.DataFrame:
+def _extra_keys(args) -> tuple[str, ...]:
+    """Optional pairing columns switched on from the command line."""
+    return ("v_infill",) if args.key_v_infill else ()
+
+
+def _index(df, runs_root, reduced: int,
+           extra_keys: tuple[str, ...] = ()) -> pd.DataFrame:
     psi_map = find_psi_files(runs_root)
-    pairs, warnings = build_pairs(df, reduced)
+    pairs, warnings = build_pairs(df, reduced, extra_keys)
     pairs = attach_paths(pairs, psi_map, reduced)
     for w in warnings:
         print(f"  note: {w}")
@@ -210,9 +244,10 @@ def _index(df, runs_root, reduced: int) -> pd.DataFrame:
 
 def cmd_index(args) -> None:
     reduced = PRECISION_BITS[args.precision]
-    df = load_metadata(args.inputs)
+    extra = _extra_keys(args)
+    df = load_metadata(args.inputs, extra)
     runs_root = args.runs_root or os.path.dirname(os.path.abspath(args.inputs))
-    pairs = _index(df, runs_root, reduced)
+    pairs = _index(df, runs_root, reduced, extra)
     out = args.out or os.path.join(
         runs_root, f"dataset_index{_default_suffix(reduced)}.csv")
     _write_index(pairs, out, reduced)
@@ -222,9 +257,10 @@ def cmd_index(args) -> None:
 def cmd_diff(args) -> None:
     reduced = PRECISION_BITS[args.precision]
     rname = PRECISION_NAMES[reduced]
-    df = load_metadata(args.inputs)
+    extra = _extra_keys(args)
+    df = load_metadata(args.inputs, extra)
     runs_root = args.runs_root or os.path.dirname(os.path.abspath(args.inputs))
-    pairs = _index(df, runs_root, reduced)
+    pairs = _index(df, runs_root, reduced, extra)
 
     outdir = args.outdir or os.path.join(
         runs_root, f"diffs{_default_suffix(reduced)}")
@@ -250,7 +286,8 @@ def cmd_diff(args) -> None:
 
 
 def cmd_qc(args) -> None:
-    df = load_metadata(args.inputs)
+    extra = _extra_keys(args)
+    df = load_metadata(args.inputs, extra)
     runs_root = args.runs_root or os.path.dirname(os.path.abspath(args.inputs))
     psi_map = find_psi_files(runs_root)
 
@@ -290,7 +327,7 @@ def cmd_qc(args) -> None:
         if df[df["precision"] == reduced].empty:
             continue
         rname = PRECISION_NAMES[reduced]
-        pairs, warnings = build_pairs(df, reduced)
+        pairs, warnings = build_pairs(df, reduced, extra)
         pairs = attach_paths(pairs, psi_map, reduced)
         n_pairs += len(pairs)
         for w in warnings:
@@ -336,6 +373,12 @@ def main(argv=None) -> None:
                         help="reduced precision to pair against double for "
                              "index/diff (default: single; qc always checks "
                              "every precision present)")
+    common.add_argument("--key-v-infill", action="store_true",
+                        help="also require v_infill to match when pairing runs. "
+                             "Pass this for any dataset that sweeps the solver's "
+                             "-v: the infill speed sets the psi boundary "
+                             "condition, so runs differing in it are different "
+                             "problems and would otherwise be paired wrongly")
 
     p_index = sub.add_parser("index", parents=[common],
                              help="write dataset_index.csv of matched pairs")
