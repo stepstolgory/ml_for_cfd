@@ -35,6 +35,11 @@ program cfd
     ! the exact requested value whatever wp is; the solver works with the
     ! wp copy re (scaled by the grid factor below).
     double precision :: re_in = -1.0d0  ! re = 3.7 seems to be stability limit with Jacobi
+
+    ! Inflow speed through the right hole, in psi units per grid cell. This sets
+    ! the entire psi boundary condition (see boundarypsi) and so is an input,
+    ! not a measurement; 2.0 reproduces the boundary condition used previously.
+    double precision :: v_infill = 2.0d0
     real(wp) :: re
 
 
@@ -76,7 +81,7 @@ program cfd
 
     !  Read in parameters
     if (command_argument_count() .lt. 2) then
-        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
+        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-v infill speed] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
         location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-outdir output directory]'
         stop
     end if
@@ -99,7 +104,16 @@ program cfd
                     call get_command_argument(i+1, tmparg)
                     read(tmparg, *) re_in
                     irrotational = .false.
+                    i = i + 1 
                 end if
+
+            case ("-v")
+                if (i .lt. nargs) then
+                    call get_command_argument(i+1, tmparg)
+                    read(tmparg, *) v_infill
+                    i = i + 1
+                end if
+
             case ("-wrbase")
                 if (i .lt. nargs) then
                     call get_command_argument(i+1, tmparg)
@@ -223,7 +237,7 @@ program cfd
 
     !  Set the psi boundary condtions which are constant
 
-    call boundarypsi(psi, m, n, b, h, wr, wb)
+    call boundarypsi(psi, m, n, b, h, wr, wb, v_infill)
 
     !  Compute normalisation factor for error (accumulated in np: a half
     !  precision sum of squares would overflow at 65504)
@@ -353,7 +367,7 @@ program cfd
 
     !  Output results
 
-    call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re_in, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir)
+    call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re_in, v_infill, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir)
 
     ! Output raw field
     call writerawfieldfile(psi, m, n, nrun, outdir)

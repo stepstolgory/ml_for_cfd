@@ -35,7 +35,11 @@ program cfd
     ! the exact requested value whatever wp is; the solver works with the
     ! wp copy re (scaled by the grid factor below).
     double precision :: re_in= -1.0d0  ! re = 3.7 seems to be stability limit with Jacobi
-    double precision :: v_infill
+
+    ! Inflow speed through the right hole, in psi units per grid cell. This sets
+    ! the entire psi boundary condition (see boundarypsi) and so is an input,
+    ! not a measurement; 2.0 reproduces the boundary condition used previously.
+    double precision :: v_infill = 2.0d0
     real(wp) :: re
 
     ! Command-line parsing variables
@@ -88,7 +92,7 @@ program cfd
     !  Read in parameters
 
     if (command_argument_count() .lt. 2) then
-        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
+        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-v infill speed] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
         location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-outdir output directory]'
         stop
     end if
@@ -113,8 +117,15 @@ program cfd
                         call get_command_argument(i+1, tmparg)
                         read(tmparg, *) re_in
                         irrotational = .false.
+                        i = i + 1
                     end if
 
+                case ("-v")
+                    if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) v_infill
+                        i = i + 1
+                    end if
 
                 case ("-wrbase")
                     if (i .lt. nargs) then
@@ -211,6 +222,8 @@ program cfd
     call mpi_bcast(scalefactor,  1, MPI_INTEGER, 0, comm, ierr)
     call mpi_bcast(numiter,      1, MPI_INTEGER, 0, comm, ierr)
     call mpi_bcast(re_in, 1,  MPI_DOUBLE_PRECISION, 0, comm, ierr)
+    ! Every rank builds part of the right-hand edge, so all of them need this
+    call mpi_bcast(v_infill, 1, MPI_DOUBLE_PRECISION, 0, comm, ierr)
     call mpi_bcast(irrotational, 1, MPI_LOGICAL, 0, comm, ierr)
 
     ! Need to broadcast the other runtime parameters

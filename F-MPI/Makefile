@@ -1,7 +1,7 @@
 MF=	Makefile
 MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
-FC= mpif90
+FC=mpif90 
 # default build is double; "make PREC=single" builds single and
 # "make PREC=half" builds IEEE half (16-bit; needs CCE ftn -- see precision_mpi.F90)
 #
@@ -19,7 +19,7 @@ endif
 ifeq ($(PREC),half)
   PPFLAGS= -DHALF
 endif
-FFLAGS=	-g  $(PPFLAGS)
+FFLAGS=	-g -ffree-line-length-none $(PPFLAGS)
 LFLAGS=
 
 BUILDDIR= build

@@ -10,7 +10,6 @@ contains
 
         integer :: m, n
         real(wp), dimension(0:m+1, 0:n+1) :: psinew, psi
-        ! These don't create new variables, but instead just tell the program their types
 
         psinew(1:m, 1:n) = 0.25_wp*(psi(2:m+1, 1:n) + psi(0:m-1, 1:n) + &
                 psi(1:m, 2:n+1) + psi(1:m, 0:n-1)     )

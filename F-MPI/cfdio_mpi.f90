@@ -13,7 +13,7 @@ module cfdio
 
 contains
 
-    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, v_infill, numiter, time, scale, nrun, tolerance, error, converged, outdir,  comm)
+    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, v_infill, numiter, time, scale, nrun, tolerance, error, converged, outdir, comm)
 
         integer :: m, n, scale, nrun, comm
 
