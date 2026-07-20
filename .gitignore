@@ -19,6 +19,8 @@ data
 # --- Python environments ---
 .venv/
 venv/
+requirements.txt
+
 
 # --- Machine-specific / generated ---
 .claude/
