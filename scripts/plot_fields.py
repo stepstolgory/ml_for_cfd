@@ -16,6 +16,7 @@ Examples (run from the repository root):
   python scripts/plot_fields.py data/datasets/mpi_scale_results/diffs/diff_16.dat \
       --outdir results/figs --name diff_scale16
 """
+
 from __future__ import annotations
 
 import argparse
@@ -53,7 +54,9 @@ def resolve_output(file_path: str, outdir, name) -> str:
     directory); the base name defaults to the input file's stem.
     """
     directory = outdir if outdir is not None else (os.path.dirname(file_path) or ".")
-    base = name if name is not None else os.path.splitext(os.path.basename(file_path))[0]
+    base = (
+        name if name is not None else os.path.splitext(os.path.basename(file_path))[0]
+    )
     if not base.lower().endswith(".png"):
         base += ".png"
     os.makedirs(directory, exist_ok=True)
@@ -62,26 +65,51 @@ def resolve_output(file_path: str, outdir, name) -> str:
 
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(
-        description="Plot a velocity or diff field .dat file.")
+        description="Plot a velocity or diff field .dat file."
+    )
     parser.add_argument("file", help="path to a velocity_*.dat or diff_*.dat file")
-    parser.add_argument("--kind", choices=["auto", "velocity", "diff"],
-                        default="auto",
-                        help="file kind (default: auto-detect from columns)")
-    parser.add_argument("--outdir", metavar="DIR",
-                        help="directory to save the figure into "
-                             "(default: alongside the input file)")
-    parser.add_argument("-o", "--name", metavar="NAME",
-                        help="output file name, with or without .png "
-                             "(default: the input file's name)")
-    parser.add_argument("--gamma", type=float, default=0.4,
-                        help="PowerNorm gamma for the velocity colour map "
-                             "(0.4 mirrors gnuplot, 1.0 is linear)")
-    parser.add_argument("--labels", nargs=2, default=["single", "double"],
-                        metavar=("LABEL_A", "LABEL_B"),
-                        help="labels for a diff file (values are A - B)")
+    parser.add_argument(
+        "--kind",
+        choices=["auto", "velocity", "diff"],
+        default="auto",
+        help="file kind (default: auto-detect from columns)",
+    )
+    parser.add_argument(
+        "--outdir",
+        metavar="DIR",
+        help="directory to save the figure into (default: alongside the input file)",
+    )
+    parser.add_argument(
+        "-o",
+        "--name",
+        metavar="NAME",
+        help="output file name, with or without .png (default: the input file's name)",
+    )
+    parser.add_argument(
+        "--gamma",
+        type=float,
+        default=0.4,
+        help="PowerNorm gamma for the velocity colour map "
+        "(0.4 mirrors gnuplot, 1.0 is linear)",
+    )
+    parser.add_argument(
+        "-v",
+        "--v_infill",
+        type=float,
+        default=1.0,
+        help="Infill velocity of the simulation.",
+    )
+    parser.add_argument(
+        "--labels",
+        nargs=2,
+        default=["single", "double"],
+        metavar=("LABEL_A", "LABEL_B"),
+        help="labels for a diff file (values are A - B)",
+    )
     parser.add_argument("--title", help="override the figure title")
-    parser.add_argument("--dpi", type=int, default=150,
-                        help="resolution when saving (default: 150)")
+    parser.add_argument(
+        "--dpi", type=int, default=150, help="resolution when saving (default: 150)"
+    )
     args = parser.parse_args(argv)
 
     df = load_table(args.file)
@@ -93,8 +121,12 @@ def main(argv=None) -> None:
         fig = ax.figure
     else:
         labels = tuple(args.labels)
-        suptitle = args.title or f"{labels[0]} - {labels[1]} ({os.path.basename(args.file)})"
-        fig, norms = plot_diff_table(df, labels=labels, suptitle=suptitle)
+        suptitle = (
+            args.title or f"{labels[0]} - {labels[1]} ({os.path.basename(args.file)})"
+        )
+        fig, norms = plot_diff_table(
+            df, labels=labels, suptitle=suptitle, v_infill=args.v_infill
+        )
         _print_norms(norms)
 
     if args.outdir is not None or args.name is not None:

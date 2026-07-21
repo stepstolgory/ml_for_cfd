@@ -1,4 +1,5 @@
 from __future__ import annotations
+from odf.attrconverters import cnv_integer
 
 import argparse
 import os
@@ -530,6 +531,7 @@ def plot_diff_table(
     labels: tuple[str, str] = ("single", "double"),
     cmap_diff: str = "RdBu_r",
     suptitle: Optional[str] = None,
+    v_infill: float = 1.0,
 ):
     """
     Plot a precomputed difference field straight from a diff_*.dat table
@@ -544,7 +546,7 @@ def plot_diff_table(
     d_psi = table_to_grid(df, "d_psi")
     d_ux = table_to_grid(df, "d_u_x")
     d_uy = table_to_grid(df, "d_u_y")
-    d_speed = np.hypot(d_ux, d_uy)  # |Δv| at each point
+    d_speed = np.hypot(d_ux, d_uy) / v_infill
     psi_norms = compute_norms(d_psi)
     vel_norms = compute_norms(d_speed)
 
@@ -566,12 +568,13 @@ def plot_diff_table(
         fig,
         axes[0, 1],
         d_speed,
-        cmap="viridis",
+        cmap="jet",
         vmin=0.0,
         vmax=float(d_speed.max()) or 1.0,
         label=r"$|\Delta v|$",
         title=(
-            f"velocity-difference magnitude\n"
+            f"velocity-difference magnitude relative to infill velocity\n"
+            f"v_infill={v_infill}  "
             f"L2={vel_norms['l2']:.3e}  "
             f"Linf={vel_norms['linf']:.3e}"
         ),
