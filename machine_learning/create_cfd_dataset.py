@@ -3,7 +3,6 @@ import argparse
 import torch
 import numpy as np
 from torch.utils.data import Dataset, DataLoader, Subset
-from torchvision import transforms, utils
 from sklearn.model_selection import GroupShuffleSplit
 
 from typing import Callable
