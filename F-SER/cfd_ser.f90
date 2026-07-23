@@ -16,6 +16,26 @@ program cfd
 
     real(np) :: error, bnorm
 
+    ! Convergence mode, selected with "-convmode point|window" (default point):
+    !   point  - stop as soon as the instantaneous error drops below tolerance
+    !            (the original behaviour)
+    !   window - keep a rolling average of the error over the last `windowsize`
+    !            iterations and declare convergence once that average stops
+    !            changing between successive (adjacent, non-overlapping) windows
+    !            by more than `tolerance` -- i.e. the error has plateaued.
+    ! errwin is a circular buffer of the most recent errors and winsum is their
+    ! running sum, giving the window average in O(1) per step; both are only
+    ! used in window mode.
+
+    logical :: windowconv = .false.    ! .true. selects the sliding-window mode
+    integer, parameter :: windowsize = 100
+    real(np) :: errwin(windowsize)     ! circular buffer of recent errors
+    real(np) :: winsum = 0.0_np        ! running sum of the values in errwin
+    real(np) :: curravg, prevavg = 0.0_np
+    integer  :: nwin = 0               ! number of errors accumulated so far
+    integer  :: widx                   ! current slot in the circular buffer
+    logical  :: haveprev = .false.     ! has a previous window average been stored?
+
     ! Set tolerance for convergence; zero or negative means do not check
     ! (double precision: a half-precision tolerance like 1e-8 would
     ! underflow to zero and silently disable the check)
@@ -50,6 +70,10 @@ program cfd
     integer, parameter :: maxline = 32
     character(len=maxline) :: tmparg
 
+    !  Convergence mode as read from the command line (see windowconv above)
+
+    character(len=maxline) :: convmode = 'point'
+
     !  Output directory (empty means current directory)
 
     character(len=256) :: outdir = ''
@@ -82,7 +106,7 @@ program cfd
     !  Read in parameters
     if (command_argument_count() .lt. 2) then
         write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-v infill speed] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-outdir output directory]'
+        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-convmode point|window] [-outdir output directory]'
         stop
     end if
 
@@ -162,6 +186,11 @@ program cfd
                     read(tmparg, *) tolerance
                     i = i + 1
                 end if
+            case ("-convmode")
+                if (i .lt. nargs) then
+                    call get_command_argument(i+1, convmode)
+                    i = i + 1
+                end if
             case ("-outdir")
                 if (i .lt. nargs) then
                     call get_command_argument(i+1, outdir)
@@ -175,13 +204,26 @@ program cfd
 
     if (tolerance .gt. 0.0) checkerr = .true.
 
+    !  Resolve the convergence mode
+
+    select case (trim(convmode))
+        case ("point")
+            windowconv = .false.
+        case ("window")
+            windowconv = .true.
+        case default
+            write(*,*) 'ERROR: unrecognised -convmode "', trim(convmode), &
+                    '"; expected "point" or "window"'
+            stop
+    end select
+
     if (.not. checkerr) then
         write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3)') &
                 scalefactor, numiter, wrbase, wbbase, hbase, bbase
     else
         write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3, &
-    '', tolerance = '', g11.4)') &
-                scalefactor, numiter, wrbase, wbbase, hbase, bbase, tolerance
+    '', tolerance = '', g11.4, '', convmode = '', a)') &
+                scalefactor, numiter, wrbase, wbbase, hbase, bbase, tolerance, trim(convmode)
     end if
 
     if (irrotational) then
@@ -304,14 +346,54 @@ program cfd
 
         end if
 
-        !  Quit early if we have reached required tolerance
+        !  Check for convergence and quit early if reached
 
-        if (checkerr) then
+        if (checkerr .and. .not. windowconv) then
+
+            !  point mode: stop as soon as the error drops below tolerance
+
             if (error .lt. tolerance) then
                 converged = .true.
                 write(*,*) 'CONVERGED iteration ', iter, ': terminating'
                 exit
             end if
+
+        else if (checkerr) then
+
+            !  window mode: update the rolling error average and quit early
+            !  once it has stopped changing between successive windows
+
+            widx = mod(iter-1, windowsize) + 1
+
+            !  Drop the value leaving the window before adding the new one
+
+            if (nwin .ge. windowsize) winsum = winsum - errwin(widx)
+
+            errwin(widx) = error
+            winsum       = winsum + error
+            nwin         = nwin + 1
+
+            !  Every time a full window has elapsed, compare this window's
+            !  average with the previous window's; if they agree to within
+            !  tolerance the error has plateaued and we are converged
+
+            if (mod(nwin, windowsize) == 0) then
+
+                curravg = winsum / real(windowsize, np)
+
+                if (haveprev .and. abs(curravg - prevavg) .lt. tolerance) then
+                    converged = .true.
+                    write(*,*) 'CONVERGED iteration ', iter, &
+                            ': rolling error average steady at ', curravg, &
+                            ' -- terminating'
+                    exit
+                end if
+
+                prevavg  = curravg
+                haveprev = .true.
+
+            end if
+
         end if
 
         !  Copy back
@@ -338,6 +420,9 @@ program cfd
 
             if (.not. checkerr) then
                 write(*,*) 'completed iteration ', iter
+            else if (windowconv) then
+                write(*,*) 'completed iteration ', iter, ', error = ', error, &
+                        ', rolling avg = ', winsum / real(min(nwin, windowsize), np)
             else
                 write(*,*) 'completed iteration ', iter, ', error = ', error
             end if
