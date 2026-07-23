@@ -2,9 +2,8 @@ from functools import partial
 import argparse
 import torch
 import numpy as np
-from torch.utils.data import Dataset, DataLoader, Subset
-from sklearn.model_selection import GroupShuffleSplit
-
+from torch.utils.data import Dataset, Subset
+from torchvision import transforms
 from typing import Callable
 import warnings
 import config
@@ -57,7 +56,7 @@ class CFDCorrectionDataset(Dataset):
             sample = {"image": arr, "run_params": run_params}
             if self.transform is not None:
                 sample = self.transform(sample)
-            out[name] = sample["image"]
+            out[name] = sample["image"].unsqueeze(0)
             rp = sample["run_params"]
 
         out["run_params"] = rp
@@ -105,6 +104,10 @@ def expand_field(image: np.ndarray, dim: int = config.MAX_SIDE_LENGTH) -> np.nda
 def expand_transform(sample, dim: int = config.MAX_SIDE_LENGTH):
     """Dict form of expand_field, for the paired correction dataset pipeline."""
     sample["image"] = expand_field(sample["image"], dim)
+    return sample
+
+
+def identity(sample, dim=None):
     return sample
 
 
@@ -173,6 +176,10 @@ def group_train_test_split(
     Either wrap in a DataLoader with batch_size=1, or add a batch sampler that
     groups items of equal size, or give the dataset a resize transform.
     """
+    # Imported lazily so the correction path (which uses split_pairs, not this)
+    # does not require scikit-learn -- keeps cfd_resnet.py's deps to pandas only.
+    from sklearn.model_selection import GroupShuffleSplit
+
     gss = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
     idx = np.arange(len(dataset))
     train_idx, test_idx = next(gss.split(idx, dataset.labels, dataset.groups))
@@ -203,7 +210,7 @@ def argument_parser(argv=None):
         default=1024,
         help="Largest square side length of dataset images",
     )
-    p_expand.set_defaults(func=expand_field)
+    p_expand.set_defaults(func=expand_transform)
 
     p_fnc = sub.add_parser(
         "fnc",
@@ -220,24 +227,45 @@ def argument_parser(argv=None):
     return args
 
 
-def create_dataset(func, dim):
-    # Classifier items are bare arrays, so the transform must be array->array
-    # (e.g. expand_field). The dataset does its own to-tensor + channel dim.
-    return CFDClassifierDataset(transform=partial(func, dim=dim))
+def create_dataset(func, dim, pairs=None):
+    return CFDCorrectionDataset(
+        pairs=pairs, transform=transforms.Compose([partial(func, dim=dim), ToTensor()])
+    )
 
 
-# TODO: Create a train_test_split function that will take in the dataset and either a fraction or a reynold number.
-# If reynolds number then the test dataset is just all the entries with that reynolds number
-# If fraction then a fraction of PAIRS are the test set
+def split_pairs(
+    pairs, val_frac=0.2, held_out_re=None, held_out_scale=None, seed=config.SEED
+):
+    if held_out_re is not None:
+        val_pairs = [p for p in pairs if p.re == held_out_re]
+        train_pairs = [p for p in pairs if p.re != held_out_re]
+        return train_pairs, val_pairs
+    if held_out_scale is not None:
+        val_pairs = [p for p in pairs if p.scale == held_out_scale]
+        train_pairs = [p for p in pairs if p.scale != held_out_scale]
+        return train_pairs, val_pairs
+    rng = np.random.RandomState(seed)
+    n = len(pairs)
+    n_val = int(round(n * val_frac))
+    val_idx = set(rng.choice(n, size=n_val, replace=False).tolist())
+    val_pairs = [p for i, p in enumerate(pairs) if i in val_idx]
+    train_pairs = [p for i, p in enumerate(pairs) if i not in val_idx]
+    return train_pairs, val_pairs
 
 
 def main(argv=None):
     args = argument_parser(argv)
     dataset = create_dataset(args.func, args.dim)
 
-    for i_batch, (image, label) in enumerate(dataset):
+    for i_batch, (batch_x, batch_y) in enumerate(dataset):
         print(
-            i_batch, "shape", tuple(image.shape), "dtype", image.dtype, "label", label
+            i_batch,
+            "shape",
+            tuple(batch_x.shape),
+            "dtype",
+            batch_x.dtype,
+            "label",
+            batch_y,
         )
         if i_batch == 3:
             break
