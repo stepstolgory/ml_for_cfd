@@ -249,7 +249,10 @@ contains
         write(iounit,*) 'set key off'
         ! write(iounit,*) 'unset xtics'
         ! write(iounit,*) 'unset ytics'
-        write(iounit,fmt='('' set title "m = '',i3,'', n = '', i3,'', scale = '',i2,'', r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f5.2,''\n '', i2, '' bit precision. " '')')m/scale, n/scale, scale, wr, wb, h, b, re*scale, wp*8
+        write(iounit,fmt='('' set title "m = '',i3,'', n = '', i3,'', scale = '',i2,&
+            &'', r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, &
+            &'', b_{loc} = '', i3,'', re = '', f5.2,''\n '', i2, '' bit precision. " '')')&
+            m/scale, n/scale, scale, wr, wb, h, b, re*scale, wp*8
 
         write(iounit,fmt='('' set xrange ['',i4,'':'',i4, '']'')') 1-scale, m+scale
         write(iounit,fmt='('' set yrange ['',i4,'':'',i4, '']'')') 1-scale, n+scale

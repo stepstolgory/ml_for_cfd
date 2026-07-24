@@ -60,7 +60,7 @@ program cfd
     ! Inflow speed through the right hole, in psi units per grid cell. This sets
     ! the entire psi boundary condition (see boundarypsi) and so is an input,
     ! not a measurement; 2.0 reproduces the boundary condition used previously.
-    double precision :: v_infill = 2.0d0
+    double precision :: v_infill = 1.0d0
     real(wp) :: re
 
     ! Command-line parsing variables

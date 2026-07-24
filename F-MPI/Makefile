@@ -1,7 +1,13 @@
 MF=	Makefile
 MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
-FC=mpif90 
+# ARCHER2 default is CCE ftn (PrgEnv-cray) -- build with: make FC=ftn
+# WSL / PrgEnv-gnu: plain `make` (FC defaults to mpif90 = gfortran).
+# Source is kept within the 132-column free-form standard, so no compiler-
+# specific line-length flag is needed for either. (Unconditional '=' so it beats
+# make's built-in FC=f77 default; a command-line FC=ftn still overrides it.)
+FC = mpif90
+
 # default build is double; "make PREC=single" builds single and
 # "make PREC=half" builds IEEE half (16-bit; needs CCE ftn -- see precision_mpi.F90)
 #
@@ -19,7 +25,11 @@ endif
 ifeq ($(PREC),half)
   PPFLAGS= -DHALF
 endif
-FFLAGS=	-g -ffree-line-length-none $(PPFLAGS)
+# CCE ftn needs no extra flags. If you ever build with gfortran >=10 (WSL /
+# PrgEnv-gnu), add -fallow-argument-mismatch here: gfortran errors on the legacy
+# MPI type-punning in cfdio_mpi.f90 (INTEGER rgb vs REAL buf to the same
+# mpi_recv/mpi_ssend), which CCE accepts.
+FFLAGS=	-g $(PPFLAGS)
 LFLAGS=
 
 BUILDDIR= build
