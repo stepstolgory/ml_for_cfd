@@ -11,7 +11,8 @@ import torch.nn as nn
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils.data import DataLoader, Subset
 from torch.utils.data.distributed import DistributedSampler
-from torchvision import datasets, transforms
+
+# from torchvision import datasets, transforms
 from create_cfd_dataset import create_dataset, expand_transform, identity, split_pairs
 from data import pairs_from_index
 from ml_plotter import plot_loss_curves
@@ -149,9 +150,9 @@ def parse_args():
         "--norm-factor",
         type=float,
         default=5e-7,
-        help="Divide the residual target by this so it's ~O(1) and learnable. Set "
-        "near the residual RMS (~5e-7 on the small grids). 1.0 = no scaling (the "
-        "unlearnable baseline).",
+        help="DEPRECATED / ignored: normalisation is now per-sample RMS (a single "
+        "global factor cannot scale grids whose residuals span ~1e-7 to ~0.1). Kept "
+        "so existing job scripts that pass it still run.",
     )
     p.add_argument(
         "--loss",
@@ -203,10 +204,9 @@ def relative_L2_correction(pred, target, eps=1e-30):
     """Per-sample relative-L2 error between predicted and true correction.
 
     pred and target are the (normalised) correction fields, so this is just
-    ||pred - target|| / ||target|| per sample, meaned over the batch. The
-    norm_factor cancels in the ratio, so the number is scale-free and directly
-    comparable across precisions and grid sizes. 0 = perfect, 1.0 = predicted
-    nothing (all zeros).
+    ||pred - target|| / ||target|| per sample, meaned over the batch. The per-sample
+    scale cancels in the ratio, so the number is scale-free and directly comparable
+    across precisions and grid sizes. 0 = perfect, 1.0 = predicted nothing (all zeros).
     """
     n = pred.shape[0]
     # Flatten each sample's field to a vector, take the L2 norm per sample (dim=1).
@@ -215,15 +215,34 @@ def relative_L2_correction(pred, target, eps=1e-30):
     return (num / (den + eps)).mean()  # eps guards the (rare) zero-correction case
 
 
-def make_input(batch, device, dtype, use_params, rp_stats):
-    """Build the model input: the SP field, optionally with run_params conditioning.
+def _rms(t):
+    """Per-sample RMS over the field dims -> shape [N, 1, 1, 1] for broadcasting."""
+    return torch.sqrt((t**2).mean(dim=(1, 2, 3), keepdim=True))
 
-    Without conditioning this is just the SP field [N, 1, H, W]. With it (Option A),
-    each standardised run_param is broadcast to a constant [N, 1, H, W] plane and
-    concatenated on, giving [N, 1 + P, H, W]. rp_stats = (mean, std) standardises the
-    params to ~O(1) so they sit on the same scale as the field and don't swamp it.
+
+def make_target(batch, device, dtype):
+    """Per-sample RMS-normalised correction target, ~O(1) on every grid size.
+
+    The residual RMS ranges ~1e-7 (32^2) to ~0.1 (1024^2) -- 6 orders of magnitude --
+    so a single global factor cannot scale them together and blows training up on the
+    large grids. Divide each sample by its OWN RMS instead. Done in float64 (the
+    residual's native precision) then cast. relative_L2_correction is a ratio, so this
+    per-sample scale cancels in the metric.
     """
-    x = batch["image_sp"].to(device=device, dtype=dtype)
+    res = batch["residual"].to(device=device)  # keep f64 for the normalisation
+    return (res / (_rms(res) + 1e-30)).to(dtype)
+
+
+def make_input(batch, device, dtype, use_params, rp_stats):
+    """Build the model input: the (normalised) SP field, optionally with conditioning.
+
+    The SP field is per-sample RMS-normalised -- fields span O(5) at 32^2 to O(168) at
+    1024^2, so the stem must see O(1) inputs on every grid. Without conditioning the
+    result is [N, 1, H, W]; with it (Option A) each standardised run_param is tiled as
+    a constant [N, 1, H, W] plane and concatenated, giving [N, 1 + P, H, W].
+    """
+    x = batch["image_sp"].to(device=device)  # keep f64 for the normalisation
+    x = (x / (_rms(x) + 1e-30)).to(dtype)  # per-sample RMS -> O(1) on every grid
     if not use_params:
         return x
     rp = batch["run_params"].to(device=device, dtype=dtype)  # [N, P] = [N, 2]
@@ -235,19 +254,19 @@ def make_input(batch, device, dtype, use_params, rp_stats):
 
 
 @torch.no_grad()
-def evaluate(model, loader, criterion, device, norm_factor, dtype, use_params, rp_stats):
+def evaluate(model, loader, criterion, device, dtype, use_params, rp_stats):
     """Mean MSE loss and mean relative-L2 correction error over a loader.
 
-    Predicts the normalised correction (target = residual / norm_factor) and scores
-    the loss on it directly -- never reconstructing dp, which would lose the ~1e-7
-    signal in float32. eval() makes InstanceNorm deterministic; no_grad() skips the
-    backward graph. Both metrics use the batch-size-weighted average.
+    Predicts the per-sample-normalised correction (see make_target) and scores the
+    loss on it directly -- never reconstructing dp, which would lose the tiny signal
+    in float32. eval() makes InstanceNorm deterministic; no_grad() skips the backward
+    graph. Both metrics use the batch-size-weighted average.
     """
     model.eval()
     total_loss, total_rel, seen = 0.0, 0.0, 0
     for batch in loader:
         x = make_input(batch, device, dtype, use_params, rp_stats)
-        target = (batch["residual"] / norm_factor).to(device=device, dtype=dtype)
+        target = make_target(batch, device, dtype)
         pred = model(x)
         loss = criterion(pred, target)
         rel = relative_L2_correction(pred, target)
@@ -281,9 +300,6 @@ def main():
     train_loader = build_loaders(args.size_mode, pairs=train_pairs)
     val_loader = build_loaders(args.size_mode, pairs=val_pairs, shuffle=False)
 
-    # Precision is the clean comparison axis: identical predict-the-correction
-    # setup, only the dtype changes. norm_factor rescales the ~1e-7 residual to
-    # ~O(1) so the network (whose outputs are naturally O(1)) can actually fit it.
     # Option A conditioning: standardise run_params using TRAIN stats only (never
     # peek at val), then tile them as extra input channels. in_channels grows by the
     # number of params (2: Re, scale).
@@ -296,18 +312,20 @@ def main():
         rp_stats = (mean, std)
         in_channels = 1 + rp_train.shape[1]
 
-    # Precision is the clean comparison axis: identical predict-the-correction
-    # setup, only the dtype changes. norm_factor rescales the ~1e-7 residual to
-    # ~O(1) so the network (whose outputs are naturally O(1)) can actually fit it.
+    # Precision (f64 vs f32) is the clean comparison axis; inputs and the correction
+    # target are per-sample RMS-normalised (see make_input / make_target), so the model
+    # sees O(1) tensors on every grid size.
     dtype = torch.float64 if args.precision == "f64" else torch.float32
     if rp_stats is not None:
         rp_stats = (rp_stats[0].to(dtype), rp_stats[1].to(dtype))
-    model = ResNet(ResidualBlock, args.depth, in_channels=in_channels).to(device).to(dtype)
+    model = (
+        ResNet(ResidualBlock, args.depth, in_channels=in_channels).to(device).to(dtype)
+    )
     n_params = sum(p.numel() for p in model.parameters())
     print(
         f"[config] precision={args.precision} dtype={dtype} depth={args.depth} "
         f"in_ch={in_channels} use_params={args.use_params} "
-        f"params={n_params / 1e3:.0f}k norm_factor={args.norm_factor:g}"
+        f"params={n_params / 1e3:.0f}k norm=per-sample-rms"
     )
     criterion = nn.MSELoss()
     #    optimiser = torch.optim.SGD(
@@ -330,11 +348,7 @@ def main():
         running_loss, seen = 0.0, 0
         for batch in train_loader:
             x = make_input(batch, device, dtype, args.use_params, rp_stats)
-            # Target is the normalised correction, from the f64 residual the
-            # dataset pre-computed -- so the tiny signal is never differenced in f32.
-            target = (batch["residual"] / args.norm_factor).to(
-                device=device, dtype=dtype
-            )
+            target = make_target(batch, device, dtype)
             optimiser.zero_grad()
             pred = model(x)
             loss = criterion(pred, target)
@@ -348,8 +362,13 @@ def main():
 
         train_loss = running_loss / max(seen, 1)
         val_loss, val_rel = evaluate(
-            model, val_loader, criterion, device, args.norm_factor, dtype,
-            args.use_params, rp_stats,
+            model,
+            val_loader,
+            criterion,
+            device,
+            dtype,
+            args.use_params,
+            rp_stats,
         )
         print(
             f"[epoch {epoch + 1:3d}/{args.epochs}] "

@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass
 
 import numpy as np
-import pandas as pd
+import csv
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 
@@ -19,14 +19,47 @@ from plotter import load_psi
 import config
 
 
-def load_index(index_csv: str = config.INDEX_CSV) -> pd.DataFrame:
-    """Load dataset_index.csv and tidy types"""
-    df = pd.read_csv(index_csv, comment="#")
-    for col in ("single_converged", "double_converged"):
-        df[col] = df[col].astype(str).str.strip().str.upper().eq("T")
-    df["both_converged"] = df["single_converged"] & df["double_converged"]
-    df["log2_scale"] = np.log2(df["scale"].to_numpy(dtype=float))
-    return df
+def load_index(index_csv: str = config.INDEX_CSV) -> list[dict[str, object]]:
+    """Load dataset_index.csv and tidy types.
+
+    This is a pandas-free replacement for:
+
+        pd.read_csv(index_csv, comment="#")
+
+    It returns a list of row dictionaries rather than a pandas DataFrame.
+    The fields used elsewhere in this module are preserved with the same
+    effective types/values as before.
+    """
+    rows: list[dict[str, object]] = []
+
+    with open(index_csv, newline="") as f:
+        # Match pandas' comment="#" behaviour closely enough for this use case:
+        # anything after "#" on a line is ignored.
+        cleaned_lines = []
+        for line in f:
+            line = line.split("#", 1)[0]
+            if line.strip():
+                cleaned_lines.append(line)
+
+    reader = csv.DictReader(cleaned_lines)
+
+    for row in reader:
+        # Match:
+        # df[col] = df[col].astype(str).str.strip().str.upper().eq("T")
+        for col in ("single_converged", "double_converged"):
+            row[col] = str(row[col]).strip().upper() == "T"
+
+        row["both_converged"] = bool(row["single_converged"]) and bool(
+            row["double_converged"]
+        )
+
+        # Match:
+        # df["log2_scale"] = np.log2(df["scale"].to_numpy(dtype=float))
+        row["log2_scale"] = float(np.log2(float(row["scale"])))
+
+        rows.append(row)
+
+    return rows
 
 
 def _reroot(psi_path: str) -> str:
@@ -80,11 +113,13 @@ class Pair:
         return sp, dp, dp - sp
 
 
-def pairs_from_index(df: pd.DataFrame | None = None) -> list[Pair]:
+def pairs_from_index(df: list[dict[str, object]] | None = None) -> list[Pair]:
     if df is None:
         df = load_index()
+
     out: list[Pair] = []
-    for _, r in df.iterrows():
+
+    for r in df:
         out.append(
             Pair(
                 key=r["key"],
@@ -100,6 +135,7 @@ def pairs_from_index(df: pd.DataFrame | None = None) -> list[Pair]:
                 single_error=float(r["single_error"]),
             )
         )
+
     return out
 
 
