@@ -1,0 +1,535 @@
+# Why the correction ResNet wasn't learning — and the reasoning behind each fix
+
+This document explains what was wrong with `machine_learning/cfd_resnet.py`, why each
+change was necessary, and — most importantly — **the general principle behind each
+one**, so the same reasoning can be applied to a different problem later.
+
+It is organised as: how the diagnosis was made → what the log was telling us → each
+change with its transferable rule → the numerical argument in full → a reusable
+checklist.
+
+---
+
+## 1. The situation
+
+The model takes a single-precision (float32) streamfunction field ψ_sp and predicts
+the precision-induced error field `dp - sp`, so that a cheap low-precision CFD run can
+be corrected to look like an expensive double-precision one.
+
+After 60 epochs on ARCHER2 (`model_out.txt`):
+
+```
+[epoch   1/60] train_loss=1.344702e+00 val_loss=1.120242e+00 val_relL2=1.0547
+[epoch  30/60] train_loss=7.280215e-01 val_loss=7.550983e-01 val_relL2=0.8228
+[epoch  59/60] train_loss=4.716551e-01 val_loss=5.556824e-01 val_relL2=0.6999
+[epoch  60/60] train_loss=5.038741e-01 val_loss=6.776938e-01 val_relL2=0.7610
+```
+
+The instinct in this situation is to reach for hyperparameters: lower the learning
+rate, add regularisation, train longer, make the model bigger. **That instinct was
+wrong here**, and recognising why is the single most transferable lesson in this
+document.
+
+---
+
+## 2. How the diagnosis was made
+
+### The governing principle
+
+> **Before you change the model, establish an upper bound on what any model could
+> achieve given this data.**
+
+A neural network learns a deterministic function from inputs to targets. If the target
+contains a component that is *not a function of the input* — noise, or information the
+input simply doesn't carry — that component is an **irreducible error floor**. No
+architecture, no amount of training, and no hyperparameter sweep can go below it.
+
+So the first question is never "how do I improve the model?" It is "what is the best
+score achievable here, and how far am I from it?"
+
+### Step 1 — Work out what the metric means at the degenerate solution
+
+`relative_L2_correction` (cfd_resnet.py:203) computes:
+
+```
+relL2 = mean over samples of  ‖pred − target‖ / ‖target‖
+```
+
+Set `pred = 0`. Then `‖0 − target‖ / ‖target‖ = 1.0` exactly.
+
+**So `relL2 = 1.0` means "predicted nothing at all".** A model sitting at 0.76 is only
+24% better than a model that outputs zeros. That reframes the problem completely: this
+isn't a model that's converging slowly, it's a model that has barely started.
+
+This is why `relL2` is a far more useful metric than a bare MSE — it has a *meaningful
+reference point* built in. An MSE of 0.68 tells you nothing on its own.
+
+> **Rule:** Choose metrics with an interpretable value for the trivial solution
+> (predict zero / predict the mean / predict the majority class). A metric you can't
+> anchor is a metric you can't diagnose with.
+
+### Step 2 — Look at the target itself, not the model
+
+Instead of inspecting the network, we inspected `dp - sp` directly. Two cheap tests
+determine whether a field-valued target is learnable at all:
+
+**Test A — magnitude versus the numerical noise floor.** Compare the signal size to
+machine epsilon of the precision involved:
+
+```
+32²  pair:  ‖res‖/‖ψ‖ = 1.16e-07        float32 eps = 1.19e-07
+64²  pair:  ‖res‖/‖ψ‖ = 2.49e-07
+```
+
+The "signal" is the *size of one floating-point rounding step*. There is nothing else
+there to predict.
+
+**Test B — spatial structure.** A convolutional network can only exploit spatial
+correlation. Measure the target's lag-1 autocorrelation and compare it to the input
+field's:
+
+```
+              residual autocorr    ψ autocorr
+32²  pair:         −0.07              +0.90
+64²  pair:         +0.05              +0.97
+512²/1024²:        +1.0000            —
+```
+
+At small grids the residual is **spatially white** (autocorrelation ≈ 0) while the
+field it came from is smooth (≈ 0.9+). White noise is, by definition, unpredictable
+from its neighbours — which is all a convolution ever sees.
+
+At large grids the residual has autocorrelation 1.0000: smooth, large-scale,
+structured. Completely different object.
+
+> **Rule:** For any field-to-field regression, run these two tests on the target
+> before training anything. Magnitude against the noise floor tells you if there's
+> signal; spatial correlation tells you if a convnet can reach it.
+
+### Step 3 — Check whether the answer varies across your data
+
+It did — dramatically. Small grids: unlearnable noise. Large grids: learnable
+structure. Six orders of magnitude apart in relative size.
+
+And `make_target` (cfd_resnet.py:223) divides every sample by its own RMS, which
+**forces both regimes to unit amplitude and therefore equal weight in the loss.** Half
+of every gradient step was spent fitting noise.
+
+That single fact explains the entire log:
+
+- **train_loss falls** (1.34 → 0.50): the network memorises the noise samples, which
+  it can do given 445k parameters and 82 samples.
+- **val_relL2 plateaus around 0.70–0.76**: on the noise samples the best possible
+  score is exactly 1.0, so those samples pin the average up no matter how good the
+  model gets on the rest.
+- **val_loss oscillates violently** (0.63 at epoch 47, 1.05 at epoch 46): the split
+  was uniformly random, so val loss depended mostly on *which grid sizes happened to
+  land in val* that run.
+
+> **Rule:** A single averaged metric over heterogeneous data hides everything that
+> matters. Always break metrics down by the natural strata of your dataset — here,
+> grid size. The bimodality was invisible in the logged average.
+
+---
+
+## 3. The changes, and the principle behind each
+
+### 3.1 Train only on the learnable regime — *if* there is an unlearnable one
+
+**Symptom:** val_relL2 floors near 0.75.
+**Mechanism:** where small-grid targets are float32 roundoff, the best achievable relL2
+on them is 1.0, dragging the mean up.
+**Fix:** add `--min-side`, and report relL2 per grid size regardless.
+
+**Important caveat, established after the fact:** the ≥256² figure applies to
+`dataset_5e6`. On `dataset_converged` — the sweep actually trained on — the residual is
+smooth at *every* grid size, and the measured cutoff is **`--min-side 64`**, keeping 85
+of 102 pairs rather than 51. Only 32² is dropped, and on signal-to-noise grounds rather
+than because it is unlearnable in principle. See the end of §4.
+
+> **Rule:** Excluding data that carries no signal is not cheating — it is defining the
+> problem correctly. But *measure* where the cutoff is rather than assuming it, and
+> re-measure when the data changes. An assumption that was true of one sweep silently
+> became false for the next.
+
+### 3.2 Split by held-out condition, not at random
+
+**Symptom:** val loss swings 40% between adjacent epochs.
+**Mechanism:** `split_pairs` (create_cfd_dataset.py:247) picks uniformly at random, so
+the val set's composition — which grid sizes, which Reynolds numbers — is arbitrary and
+dominates the variance.
+**Fix:** hold out whole Reynolds numbers (the `held_out_re` path already exists at
+create_cfd_dataset.py:239).
+
+> **Rule:** A random split measures *interpolation* — can the model handle more of what
+> it already saw. If you care about generalising to new operating conditions, hold out
+> conditions. Choose the split that matches the question you actually want answered.
+
+### 3.3 Never normalise by something you won't have at inference time
+
+This is the most important structural bug, and the most transferable.
+
+`make_target` divides the target by `rms(res)` — the RMS of the **true residual**. At
+inference you have only ψ_sp; you do not know the true residual, so you cannot undo
+this normalisation. **The model as written predicts only the *shape* of the correction
+and can never produce an actual corrected field.** It could reach relL2 = 0.0 and still
+be unusable.
+
+**Fix:** a two-head model. The field head predicts the RMS-normalised *shape*; a new
+scalar head predicts the *amplitude*, `log10(rms(res)/rms(ψ_sp))` — a ratio to a
+quantity you *do* have at inference. Reconstruct in float64:
+
+```
+res_hat = rms(psi_sp) * 10**amp_hat * shape_hat
+dp_hat  = psi_sp + res_hat
+```
+
+This has a second benefit: it removes the remaining ~2 orders of magnitude of
+amplitude spread from the field loss, so the field head only has to learn shape. Two
+easy problems instead of one hard one.
+
+> **Rule:** Every quantity used to build the target must be computable from the inputs
+> at inference time. Write down the inference path explicitly *before* training —
+> "given only X, produce Y" — and check each preprocessing step survives it. A
+> normalisation that leaks target information produces a model with a great loss curve
+> and no use.
+
+### 3.4 Give the network an input worth looking at
+
+**Symptom:** ψ spans [−6.6, 168.6] with RMS 81. `make_input` (cfd_resnet.py:245)
+divides by RMS but never subtracts the mean, so ~97% of the "normalised" input is a
+constant DC offset. The stem (cfd_resnet.py:66) is a bare convolution with no
+normalisation and no activation, so nothing removes it before the first block.
+**Fix:** standardise per sample, `(x − mean)/std`. Additionally feed ∇ψ (the velocity
+components) as extra channels — offset-free and physically meaningful.
+
+> **Rule:** The network only sees what you hand it. If most of your input's variance is
+> a constant, you've spent the representable range on nothing. Check the actual
+> distribution of your inputs after preprocessing, not just their shape.
+
+### 3.5 Match the receptive field to the correlation length of the target
+
+**Symptom:** the model cannot represent the target even in principle on large grids.
+**Mechanism:** the network is 1 stem conv + 6 blocks × 2 convs + 1 head conv, all 3×3
+stride 1. Receptive field = 1 + 14×2 = **29 pixels**. On a 1024×1024 grid that is 2.8%
+of the domain. But the target's lag-1 autocorrelation is 1.0000 — it is a *global*
+mode, set by boundary conditions across the whole domain.
+
+You are asking the network to predict a globally-determined quantity while showing it
+a 29-pixel window.
+
+**Fix:** dilated convolutions. Give block *i* dilation from `[1,2,4,8,16,32]`. Each 3×3
+conv at dilation *d* contributes 2*d* to the receptive field:
+
+```
+RF = 1 + 2 + 4·(1+2+4+8+16+32) + 2 = 257
+```
+
+257×257 instead of 29×29 — **for zero extra parameters** and negligible extra compute.
+
+> **Rule:** Measure the correlation length of your target, then confirm the
+> architecture's receptive field covers it. This is a two-minute calculation that
+> prevents months of futile tuning. Dilation buys receptive field almost free;
+> downsampling buys it at the cost of resolution.
+
+### 3.6 Don't let normalisation layers delete the thing you're predicting
+
+**Symptom:** the model struggles to get amplitudes right.
+**Mechanism:** `nn.InstanceNorm2d` defaults to `affine=False` — **zero learnable
+parameters** (confirmed: 1728 + 6×73728 + 577 = 444,673, exactly the logged 445k) — and
+it subtracts the per-sample mean and divides by the per-sample standard deviation at
+all 12 layers. For a task where the correction's magnitude *relative to the field* is
+the physics, that repeatedly discards the signal.
+**Fix:** remove it. The reference paper's network (Haridas et al., their Fig. 4) has no
+normalisation at all: `Conv → ReLU → Conv → ⊕ → ReLU`. If training destabilises, use
+`GroupNorm`, which at least has learnable affine parameters.
+
+> **Rule:** Normalisation layers work by *throwing away* a statistic. Check that the
+> statistic being discarded isn't the quantity you're trying to predict. BatchNorm and
+> InstanceNorm are defaults inherited from classification, where absolute scale is
+> irrelevant — in regression it often isn't.
+
+### 3.7 Feed the parameter the system actually responds to
+
+**Symptom:** conditioning on (Re, scale) doesn't help.
+**Mechanism:** the solver rescales Reynolds number by the grid factor:
+
+```fortran
+re = real(re_in / dble(scalefactor), wp)     ! cfd_ser.f90:264
+```
+
+So `(re=2, scale=1)` and `(re=2, scale=32)` are 32× apart physically, but the model was
+handed the same Re plane for both. Meanwhile `scale` ∈ {1,2,4,8,16,32} was standardised
+linearly, so its distribution is heavily skewed — and `log2_scale`, already computed at
+data.py:58, was never used. And `re = -1` is a *sentinel* for irrotational flow, not a
+Reynolds number, but it was standardised as though it were one.
+**Fix:** use effective Re (`re_in/scale`), use `log2_scale`, and give irrotational runs
+their own binary flag.
+
+> **Rule:** Condition on the parameter the *system* responds to, not the one that
+> happens to be in your config file. Read the solver/simulator to find out which that
+> is. And check for sentinel values being silently treated as real numbers — this is a
+> very common, very quiet bug.
+
+### 3.8 Augmentation must preserve the input→target relationship
+
+The original plan proposed random 256×256 crops to escape `batch_size=1`. That was
+wrong here, and the reasoning why is worth internalising.
+
+ψ solves an elliptic system: the value at any point depends on the entire domain and on
+the inlet/outlet boundary conditions. A crop has four fake edges carrying no physical
+boundary condition, and the target is precisely the large-scale mode a crop truncates.
+
+But the decisive test is sharper than "is a crop physical?" For a fully-convolutional
+network, training on a crop gives **identical gradients** to training on the full field
+restricted to that crop's interior — *except* within a border band of width RF/2, where
+padding fabricates data. So:
+
+> **The test is: does the receptive field fit inside the crop?**
+
+With dilation to 32, RF = 257 against a 256² crop. Every single pixel's receptive field
+spills past the edge — the contaminated band *is* the whole crop. The two proposed
+changes were in direct conflict.
+
+**Fix:** get batching without cropping. Group same-size fields into batches (a
+`BatchSampler` keyed on grid size). With 17 Reynolds values per grid size, that's
+batches of 8–13 on whole, physically intact fields. Cropping is kept only as a fallback,
+and then only with the loss masked to the crop interior so contaminated pixels
+contribute nothing.
+
+> **Rule:** Before augmenting, ask what invariance you're asserting. Crops assert
+> "the target is locally determined". Flips assert a symmetry the physics may not have.
+> Then check the mechanical condition — receptive field inside the sample — because
+> even a valid invariance can be broken by an architecture that reaches too far.
+
+### 3.9 Training loop hygiene
+
+Smaller items, each with a short reason:
+
+| Change | Why |
+|---|---|
+| `batch_size` 1 → 8–13 | 82 optimiser steps/epoch on wildly different problem scales gives extremely noisy gradients; this is the loss bouncing 0.47 → 0.60 → 0.50. |
+| lr 1e-3 → 1e-4 | The paper's value. At batch size 1, 1e-3 is far too aggressive. |
+| Enable the cosine scheduler | It was written and commented out (cfd_resnet.py:341). Nothing annealed the noise late in training. |
+| Weight decay + gradient clipping | Standard stabilisers, absent entirely. |
+| **Checkpoint the best model** | Nothing was saved. The 60-epoch run produced *no weights at all* — the experiment was unrepeatable and its result unusable. |
+| `num_workers=0` → 4 | Serial data loading on a 128-core node. |
+| 64 → 32 channels | 445k parameters on ~39 training fields; the paper uses ~112k on 200. |
+
+> **Rule:** The one that actually bites is checkpointing. An experiment whose artefacts
+> aren't saved cannot be built on, however good the numbers looked in the log.
+
+### 3.10 Measure the thing you actually care about
+
+`relL2` on the *normalised* correction cannot answer the real question: **does applying
+this correction make the field better?** Add:
+
+```
+improvement = ‖(psi_sp + res_hat) − psi_dp‖ / ‖psi_sp − psi_dp‖
+```
+
+computed in float64. Below 1.0, the correction genuinely moves the SP field toward DP.
+Above 1.0, it is actively making things worse. This is the headline number for a
+write-up, and the current metric structurally cannot express it.
+
+> **Rule:** Your headline metric should be the one a sceptic would demand. "The loss
+> went down" is not the same claim as "the method works", and the gap between them is
+> where most unreproducible results live.
+
+### 3.11 Make sure your tests test the real objective
+
+`smoke_test.py:117` runs the classic "can it overfit one batch?" check — but on
+`image_sp → image_dp`, the *field*, not the residual. Since ψ_dp ≈ ψ_sp to ~7 decimal
+places, that's a near-identity map: trivially learnable, and it passes whatever the
+state of the real objective. **The guarantee everyone was relying on had never actually
+been established for the task being trained.**
+
+> **Rule:** An overfit-one-batch test is the best cheap sanity check in ML — but only
+> if it uses the real input, the real target, and the real loss. A test on a proxy
+> objective provides false confidence, which is worse than no confidence.
+
+---
+
+## 4. Why the small grids are unlearnable — the numerical argument
+
+Worth understanding properly rather than taking on faith.
+
+The solver relaxes to steady state with **Jacobi iteration**: a fixed-point map applied
+repeatedly until the update falls below a tolerance. Two facts interact.
+
+**Fact 1 — Jacobi converges more slowly as the grid refines.** The spectral radius of
+the Jacobi iteration matrix approaches 1 as the grid spacing shrinks; the number of
+sweeps needed to reduce the error by a fixed factor grows like N² for an N×N grid. A
+1024² grid needs on the order of a thousand times more sweeps than a 32² grid for the
+same accuracy.
+
+**Fact 2 — there is a smallest update the arithmetic can represent.** In float32, the
+smallest change to ψ that registers at all is about eps·|ψ|, with eps ≈ 1.19e-7. Once
+the per-sweep update drops below that, the iteration **stagnates**: further sweeps
+change nothing, regardless of how far from the true solution it is.
+
+Put together:
+
+- **Coarse grid (32², 64²):** convergence is fast, so the iteration reaches the true
+  discrete solution long before updates shrink to the rounding floor. Single and double
+  precision land on *the same answer*, and `dp − sp` is nothing but the difference in
+  final rounding — magnitude ≈ eps, spatially uncorrelated. **Unlearnable, and the
+  measurements confirm it: 1.16e-7 relative, autocorrelation −0.07.**
+
+- **Fine grid (512², 1024²):** convergence is slow, so the required per-sweep update
+  falls below the float32 rounding floor while the solution is still far from correct.
+  Single precision stalls; double precision keeps going. `dp − sp` is now a genuine,
+  smooth solution error, orders of magnitude above eps. **Learnable, and it is exactly
+  the physics the project is about.**
+
+There's a subtlety worth noting: the solver *reports* convergence for every run,
+including the stagnated ones. Its window-mode check (commit 908b594) exits when the
+rolling error average plateaus — which is precisely what stagnation looks like. So
+"converged" in the index means "stopped improving", not "correct". That's the right
+thing for the SP side to do, but it means the convergence flag can't be used as a
+quality signal.
+
+The crossover between the two regimes is where `--min-side` should be set, and it is an
+**empirical** question — hence Step 0 measures it rather than assuming 256².
+
+### The crossover depends on how the data was generated — and this actually bit us
+
+The measurements above are from `dataset_5e6` (tolerance 5e-6, point-mode convergence).
+Running the same tests on `dataset_converged` (tolerance 1e-8, **window mode**) gives a
+completely different answer:
+
+```
+                dataset_5e6 (tol 5e-6)      dataset_converged (tol 1e-8, window)
+32²   rel        1.16e-07  (1.0 eps)         6.1e-07 - 2.8e-06  (5-24 eps)
+32²   autocorr      -0.07  (white noise)          +0.95 to +0.98  (smooth)
+64²   autocorr      +0.05  (white noise)          +0.99           (smooth)
+128²  autocorr        --                          +0.999          (smooth)
+```
+
+**On `dataset_converged` the residual is smooth at every grid size** — the white-noise
+regime does not exist there at all. The small grids differ only in being *smaller*,
+scaling as roughly N²·eps (24 → 89 → 351 eps across 32² → 64² → 128²), which is the
+condition-number law above.
+
+The diagnostic still excludes 32², but for a **different reason**, and the distinction
+is worth being precise about. Two independent tests are run: magnitude (against the eps
+floor) and structure (spatial autocorrelation).
+
+- On `dataset_5e6`, coarse grids failed **both**: at the eps floor *and* spatially
+  white. Genuinely unlearnable.
+- On `dataset_converged`, 32² passes the structure test easily (+0.95 to +0.98) but
+  fails the magnitude test — at ~5–24× eps its signal is comparable to accumulated
+  roundoff. 64² upward sits at 18–350+ eps and is clear on both counts.
+
+So the recommendation is `--min-side 64`, keeping 85 of 102 pairs. The exclusion is now
+a signal-to-noise judgement, not a statement that the target is unpredictable in
+principle. That is why the diagnostic reports both numbers and flags disagreement
+between them as MIXED rather than collapsing them into one score.
+
+The reason is the tolerance. 1e-8 is *below* float32 epsilon, so a single-precision run
+can never satisfy the point-mode check; window mode therefore lets it run until it
+stagnates, at every resolution. Meanwhile double precision converges far closer to the
+true solution than the old 5e-6 runs did. So `dp - sp` measures genuine stagnation
+error everywhere, instead of collapsing to rounding noise on the coarse grids.
+
+Two lessons, and the second is the more valuable one:
+
+> **Rule:** A property of "the data" is often a property of *the settings that produced
+> the data*. Before concluding something is intrinsic, check whether it survives a
+> change in the generating configuration.
+
+> **Rule:** This is precisely why the diagnostic gate runs *before* the training job
+> rather than after it. The plan carried `--min-side 256` as a reasonable-looking
+> assumption derived from real measurements — on the wrong dataset. Ten minutes of
+> measurement caught it; without the gate it would have silently thrown away half the
+> training set and the loss curve would have looked fine.
+
+---
+
+## 5. What the reference paper does differently
+
+Haridas et al. (2022), *Applications in Energy and Combustion Science* 12, 100081 —
+the same low-precision-correction idea applied to Kolmogorov-forced turbulence.
+
+| | Their setup | Yours |
+|---|---|---|
+| Samples | 200 | 82 (51 after the ≥256² cut) |
+| Resolutions | one (256²) | six (32²…1024²) |
+| Reynolds numbers | one (4000) | seventeen |
+| Parameters | ~112k | 445k |
+| Normalisation layers | none | InstanceNorm ×12 |
+| Learning rate | 1e-4 | 1e-3 |
+| Padding | periodic (their BCs are) | must be zeros (yours are Dirichlet) |
+
+Two things to take from this.
+
+**Their padding choice does not transfer.** Their domain is periodic, so periodic
+padding is physically exact. Yours is a box with Dirichlet ψ boundary conditions
+(`F-SER/boundary_ser.f90`), so periodic padding would be wrong. *Copy the reasoning,
+not the setting.*
+
+**Their pure supervised approach failed — and yours is better posed.** Their §5 and
+Fig. 6 report that straightforward supervised learning gave visually distorted,
+physically inaccurate output, so they abandoned it for a differentiable
+solver-in-the-loop scheme. That sounds discouraging until you notice *why*: their
+targets are snapshots of chaotic, time-evolving turbulence, where two nearby
+trajectories decorrelate exponentially. The target keeps moving, so a single-shot
+supervised correction is ill-posed by construction.
+
+**Yours is a steady state.** There is one fixed point, and the map from
+"stagnated SP solution" to "true solution" is a well-defined static function. Supervised
+learning is the appropriate tool for your problem in a way it wasn't for theirs.
+
+> **Rule:** When a paper reports that an approach failed, find out whether the failure
+> came from the method or from their problem's structure. The distinction decides
+> whether the result applies to you.
+
+---
+
+## 6. Reusable checklist
+
+For any field-to-field (or image-to-image) regression:
+
+**Before training anything**
+
+1. What does my metric equal for the trivial prediction (zeros / mean)? Am I beating it?
+2. What is the target's magnitude relative to the numerical noise floor of the pipeline
+   that produced it?
+3. What is the target's spatial correlation length? Is it white noise anywhere?
+4. Do 2 and 3 have the *same* answer across all subsets of my data? If not, the dataset
+   is really several datasets.
+5. Write out the inference path: "given only X, produce Y". Does every preprocessing
+   step survive it — especially normalisations?
+
+**Choosing the architecture**
+
+6. Does the receptive field cover the target's correlation length?
+7. Do my normalisation layers discard the statistic I'm predicting?
+8. Is the parameter count sane relative to the number of *independent* samples?
+9. Am I conditioning on the parameter the system responds to, or the one in the config?
+10. Does padding match the physical boundary conditions?
+
+**Training**
+
+11. Is the batch size large enough for a usable gradient estimate?
+12. Are the best weights actually being saved?
+13. Am I logging metrics broken down by the natural strata of the data?
+14. Does my overfit-one-batch test use the real input, target, and loss?
+
+**Reporting**
+
+15. Is my headline metric the one a sceptic would ask for?
+16. Do I have an ablation isolating the change that mattered?
+
+---
+
+## 7. One last thing worth reporting
+
+The noise-floor result is not just a bug you fixed — it is a **finding**. "Below a
+grid-resolution threshold, low-precision CFD error is pure rounding noise and is
+fundamentally unlearnable; above it, the error is stagnation-driven, smooth, and
+learnable" is a genuine and useful statement about when ML-based precision correction
+can work at all.
+
+The plan's final verification step is an ablation that trains with the small grids
+included, to demonstrate the effect quantitatively. Worth doing, and worth writing up.

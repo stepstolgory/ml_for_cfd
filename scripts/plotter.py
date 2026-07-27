@@ -1,5 +1,4 @@
 from __future__ import annotations
-from odf.attrconverters import cnv_integer
 
 import argparse
 import os

@@ -1,0 +1,84 @@
+smikoyan@ln01:/work/e609/e609/smikoyan/machine_learning/logs> cat cfd-correction-14489066.out
+[data] 102 runs after filtering (max_side=None)
+[data] split -> 82 train / 20 val
+DataLoader created with 82 batches
+Inspecting first batch...
+Batch 1:
+    Input shape: torch.Size([1, 1, 1024, 1024])
+    Target shape: torch.Size([1, 1, 1024, 1024])
+    Input data type: torch.float64
+    Target data typ: torch.float64
+
+ First sample input range: [-7.81, 166.39]
+    First sample target range: [-7.50, 167.00]
+DataLoader created with 20 batches
+Inspecting first batch...
+Batch 1:
+    Input shape: torch.Size([1, 1, 32, 32])
+    Target shape: torch.Size([1, 1, 32, 32])
+    Input data type: torch.float64
+    Target data typ: torch.float64
+
+ First sample input range: [0.01, 4.98]
+    First sample target range: [0.01, 4.98]
+[config] precision=f32norm dtype=torch.float32 depth=6 in_ch=3 use_params=True params=445k norm=per-sample-rms
+[epoch   1/60] train_loss=1.344702e+00 val_loss=1.120242e+00 val_relL2=1.0547
+[epoch   2/60] train_loss=1.103948e+00 val_loss=1.122141e+00 val_relL2=1.0549
+[epoch   3/60] train_loss=1.173809e+00 val_loss=1.584812e+00 val_relL2=1.2486
+[epoch   4/60] train_loss=1.220310e+00 val_loss=1.059883e+00 val_relL2=1.0167
+[epoch   5/60] train_loss=1.091162e+00 val_loss=9.973707e-01 val_relL2=0.9913
+[epoch   6/60] train_loss=1.099293e+00 val_loss=9.869779e-01 val_relL2=0.9845
+[epoch   7/60] train_loss=1.080686e+00 val_loss=9.204573e-01 val_relL2=0.9488
+[epoch   8/60] train_loss=1.033374e+00 val_loss=1.026477e+00 val_relL2=1.0045
+[epoch   9/60] train_loss=9.757157e-01 val_loss=9.122944e-01 val_relL2=0.9454
+[epoch  10/60] train_loss=1.056697e+00 val_loss=1.260447e+00 val_relL2=1.0767
+[epoch  11/60] train_loss=1.034773e+00 val_loss=1.042443e+00 val_relL2=1.0011
+[epoch  12/60] train_loss=1.005743e+00 val_loss=1.105102e+00 val_relL2=1.0095
+[epoch  13/60] train_loss=9.654128e-01 val_loss=1.008188e+00 val_relL2=0.9822
+[epoch  14/60] train_loss=9.840258e-01 val_loss=8.969528e-01 val_relL2=0.9298
+[epoch  15/60] train_loss=9.627952e-01 val_loss=8.823898e-01 val_relL2=0.9153
+[epoch  16/60] train_loss=1.002744e+00 val_loss=8.971998e-01 val_relL2=0.9269
+[epoch  17/60] train_loss=1.056760e+00 val_loss=8.790538e-01 val_relL2=0.9172
+[epoch  18/60] train_loss=9.058757e-01 val_loss=9.503991e-01 val_relL2=0.9591
+[epoch  19/60] train_loss=9.161450e-01 val_loss=1.056396e+00 val_relL2=0.9909
+[epoch  20/60] train_loss=8.984723e-01 val_loss=9.344544e-01 val_relL2=0.9196
+[epoch  21/60] train_loss=8.870465e-01 val_loss=8.642565e-01 val_relL2=0.9009
+[epoch  22/60] train_loss=8.546313e-01 val_loss=8.275276e-01 val_relL2=0.8783
+[epoch  23/60] train_loss=7.981246e-01 val_loss=7.887878e-01 val_relL2=0.8585
+[epoch  24/60] train_loss=9.237690e-01 val_loss=1.021398e+00 val_relL2=0.9613
+[epoch  25/60] train_loss=7.961181e-01 val_loss=9.837686e-01 val_relL2=0.9469
+[epoch  26/60] train_loss=7.882586e-01 val_loss=7.688203e-01 val_relL2=0.8448
+[epoch  27/60] train_loss=7.767831e-01 val_loss=9.906783e-01 val_relL2=0.9642
+[epoch  28/60] train_loss=8.823137e-01 val_loss=8.927007e-01 val_relL2=0.8773
+[epoch  29/60] train_loss=7.867342e-01 val_loss=7.547334e-01 val_relL2=0.8184
+[epoch  30/60] train_loss=7.280215e-01 val_loss=7.550983e-01 val_relL2=0.8228
+[epoch  31/60] train_loss=7.739745e-01 val_loss=8.358058e-01 val_relL2=0.8663
+[epoch  32/60] train_loss=7.925475e-01 val_loss=8.199806e-01 val_relL2=0.8391
+[epoch  33/60] train_loss=7.370754e-01 val_loss=7.048164e-01 val_relL2=0.7978
+[epoch  34/60] train_loss=6.958392e-01 val_loss=6.798406e-01 val_relL2=0.7860
+[epoch  35/60] train_loss=6.076848e-01 val_loss=6.620784e-01 val_relL2=0.7667
+[epoch  36/60] train_loss=6.012218e-01 val_loss=7.569270e-01 val_relL2=0.7772
+[epoch  37/60] train_loss=7.328096e-01 val_loss=9.238462e-01 val_relL2=0.9002
+[epoch  38/60] train_loss=6.237498e-01 val_loss=7.158758e-01 val_relL2=0.8093
+[epoch  39/60] train_loss=6.346401e-01 val_loss=8.033878e-01 val_relL2=0.8369
+[epoch  40/60] train_loss=6.146666e-01 val_loss=6.727331e-01 val_relL2=0.7903
+[epoch  41/60] train_loss=5.880302e-01 val_loss=9.707033e-01 val_relL2=0.9528
+[epoch  42/60] train_loss=6.296059e-01 val_loss=7.810156e-01 val_relL2=0.8168
+[epoch  43/60] train_loss=5.836911e-01 val_loss=7.116572e-01 val_relL2=0.7844
+[epoch  44/60] train_loss=6.189181e-01 val_loss=8.211941e-01 val_relL2=0.8508
+[epoch  45/60] train_loss=5.800429e-01 val_loss=6.283767e-01 val_relL2=0.7624
+[epoch  46/60] train_loss=6.233231e-01 val_loss=1.049993e+00 val_relL2=0.9735
+[epoch  47/60] train_loss=6.285666e-01 val_loss=6.312925e-01 val_relL2=0.7552
+[epoch  48/60] train_loss=6.430759e-01 val_loss=6.551669e-01 val_relL2=0.7608
+[epoch  49/60] train_loss=5.166883e-01 val_loss=6.488403e-01 val_relL2=0.7336
+[epoch  50/60] train_loss=5.724255e-01 val_loss=7.410795e-01 val_relL2=0.8002
+[epoch  51/60] train_loss=5.067892e-01 val_loss=6.309621e-01 val_relL2=0.7417
+[epoch  52/60] train_loss=5.108121e-01 val_loss=6.954217e-01 val_relL2=0.7731
+[epoch  53/60] train_loss=6.286626e-01 val_loss=7.341243e-01 val_relL2=0.7993
+[epoch  54/60] train_loss=5.112916e-01 val_loss=6.427116e-01 val_relL2=0.7694
+[epoch  55/60] train_loss=6.356440e-01 val_loss=6.943907e-01 val_relL2=0.7821
+[epoch  56/60] train_loss=5.810238e-01 val_loss=6.348976e-01 val_relL2=0.7442
+[epoch  57/60] train_loss=4.990112e-01 val_loss=6.912359e-01 val_relL2=0.7831
+[epoch  58/60] train_loss=6.009163e-01 val_loss=6.724465e-01 val_relL2=0.7491
+[epoch  59/60] train_loss=4.716551e-01 val_loss=5.556824e-01 val_relL2=0.6999
+[epoch  60/60] train_loss=5.038741e-01 val_loss=6.776938e-01 val_relL2=0.7610

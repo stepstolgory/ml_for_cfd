@@ -1,10 +1,11 @@
+from collections import defaultdict
 from functools import partial
 import argparse
 import torch
 import numpy as np
-from torch.utils.data import Dataset, Subset
+from torch.utils.data import Dataset, Sampler, Subset
 from torchvision import transforms
-from typing import Callable
+from typing import Callable, Iterable
 import warnings
 import config
 from data import pairs_from_index, load_field, Pair
@@ -60,7 +61,90 @@ class CFDCorrectionDataset(Dataset):
             rp = sample["run_params"]
 
         out["run_params"] = rp
+        out["grid_nx"] = p.grid_nx
         return out
+
+    @property
+    def grid_sizes(self) -> list[int]:
+        """Grid side per item -- what SizeGroupedBatchSampler batches on."""
+        return [p.grid_nx for p in self.pairs]
+
+
+class SizeGroupedBatchSampler(Sampler):
+    """Yield batches whose fields all share a grid size.
+
+    The dataset spans 32x32 to 1024x1024, and tensors of different sizes cannot be
+    stacked, so the previous workaround was batch_size=1 (build_loaders in
+    cfd_resnet.py). That gave one optimiser step per field -- a few dozen extremely
+    noisy steps per epoch, each on a different problem scale, which is why the logged
+    loss bounced around instead of descending.
+
+    Grouping by grid size fixes that on whole, physically intact fields. Cropping
+    everything to a common size was the other option and is deliberately not the
+    default: a crop's four edges carry no boundary condition, and the correction
+    target here is a globally-determined mode set by the inlet/outlet BCs, so a crop
+    truncates exactly the signal being predicted (see docs/model_fixes_explained.md).
+
+    ``max_batch`` may be an int, or a {grid_side: size} dict -- memory per sample
+    scales with field area, so a batch that fits comfortably at 256^2 is 16x heavier
+    at 1024^2.
+    """
+
+    def __init__(
+        self,
+        sizes: list[int],
+        max_batch: int | dict[int, int] = 8,
+        shuffle: bool = True,
+        drop_last: bool = False,
+        seed: int = config.SEED,
+    ):
+        self.groups: dict[int, list[int]] = defaultdict(list)
+        for idx, side in enumerate(sizes):
+            self.groups[int(side)].append(idx)
+        self.max_batch = max_batch
+        self.shuffle = shuffle
+        self.drop_last = drop_last
+        # One long-lived RNG rather than a per-epoch reseed: re-iterating the sampler
+        # advances it, so each epoch sees a different order while the whole run stays
+        # reproducible from `seed`.
+        self._rng = np.random.RandomState(seed)
+
+    def _limit(self, side: int) -> int:
+        if isinstance(self.max_batch, dict):
+            # Unlisted sizes fall back to the most conservative configured value.
+            return max(1, int(self.max_batch.get(side, min(self.max_batch.values()))))
+        return max(1, int(self.max_batch))
+
+    def _build(self) -> list[list[int]]:
+        batches = []
+        for side, idxs in sorted(self.groups.items()):
+            idxs = list(idxs)
+            if self.shuffle:
+                self._rng.shuffle(idxs)
+            limit = self._limit(side)
+            for i in range(0, len(idxs), limit):
+                batch = idxs[i : i + limit]
+                if self.drop_last and len(batch) < limit:
+                    continue
+                batches.append(batch)
+        if self.shuffle:
+            # Shuffle across grid sizes too, so an epoch does not walk the sizes in
+            # order (which would correlate gradient scale with position in the epoch).
+            self._rng.shuffle(batches)
+        return batches
+
+    def __iter__(self):
+        return iter(self._build())
+
+    def __len__(self) -> int:
+        # Counted arithmetically rather than via _build(): DataLoader calls len() and
+        # _build() would advance the shuffle RNG, desynchronising the epoch order.
+        total = 0
+        for side, idxs in self.groups.items():
+            limit = self._limit(side)
+            full, remainder = divmod(len(idxs), limit)
+            total += full + (1 if remainder and not self.drop_last else 0)
+        return total
 
 
 class ToTensor(object):
@@ -233,16 +317,50 @@ def create_dataset(func, dim, pairs=None):
     )
 
 
+def _matches(value: float, held: Iterable[float]) -> bool:
+    """Membership with a tolerance -- `re` round-trips through CSV text as a float."""
+    return any(abs(float(value) - float(h)) < 1e-9 for h in held)
+
+
+def pick_held_out_re(pairs, n_held_out: int, seed: int = config.SEED) -> list[float]:
+    """Choose `n_held_out` Reynolds numbers to reserve for validation.
+
+    Deterministic given `seed`, and drawn from the interior of the sorted Re range so
+    validation measures interpolation between trained conditions rather than
+    extrapolation past the ends of the sweep (Re = -1 is the irrotational sentinel and
+    Re ~ 3.7 is the Jacobi stability limit -- neither is representative).
+    """
+    res = sorted({float(p.re) for p in pairs})
+    interior = res[1:-1] if len(res) > 2 + n_held_out else res
+    rng = np.random.RandomState(seed)
+    n = min(n_held_out, len(interior))
+    return sorted(
+        float(x) for x in rng.choice(interior, size=n, replace=False).tolist()
+    )
+
+
 def split_pairs(
     pairs, val_frac=0.2, held_out_re=None, held_out_scale=None, seed=config.SEED
 ):
+    """Split runs into train/val.
+
+    Prefer `held_out_re`: a uniform random split measures interpolation (more of what
+    was already seen), whereas holding out whole Reynolds numbers measures the thing
+    actually being claimed -- generalisation to unseen flow conditions. It also removes
+    the val-loss thrashing seen in the 60-epoch run, where the score depended largely
+    on which grid sizes happened to land in val.
+
+    `held_out_re` and `held_out_scale` accept a single value or a list.
+    """
     if held_out_re is not None:
-        val_pairs = [p for p in pairs if p.re == held_out_re]
-        train_pairs = [p for p in pairs if p.re != held_out_re]
+        held = [held_out_re] if np.isscalar(held_out_re) else list(held_out_re)
+        val_pairs = [p for p in pairs if _matches(p.re, held)]
+        train_pairs = [p for p in pairs if not _matches(p.re, held)]
         return train_pairs, val_pairs
     if held_out_scale is not None:
-        val_pairs = [p for p in pairs if p.scale == held_out_scale]
-        train_pairs = [p for p in pairs if p.scale != held_out_scale]
+        held = [held_out_scale] if np.isscalar(held_out_scale) else list(held_out_scale)
+        val_pairs = [p for p in pairs if _matches(p.scale, held)]
+        train_pairs = [p for p in pairs if not _matches(p.scale, held)]
         return train_pairs, val_pairs
     rng = np.random.RandomState(seed)
     n = len(pairs)

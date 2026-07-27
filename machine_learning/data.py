@@ -19,8 +19,11 @@ from plotter import load_psi
 import config
 
 
-def load_index(index_csv: str = config.INDEX_CSV) -> list[dict[str, object]]:
+def load_index(index_csv: str | None = None) -> list[dict[str, object]]:
     """Load dataset_index.csv and tidy types.
+
+    Resolved at call time rather than bound as a default argument, so
+    config.set_dataset() still takes effect after this module has been imported.
 
     This is a pandas-free replacement for:
 
@@ -30,6 +33,9 @@ def load_index(index_csv: str = config.INDEX_CSV) -> list[dict[str, object]]:
     The fields used elsewhere in this module are preserved with the same
     effective types/values as before.
     """
+    if index_csv is None:
+        index_csv = config.INDEX_CSV
+
     rows: list[dict[str, object]] = []
 
     with open(index_csv, newline="") as f:
