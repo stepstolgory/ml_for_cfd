@@ -22,8 +22,12 @@ i.e. predict the precision-induced error field.
 
 ## Where things stand
 
-Branch `machine_learning`, commit **`c28844e`** (code is all in `8bd9d5f`; `c28844e`
-added this file) — not pushed. Everything below is committed.
+Branch `machine_learning`, head **`cbfcec7`** — not pushed. Everything below is committed.
+
+The rewrite landed in `8bd9d5f`; the 2026-07-27 session added `7bc4f65` (track the
+archer2 job scripts, ignore `*.pt`), `3425471` (robust selection metric, CV folds,
+amplitude damping, replicate padding), `cd9420a` (`analyse_checkpoint.py`), `7b58ff9`
+(these docs) and `cbfcec7` (the ARCHER2 job logs).
 
 ### The original problem
 
@@ -36,15 +40,21 @@ score for predicting zeros, the model was barely beating nothing.
    autocorrelation is ~1.0 (a globally determined mode).
 2. The target was normalised by `rms(res)`, which is unknown at inference — so the
    trained model could never produce an actual corrected field, however good its loss.
-3. Assorted: `batch_size=1`, InstanceNorm stripping the amplitude being predicted, 445k
-   params on 82 samples, wrong conditioning inputs, random split, no checkpointing.
+3. Assorted: `batch_size=1`, InstanceNorm stripping the amplitude being predicted,
+   wrong conditioning inputs, random split, no checkpointing.
 
-### What was changed (all in `8bd9d5f`)
+   ~~445k params on 82 samples~~ was also on this list and was **wrong** — the model was
+   underfit throughout. See "One earlier conclusion is falsified" below.
+
+### What was changed in `8bd9d5f`
+
+Superseded in part by the 2026-07-27 commits — see "Results so far" for what changed
+after this table, including the reverted width cut.
 
 | File | Change |
 |---|---|
 | `machine_learning/diagnose_residuals.py` | **New.** Per-grid learnability gate: magnitude vs float32 eps, plus spatial autocorrelation / HF energy. Recommends `--min-side`. |
-| `machine_learning/cfd_resnet.py` | Rewritten. Dilated blocks (RF 29→257), no InstanceNorm, width 64→32, two-head (shape + log-amplitude) target, standardised input + velocity + coordinate + fixed conditioning planes, size-grouped batching, lr 1e-4, cosine schedule, weight decay, grad clipping, checkpointing, per-grid metrics + field improvement ratio, `--loss` actually wired. |
+| `machine_learning/cfd_resnet.py` | Rewritten. Dilated blocks (RF 29→257), no InstanceNorm, ~~width 64→32~~ (**reverted, see below**), two-head (shape + log-amplitude) target, standardised input + velocity + coordinate + fixed conditioning planes, size-grouped batching, lr 1e-4, cosine schedule, weight decay, grad clipping, checkpointing, per-grid metrics + field improvement ratio, `--loss` actually wired. |
 | `machine_learning/create_cfd_dataset.py` | `SizeGroupedBatchSampler`, `pick_held_out_re`, `split_pairs` accepting lists. |
 | `machine_learning/config.py` | Dataset selectable via `CFD_DATASET` / `set_dataset()`, `describe_dataset()` for logging. |
 | `machine_learning/data.py` | `load_index` resolves the path at call time so the dataset override works. |
@@ -88,6 +98,12 @@ All of the following was re-run from scratch on **2026-07-27** and reproduced ex
   ```
   The real-data test is the architecture go/no-go and it passes decisively.
   Takes ~7 min on 8 WSL cores, mostly the 128² float64 overfit.
+
+  Those figures are from **zero** padding. Since `--padding-mode` defaults to
+  `replicate` the numbers moved, and moved the right way: at 64² the real-data overfit
+  went `ratio=1.18e-04 relL2=0.0565` → `ratio=7.11e-05 relL2=0.0436`, a 23 % better fit
+  on a single memorised sample from the padding change alone. Do not treat the block
+  above as a regression baseline without matching `--padding-mode`.
 - `python diagnose_residuals.py --dataset dataset_converged` — same `>= 64` verdict,
   85 of 102 pairs kept. Full per-grid medians:
   ```
@@ -219,6 +235,24 @@ helps most where the model already does best.
    to match — several near-stagnation SP snapshots all map to the one converged DP
    field, `target_i = ψ_dp_converged − ψ_sp^(k_i)`. Condition on the SP convergence error
    at each snapshot so the model knows how converged its input is.
+
+   **Assessed 2026-07-27: worth doing, but not next.** The case for it got stronger, not
+   weaker. The model cannot fit the amplitude at 512²/1024² *on training samples it has
+   memorised access to* — 512² at Re = 0.5/0.75/1.0 gives dAmp +0.90/+0.80/+0.83, scoring
+   7.17/5.51/6.04, and 1024² at Re = 3.0 gives +1.06 and 10.76. So (Re, scale) does not
+   *determine* the answer: at 512² the amplitude jumps 1.7 decades between Re = 0.25 and
+   0.5 and back by 1.25. No smooth function of the inputs can express that, and Route A
+   makes convergence state an explicit continuous input — the missing variable.
+
+   Three things to plan for: snapshots within one run are near-duplicates, so 30 dumps is
+   nowhere near 30 independent samples; train/val **must** split on run key or it leaks;
+   and it redefines the task from "correct a converged SP run" to "correct a partially
+   converged one" — arguably the more useful claim, since that is the actual efficiency
+   story, but a different experiment the write-up has to name.
+
+   The sweep itself is cheap: the whole 102-pair regeneration is **0.88 h** of wall time
+   on 4 nodes (1024² is 0.65 h of it; everything ≤ 256² is under 4 minutes combined). The
+   cost is the Fortran change and re-plumbing the dataset builder, not the compute.
 3. **Real-data smoke test at 512²/1024² has not been timed.** Default is `--max-grid 128`
    for that reason; larger is available but expect minutes to tens of minutes.
    (The *training* run at full size **has** now been timed — see below — so the walltime
@@ -242,8 +276,12 @@ Two runs, in this order.
 sbatch --export=ALL,DEPTH=8 archer2/correction_cpu.slurm
 ```
 
+**Submitted as 14523085 and it did not finish** — see "Open threads" before resubmitting.
+
 Judge it on `robust` against **0.8022**, and on the shape-alone score (`analyse_checkpoint.py
---split both`, the `true amp` row) against **0.628**.
+--split both`, the `true amp` row) against **0.628**. Note it changes *two* things at once
+(depth and padding); if the result is ambiguous, `--export=ALL,PADDING=zeros,DEPTH=8`
+separates them.
 
 **2. Cross-validation** of whichever config wins (~16 h of queue, five jobs):
 
@@ -399,25 +437,32 @@ the per-grid σ it must beat is 0.24–0.70 in log₁₀ against a budget of 0.3
    is worth a paragraph in the write-up in its own right: it says the mid-Re runs are
    the ones where single precision actually stalls.
 
-### What to watch in the log
+### What to watch in the log — and what the log cannot tell you
 
-`dAmp` is now printed per epoch and per grid, in **log₁₀ units**, directly comparable to
-the log₁₀(2) = 0.30 threshold below which a correction can help at all. Read it first:
+`dAmp` is printed per epoch and per grid in **log₁₀ units**, directly comparable to the
+log₁₀(2) = 0.30 threshold below which a correction can help at all. `imp` is shown as
+`mean/median`. Both are useful for watching a run *progress*.
 
-- **`dAmp` ≫ 0.30 and `imp` > 1** — the amplitude head is the problem. No amount of
-  shape accuracy fixes this; the conditioning inputs or the amplitude loss weight need
-  attention.
-- **`dAmp` < 0.30 but `imp` still > 1** — the amplitude is fine and the shape head is
-  the limiter. That is the ordinary ML problem, and `relL2` tracks it.
-
-A 2-epoch check on grids 64–256 already shows the two failure modes separating cleanly:
+**Do not use them to decide which head to fix.** That inference was made here and it was
+wrong: the `dAmp` column looked amplitude-limited on 14518655, and computing both oracles
+showed the shape head carried 2.4× the marginal value. The column compares per-grid
+*means* against a per-sample threshold, and the two heads compound —
 
 ```
-per-grid 64:rel=1.018 imp=4.77/4.58 dAmp=0.64   128:rel=0.955 imp=1.37/1.42 dAmp=0.14   256:rel=0.978 imp=1.02/0.97 dAmp=0.69
+improvement ≈ sqrt((f − 1)² + f²·ε²)      f = amplitude factor, ε = shape error
 ```
 
-128² is already inside the amplitude budget after two epochs, so its `imp` of 1.37 is a
-shape deficit; 64² and 256² are still amplitude-limited. `imp` is shown as `mean/median`.
+— so the amplitude factor *multiplies* the shape error and neither term alone ranks them.
+Run the measurement instead:
+
+```bash
+python analyse_checkpoint.py runs/<jobid>/best.pt --split both
+```
+
+That prints the improvement ratio recomputed with each head replaced by its oracle, and
+the marginal value of fixing each. `--split both` additionally separates a fitting failure
+(bad on train *and* val — wants capacity) from a generalisation failure (fine on train,
+bad on val — where capacity makes it worse). Add `--plot` for the field-level view.
 
 ### Tried and rejected: conditioning on `single_error`
 
@@ -455,8 +500,20 @@ the SP runs failed to converge at all, which is a different regime.
 
 None of this blocks the run — it is precisely the experiment that settles it.
 
-Then: an ablation with the small grids included, to quantify the noise-floor effect for
-the write-up. That is a genuine finding, not just a bug fix.
+---
+
+## Open threads
+
+- **`14523085_w64d8` (depth 8) is incomplete.** `best.json` is from **epoch 5**, there is
+  no `shrink.json`, and the `.out` never came off ARCHER2. Epoch 5 reads `robust=1.179`,
+  `relL2=1.082`, which is meaningless as a verdict — 14519804 was at ~4.1 by epoch 5 and
+  finished at 0.802. Either it is still queued/running or it died early. Check
+  `sacct -j 14523085 --format=JobID,Elapsed,State,ExitCode` and pull the log before
+  resubmitting: at 600k params this is the first config to exceed the 5.6 GB peak RSS
+  measured for width 32, so an OOM is worth ruling out.
+- **An ablation with the small grids included**, to quantify the noise-floor effect for
+  the write-up. A genuine finding, not just a bug fix. Cheap now that `--min-side` is a
+  flag: rerun the winning config at `--min-side 0`.
 
 ---
 
@@ -492,10 +549,15 @@ the write-up. That is a genuine finding, not just a bug fix.
   Windows-side Pythons have no numpy/torch at all.
 - **Do not confuse `.venv/` with `ML/.venv/`.** Both exist; the correction pipeline uses
   the repo-root `.venv`.
-- **`*.slurm` is gitignored** (`.gitignore:28`). Both slurm scripts were force-added in
-  `8bd9d5f`; anything new under `archer2/` needs `git add -f`. This ignore rule is why
-  `correction_cpu.slurm` had to be hand-copied back off ARCHER2 mid-session — consider
-  narrowing the rule.
+- **`*.slurm` is no longer blanket-ignored** (fixed in `7bc4f65`). `archer2/*.slurm` and
+  `scripts/*.slurm` are now negated out of the rule and tracked, so new job scripts there
+  no longer need `git add -f`. The old blanket rule is why `correction_cpu.slurm` once had
+  to be hand-copied back off ARCHER2 mid-session.
+- **`*.pt` is gitignored.** Checkpoints are ~1.8 MB each at width 64, one per run; they
+  are reproducible from the code plus the job script. The `.out` logs *are* tracked, in
+  `machine_learning/logs/` — which is where `--output=logs/%x-%j.out` puts them, relative
+  to the submit directory. (`results/ML_out/` holds one older manual copy; two log
+  locations now exist and are worth consolidating.)
 - **ARCHER2:** account `e609`, `/work/e609/e609/smikoyan`, module `pytorch/2.9.1a0`, venv
   at `pyenvs/cfd-ml`. `/home` is not mounted on compute nodes. Submit from the
   `machine_learning` directory — `config.py` resolves paths relative to itself.
@@ -504,10 +566,28 @@ the write-up. That is a genuine finding, not just a bug fix.
 
 ## Reading order for a new session
 
-1. `docs/model_fixes_explained.md` — why each change was made, with the transferable rule
-   behind it. Start here.
-2. `machine_learning/diagnose_residuals.py` — the gate, and the reasoning it encodes.
-3. `machine_learning/cfd_resnet.py` — module docstring explains the three deliberate
-   departures from the reference paper.
-4. `machine_learning/archer2/correction_cpu.slurm` — header explains the `MIN_SIDE`
-   choice and what to watch in the output.
+1. **"Results so far" above** — where the numbers currently stand and which two earlier
+   conclusions were retracted. Read this before the older sections, several of which are
+   marked superseded.
+2. `docs/model_fixes_explained.md` — why each change was made, with the transferable rule
+   behind it. §3.9 carries the retraction of the width cut.
+3. `machine_learning/diagnose_residuals.py` — the learnability gate, and the reasoning it
+   encodes.
+4. `machine_learning/cfd_resnet.py` — module docstring explains the three deliberate
+   departures from the reference paper (dilation, no normalisation, replicate padding).
+   Then `evaluate()` for the metric definitions and `calibrate_shrink()` for the damping.
+5. `machine_learning/analyse_checkpoint.py` — the shape-vs-amplitude decomposition. This
+   is the tool that decides what to work on next; the per-epoch log cannot.
+6. `machine_learning/archer2/correction_cpu.slurm` — header explains `MIN_SIDE`, the
+   measured per-epoch costs, why `WIDTH` defaults to 64, and why not to set `LOSS=both`.
+
+### Flags added 2026-07-27
+
+| flag | default | what it does |
+|---|---|---|
+| `--padding-mode` | `replicate` | `zeros` reproduces runs up to 14519841 |
+| `--cv-folds` / `--fold` | 0 / 0 | K disjoint, exhaustive folds over interior Re; overrides `--held-out-re` |
+| `--amp-shrink` | `None` | damping γ. `None` fits it on train after training; `1.0` disables |
+
+Environment overrides in the slurm script: `WIDTH DEPTH EPOCHS LR LOSS PADDING CV_FOLDS
+FOLD MIN_SIDE`, e.g. `sbatch --export=ALL,DEPTH=8 archer2/correction_cpu.slurm`.
