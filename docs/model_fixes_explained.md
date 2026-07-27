@@ -1,12 +1,50 @@
 # Why the correction ResNet wasn't learning — and the reasoning behind each fix
 
 This document explains what was wrong with `machine_learning/cfd_resnet.py`, why each
-change was necessary, and — most importantly — **the general principle behind each
-one**, so the same reasoning can be applied to a different problem later.
+change was made, and — most importantly — **the general principle behind each one**, so
+the same reasoning can be applied to a different problem later.
 
 It is organised as: how the diagnosis was made → what the log was telling us → each
 change with its transferable rule → the numerical argument in full → a reusable
 checklist.
+
+> **Read this first.** The sections below are written in the past tense of a diagnosis
+> that was made *before* any of it had been tested on a real run. Most of it held up.
+> **Two conclusions did not**, and both are stated confidently in the narrative before
+> the correction appears. They are listed immediately below so you meet them before you
+> absorb the reasoning that produced them.
+>
+> Current results, and what to run next, are in `docs/HANDOFF.md` — not here. This file
+> is about *method*.
+
+---
+
+## 0. Corrections (2026-07-27)
+
+Everything here was written from a static analysis of one failed run. Three runs later,
+this is what survived contact.
+
+| Claim | Status | Where |
+|---|---|---|
+| Small-grid residuals are float32 noise and unlearnable | **Held**, with the caveat that the cutoff is a property of the *sweep settings*, not the problem | §3.1, §4 |
+| The receptive field was far too small (29 px for a global mode) | **Held** — dilation to 257 is load-bearing | §3.5 |
+| Normalising the target by `rms(res)` makes the model unusable at inference | **Held** — the two-head split is load-bearing | §3.3 |
+| InstanceNorm was deleting the amplitude being predicted | **Held** | §3.6 |
+| 445k parameters was too many; cut width 64 → 32 | **WRONG.** Reverting it is the single largest improvement so far (robust 1.0582 → 0.8022). The model was *underfit* the entire time | §3.9 |
+| Their padding is periodic, so ours "must be zeros" | **WRONG.** Ruling one option out did not select another; zeros is also wrong here and leaves a measurable artefact | §5 |
+
+Two things about *how* those errors happened, which are more transferable than the
+errors themselves:
+
+- The width cut shipped in the same commit as four changes that did work, so the bundle
+  improved and it kept their credit for two rounds of experiments (§3.9).
+- The parameter-count argument was never checked against the train/val gap, which was
+  small the whole time and would have falsified it immediately (§3.9, checklist item 8).
+
+A third lesson was learned after this document was first written and is now §3.12:
+**a compound metric has to be decomposed before you optimise it.** Doing that is what
+caught the width error, and skipping it is what caused a second wrong call — see the
+note at the head of §3.12.
 
 ---
 
@@ -363,6 +401,35 @@ write-up, and the current metric structurally cannot express it.
 > went down" is not the same claim as "the method works", and the gap between them is
 > where most unreproducible results live.
 
+#### Two things about that metric that only showed up once it was running
+
+**A mean of ratios over heterogeneous strata is owned by its worst sample.** The
+improvement ratio spans 0.6 to 8.8 across grid sizes. At 1024² the held-out Re = 3.25 run
+sits two decades below its grid-mates in amplitude and scores 8.79 on its own, dragging
+that grid's four-sample mean from 0.72 to 4.38 — and `best.pt` was being *selected* on
+that mean, so the saved weights were whichever epoch was least-bad on one pathological
+case. `evaluate()` now also reports `improvement_robust`: median *within* each grid, then
+equal weight *across* grids. The plain mean is still reported, because it is the number
+the write-up quotes.
+
+> **Rule:** If your metric is a ratio and your data has strata, decide deliberately how
+> to aggregate — and check what *selects* your checkpoint, not just what you read. An
+> average is a modelling choice, not a neutral summary.
+
+**The metric was wildly asymmetric, and nobody had looked.** Write the predicted
+amplitude as a factor `f` times the truth. With a perfect shape, `improvement = |f − 1|`.
+Under-predicting is bounded — as `f → 0` the correction vanishes and the score tends to
+1.0, i.e. no worse than doing nothing — while over-predicting is unbounded, `f = 10`
+giving 9.0. So the loss-optimal amplitude and the metric-optimal amplitude are not the
+same, and the gap is free performance: one scalar `γ` damping the whole correction,
+fitted on the *train* set after training (`calibrate_shrink`), improved validation in
+both width-64 runs, 0.8022 → 0.7542.
+
+> **Rule:** Work out whether your headline metric is symmetric in your prediction error.
+> If it is not, the estimator that minimises your loss is not the one that maximises your
+> metric, and a single calibration parameter fitted on training data will often recover
+> the difference. `γ = 0` reproducing "predict nothing" exactly is what makes it safe.
+
 ### 3.11 Make sure your tests test the real objective
 
 `smoke_test.py:117` runs the classic "can it overfit one batch?" check — but on
@@ -374,6 +441,58 @@ been established for the task being trained.**
 > **Rule:** An overfit-one-batch test is the best cheap sanity check in ML — but only
 > if it uses the real input, the real target, and the real loss. A test on a proxy
 > objective provides false confidence, which is worse than no confidence.
+
+### 3.12 Decompose a compound metric before deciding what to fix
+
+*Added after the fact — this section is the one that caught §3.9, and skipping its rule
+is what produced a second wrong call along the way.*
+
+The model has two heads. The field head predicts the correction's shape; the scalar head
+predicts its amplitude. The improvement ratio mixes them, and **which one to work on is
+not visible in the training log.**
+
+The first attempt to answer it read the `dAmp` column — the amplitude error — saw values
+above the log₁₀(2) = 0.30 threshold at the coarse grids, and concluded the amplitude head
+was the bottleneck. That was wrong, and the way it was wrong is the point: it compared
+per-grid *means* against a per-sample threshold, and it only ever established one side of
+the comparison. Knowing that fixing the amplitude *would* help says nothing about whether
+fixing the shape would help more.
+
+The fix is to substitute each component's true value in turn and rescore
+(`analyse_checkpoint.py`):
+
+```
+              predicted shape + predicted amplitude   what the log reports
+              predicted shape + TRUE amplitude        what the shape head is worth
+              TRUE shape      + predicted amplitude   what the amplitude head costs
+```
+
+The marginal value of fixing each head is the gap to its oracle. Measured at width 32:
+shape **+0.511**, amplitude **+0.214** — the opposite of the conclusion drawn from the
+column, by a factor of 2.4. Acting on it (more width, since shape capacity was the
+constraint) produced the first sub-1.0 result. At width 64 the two have converged to
+1.6:1 (+0.278 vs +0.174), so the answer is not stable across configurations either —
+re-run the decomposition after anything that moves the numbers.
+
+Both arms are needed because the components *compound* rather than add. With shape error
+ε and amplitude factor `f`,
+
+```
+improvement ≈ sqrt((f − 1)² + f²·ε²)
+```
+
+so the amplitude factor multiplies the shape error; neither term alone orders them, and
+the combined score is worse than either oracle.
+
+> **Rule:** When a metric mixes several predicted quantities, decompose it by
+> substituting the ground truth for one component at a time. The gap to each oracle is
+> that component's marginal value, and *only the comparison between them ranks your
+> options*. One arm of a comparison is not a ranking — it is a number that feels like one.
+
+> **Rule:** Run the same decomposition on train *and* validation. A component that is bad
+> on both is a fitting failure and wants capacity; one that is fine on train and bad on
+> val is a generalisation failure, where added capacity makes it worse. Here that
+> distinction reclassified an entire grid size mid-investigation.
 
 ---
 
@@ -551,31 +670,66 @@ For any field-to-field (or image-to-image) regression:
 
 6. Does the receptive field cover the target's correlation length?
 7. Do my normalisation layers discard the statistic I'm predicting?
-8. Is the parameter count sane relative to the number of *independent* samples?
+8. ~~Is the parameter count sane relative to the number of *independent* samples?~~
+   **Is the train/val gap telling me I am overfitting?** The ratio is a heuristic; the
+   gap is the measurement. Acting on the ratio without checking the gap cost this project
+   two rounds of experiments (§3.9).
 9. Am I conditioning on the parameter the system responds to, or the one in the config?
-10. Does padding match the physical boundary conditions?
+10. Does padding match the physical boundary conditions — *and the values the network
+    actually receives after preprocessing?* Standardising the input changes what "pad
+    with zero" means (§5).
 
 **Training**
 
 11. Is the batch size large enough for a usable gradient estimate?
-12. Are the best weights actually being saved?
+12. Are the best weights actually being saved — and selected on which metric?
 13. Am I logging metrics broken down by the natural strata of the data?
 14. Does my overfit-one-batch test use the real input, target, and loss?
+15. If I am changing several things at once, can I still attribute the outcome? If not,
+    which of them are load-bearing hypotheses I will have to revisit individually?
 
 **Reporting**
 
-15. Is my headline metric the one a sceptic would ask for?
-16. Do I have an ablation isolating the change that mattered?
+16. Is my headline metric the one a sceptic would ask for?
+17. If it aggregates over strata, is it a mean of ratios? What selects my checkpoint?
+18. Is it symmetric in my prediction error? If not, is there a calibration parameter I
+    should be fitting on train?
+19. If it mixes several predicted quantities, have I decomposed it by oracle substitution
+    to find out which one to work on — *both* arms, not one?
+20. Do I have an ablation isolating the change that mattered?
 
 ---
 
-## 7. One last thing worth reporting
+## 7. Things worth reporting, not just fixing
 
-The noise-floor result is not just a bug you fixed — it is a **finding**. "Below a
-grid-resolution threshold, low-precision CFD error is pure rounding noise and is
-fundamentally unlearnable; above it, the error is stagnation-driven, smooth, and
-learnable" is a genuine and useful statement about when ML-based precision correction
-can work at all.
+**The noise floor.** "Below a grid-resolution threshold, low-precision CFD error is pure
+rounding noise and fundamentally unlearnable; above it, the error is stagnation-driven,
+smooth, and learnable" is a genuine statement about when ML-based precision correction
+can work at all. The ablation that demonstrates it quantitatively — train with the small
+grids included — is cheap now that `--min-side` is a flag, and is still outstanding.
 
-The plan's final verification step is an ablation that trains with the small grids
-included, to demonstrate the effect quantitatively. Worth doing, and worth writing up.
+**The error is bimodal in Reynolds number at fine grids.** At 1024², Re = −1 and
+Re ≥ 3.0 sit at ‖res‖/‖ψ‖ ≈ 1e-3 while Re = 0–2.75 sit at 1e-2–8.7e-2 — nearly two
+decades apart on the same grid. At 512² the amplitude jumps 1.7 decades between Re = 0.25
+and 0.5 and back again by Re = 1.25. This is not noise: it says single precision stalls
+for *mid*-Re flows and converges acceptably at the extremes, which is a physics result
+about where reduced precision is actually dangerous.
+
+It also has a modelling consequence worth stating plainly. The model cannot fit that
+amplitude even on **training** samples it has memorised access to (512² at Re = 0.5/0.75/1.0
+gives log₁₀ amplitude errors of +0.90/+0.80/+0.83). So (Re, scale) does not *determine*
+the answer — no smooth function of the conditioning inputs can express a near-discontinuity
+— and this, not capacity, is the argument for adding the solver's convergence state as an
+input (Route A in `HANDOFF.md`).
+
+> **Rule:** When a model fails on data it has already seen, stop reaching for capacity or
+> regularisation. Either the inputs do not determine the target, or the target is noise.
+> Both are statements about the *dataset*, and both are findings.
+
+**A negative result that saves someone else the work.** A physics-informed loss term was
+tested on the subset where the governing equation holds *exactly* (irrotational, Re = −1,
+where ∇²ψ = 0) and made every metric worse. Testing it where it is exact is the strongest
+available form of that test, and failing there is what makes it safe to stop — it removed
+a planned solver change from the roadmap. Report the weighting caveat with it, though:
+the physics term's epoch-1 magnitude was 270× the data term, so the finding is "as
+configured", not "in principle".
