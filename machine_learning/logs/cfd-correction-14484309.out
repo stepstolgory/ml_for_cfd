@@ -1,0 +1,106 @@
+[data] 102 runs after filtering (max_side=None)
+[data] split -> 82 train / 20 val
+DataLoader created with 82 batches
+Inspecting first batch...
+Batch 1:
+    Input shape: torch.Size([1, 1, 1024, 1024])
+    Target shape: torch.Size([1, 1, 1024, 1024])
+    Input data type: torch.float64
+    Target data typ: torch.float64
+
+ First sample input range: [-6.59, 168.58]
+    First sample target range: [-6.57, 168.61]
+DataLoader created with 20 batches
+Inspecting first batch...
+Batch 1:
+    Input shape: torch.Size([1, 1, 32, 32])
+    Target shape: torch.Size([1, 1, 32, 32])
+    Input data type: torch.float64
+    Target data typ: torch.float64
+
+ First sample input range: [0.01, 4.98]
+    First sample target range: [0.01, 4.98]
+[config] precision=f32norm dtype=torch.float32 depth=6 in_ch=3 use_params=True params=445k norm=per-sample-rms
+[epoch   1/60] train_loss=1.153653e+00 val_loss=1.045345e+00 val_relL2=0.9990
+[epoch   2/60] train_loss=8.728197e-01 val_loss=1.016274e+00 val_relL2=0.9977
+[epoch   3/60] train_loss=8.665247e-01 val_loss=8.725351e-01 val_relL2=0.9094
+[epoch   4/60] train_loss=7.584722e-01 val_loss=9.665014e-01 val_relL2=0.9647
+[epoch   5/60] train_loss=8.295731e-01 val_loss=8.718928e-01 val_relL2=0.9026
+[epoch   6/60] train_loss=7.839705e-01 val_loss=9.011230e-01 val_relL2=0.9209
+[epoch   7/60] train_loss=7.942441e-01 val_loss=8.455987e-01 val_relL2=0.9076
+[epoch   8/60] train_loss=7.714970e-01 val_loss=9.406053e-01 val_relL2=0.9532
+[epoch   9/60] train_loss=7.515441e-01 val_loss=8.629133e-01 val_relL2=0.9050
+[epoch  10/60] train_loss=7.144155e-01 val_loss=8.251013e-01 val_relL2=0.8711
+[epoch  11/60] train_loss=7.118763e-01 val_loss=8.508791e-01 val_relL2=0.8959
+[epoch  12/60] train_loss=6.967296e-01 val_loss=9.198294e-01 val_relL2=0.9326
+[epoch  13/60] train_loss=6.882310e-01 val_loss=8.818029e-01 val_relL2=0.9185
+[epoch  14/60] train_loss=6.632371e-01 val_loss=8.197193e-01 val_relL2=0.8726
+[epoch  15/60] train_loss=6.747391e-01 val_loss=8.108345e-01 val_relL2=0.8727
+[epoch  16/60] train_loss=6.914350e-01 val_loss=9.131377e-01 val_relL2=0.9196
+[epoch  17/60] train_loss=6.697350e-01 val_loss=8.094626e-01 val_relL2=0.8710
+[epoch  18/60] train_loss=6.570571e-01 val_loss=8.890323e-01 val_relL2=0.9153
+[epoch  19/60] train_loss=6.393654e-01 val_loss=8.395784e-01 val_relL2=0.8836
+[epoch  20/60] train_loss=6.099696e-01 val_loss=7.860140e-01 val_relL2=0.8556
+[epoch  21/60] train_loss=6.355959e-01 val_loss=8.294313e-01 val_relL2=0.8673
+[epoch  22/60] train_loss=6.208390e-01 val_loss=7.922761e-01 val_relL2=0.8553
+[epoch  23/60] train_loss=5.963637e-01 val_loss=8.026730e-01 val_relL2=0.8617
+[epoch  24/60] train_loss=6.261069e-01 val_loss=8.038802e-01 val_relL2=0.8525
+[epoch  25/60] train_loss=5.954794e-01 val_loss=7.881878e-01 val_relL2=0.8437
+[epoch  26/60] train_loss=6.504380e-01 val_loss=7.909355e-01 val_relL2=0.8558
+[epoch  27/60] train_loss=6.207042e-01 val_loss=7.993999e-01 val_relL2=0.8482
+[epoch  28/60] train_loss=5.812177e-01 val_loss=7.998073e-01 val_relL2=0.8499
+[epoch  29/60] train_loss=5.566490e-01 val_loss=9.068219e-01 val_relL2=0.9027
+[epoch  30/60] train_loss=6.075960e-01 val_loss=7.850579e-01 val_relL2=0.8509
+[epoch  31/60] train_loss=5.564748e-01 val_loss=7.744076e-01 val_relL2=0.8389
+[epoch  32/60] train_loss=5.695681e-01 val_loss=9.541435e-01 val_relL2=0.9420
+[epoch  33/60] train_loss=6.162817e-01 val_loss=7.921824e-01 val_relL2=0.8475
+[epoch  34/60] train_loss=5.742412e-01 val_loss=8.503474e-01 val_relL2=0.8899
+[epoch  35/60] train_loss=5.707767e-01 val_loss=7.957270e-01 val_relL2=0.8359
+[epoch  36/60] train_loss=6.014261e-01 val_loss=9.240363e-01 val_relL2=0.9164
+[epoch  37/60] train_loss=5.639771e-01 val_loss=8.226501e-01 val_relL2=0.8753
+[epoch  38/60] train_loss=5.625925e-01 val_loss=7.365416e-01 val_relL2=0.8116
+[epoch  39/60] train_loss=5.351209e-01 val_loss=8.122312e-01 val_relL2=0.8477
+[epoch  40/60] train_loss=5.409245e-01 val_loss=7.829085e-01 val_relL2=0.8224
+[epoch  41/60] train_loss=5.097029e-01 val_loss=7.193272e-01 val_relL2=0.7899
+[epoch  42/60] train_loss=5.929875e-01 val_loss=1.015392e+00 val_relL2=0.9755
+[epoch  43/60] train_loss=6.043561e-01 val_loss=7.192166e-01 val_relL2=0.7961
+[epoch  44/60] train_loss=5.777848e-01 val_loss=8.012947e-01 val_relL2=0.8468
+[epoch  45/60] train_loss=5.246920e-01 val_loss=6.945332e-01 val_relL2=0.7676
+[epoch  46/60] train_loss=5.382858e-01 val_loss=1.006354e+00 val_relL2=0.9748
+[epoch  47/60] train_loss=5.382945e-01 val_loss=7.313388e-01 val_relL2=0.7848
+[epoch  48/60] train_loss=4.864414e-01 val_loss=8.451506e-01 val_relL2=0.8692
+[epoch  49/60] train_loss=5.017008e-01 val_loss=7.168459e-01 val_relL2=0.7948
+[epoch  50/60] train_loss=4.522490e-01 val_loss=7.292389e-01 val_relL2=0.7824
+[epoch  51/60] train_loss=4.555948e-01 val_loss=7.962246e-01 val_relL2=0.7975
+[epoch  52/60] train_loss=4.358892e-01 val_loss=7.064047e-01 val_relL2=0.7714
+[epoch  53/60] train_loss=4.594396e-01 val_loss=7.705510e-01 val_relL2=0.8194
+[epoch  54/60] train_loss=4.380154e-01 val_loss=6.627359e-01 val_relL2=0.7341
+[epoch  55/60] train_loss=4.097047e-01 val_loss=6.872833e-01 val_relL2=0.7231
+[epoch  56/60] train_loss=4.387440e-01 val_loss=7.270951e-01 val_relL2=0.7798
+[epoch  57/60] train_loss=4.138496e-01 val_loss=6.420771e-01 val_relL2=0.7151
+[epoch  58/60] train_loss=4.058965e-01 val_loss=7.045081e-01 val_relL2=0.7515
+[epoch  59/60] train_loss=4.089908e-01 val_loss=7.021597e-01 val_relL2=0.7612
+Traceback (most recent call last):
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning/cfd_resnet.py", line 380, in <module>
+    main()
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning/cfd_resnet.py", line 346, in main
+    for batch in train_loader:
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1a0/python/3.10.10/lib/python3.10/site-packages/torch/utils/data/dataloader.py", line 732, in __next__
+    data = self._next_data()
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1a0/python/3.10.10/lib/python3.10/site-packages/torch/utils/data/dataloader.py", line 788, in _next_data
+    data = self._dataset_fetcher.fetch(index)  # may raise StopIteration
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1a0/python/3.10.10/lib/python3.10/site-packages/torch/utils/data/_utils/fetch.py", line 52, in fetch
+    data = [self.dataset[idx] for idx in possibly_batched_index]
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1a0/python/3.10.10/lib/python3.10/site-packages/torch/utils/data/_utils/fetch.py", line 52, in <listcomp>
+    data = [self.dataset[idx] for idx in possibly_batched_index]
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning/create_cfd_dataset.py", line 46, in __getitem__
+    sp_arr, dp_arr, res_arr = p.load()
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning/data.py", line 76, in load
+    sp = load_field(self.single_psi)
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning/data.py", line 52, in load_field
+    if os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(
+  File "/opt/cray/pe/python/3.10.10/lib/python3.10/genericpath.py", line 55, in getmtime
+    return os.stat(filename).st_mtime
+FileNotFoundError: [Errno 2] No such file or directory: '/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_5e6/re_3/single/psi_79.dat'
+srun: error: nid001582: task 0: Exited with exit code 1
+srun: launch/slurm: _step_signal: Terminating StepId=14484309.0
