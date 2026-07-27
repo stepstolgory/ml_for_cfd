@@ -314,10 +314,37 @@ Smaller items, each with a short reason:
 | Weight decay + gradient clipping | Standard stabilisers, absent entirely. |
 | **Checkpoint the best model** | Nothing was saved. The 60-epoch run produced *no weights at all* — the experiment was unrepeatable and its result unusable. |
 | `num_workers=0` → 4 | Serial data loading on a 128-core node. |
-| 64 → 32 channels | 445k parameters on ~39 training fields; the paper uses ~112k on 200. |
+| ~~64 → 32 channels~~ | ~~445k parameters on ~39 training fields; the paper uses ~112k on 200.~~ **Wrong — reverted, see below.** |
 
 > **Rule:** The one that actually bites is checkpointing. An experiment whose artefacts
 > aren't saved cannot be built on, however good the numbers looked in the log.
+
+#### The width cut was wrong, and how that was established (2026-07-27)
+
+Reverting 32 → 64 channels is the largest single improvement obtained so far:
+
+```
+width 32, mse (job 14518655)   robust = 1.0582     <- correction makes the field worse
+width 64, mse (job 14519804)   robust = 0.8022     <- first run that actually helps
+```
+
+The parameter-counting argument was reasonable and still wrong. 453k parameters on 65
+training fields does not overfit here — measured, train loss 0.517 against val 0.584, and
+the shape-head-alone score is 0.563 train / 0.628 val. The model was **underfit**, not
+over-parameterised, for the whole preceding investigation.
+
+Two things to take from it, both about method rather than about width:
+
+> **Rule:** A parameter-to-sample ratio is a heuristic, not a measurement. The
+> measurement is the train/val gap. Check it before acting on the ratio — here the gap
+> was small the entire time and nobody looked.
+
+> **Rule:** Do not ship five changes in one commit and then attribute the outcome. The
+> width cut rode along with the receptive-field fix, the target reparameterisation, the
+> batching fix and the split change. Those four worked; it did not, and it silently ate
+> part of their gain for two rounds of experiments because the bundle as a whole
+> improved things. If changes cannot be run separately, at least record which ones are
+> *load-bearing hypotheses* and revisit them individually when the result plateaus.
 
 ### 3.10 Measure the thing you actually care about
 
@@ -456,10 +483,10 @@ the same low-precision-correction idea applied to Kolmogorov-forced turbulence.
 | Samples | 200 | 82 (51 after the ≥256² cut) |
 | Resolutions | one (256²) | six (32²…1024²) |
 | Reynolds numbers | one (4000) | seventeen |
-| Parameters | ~112k | 445k |
+| Parameters | ~112k | 453k — and the count was never the problem (§3.9) |
 | Normalisation layers | none | InstanceNorm ×12 |
 | Learning rate | 1e-4 | 1e-3 |
-| Padding | periodic (their BCs are) | must be zeros (yours are Dirichlet) |
+| Padding | periodic (their BCs are) | **replicate** (yours are Dirichlet) |
 
 Two things to take from this.
 
@@ -467,6 +494,25 @@ Two things to take from this.
 padding is physically exact. Yours is a box with Dirichlet ψ boundary conditions
 (`F-SER/boundary_ser.f90`), so periodic padding would be wrong. *Copy the reasoning,
 not the setting.*
+
+But "not periodic" was originally read as "therefore zeros", and that does not follow —
+it swapped one unexamined default for another. Zero padding is *also* wrong here, for a
+reason that only shows up when you look at the input the network actually receives:
+`make_input` **standardises** each field, so padding with 0 pads with the domain *mean*,
+whereas ψ at a Dirichlet wall takes specific non-mean values. It leaves a visible
+signature — on job 14519804 the prediction error has step artefacts at a power-of-two
+ladder of offsets from the edge (512² y-edges at 1, 8, 16, 32, 64; 4.5× the median
+gradient; absent from the target), which is each dilated layer injecting a step at
+`dilation` pixels from the border. `--padding-mode` now defaults to `replicate`.
+
+Keep it in proportion, though: excluding a 64-pixel border and rescoring the shape head
+gains 25–37% at 64²/128² but only 6–10% at 512²/1024². The contaminated band is a fixed
+*pixel* width, so it dominates small domains and barely touches large ones — it helps
+most where the model already performs best.
+
+> **Rule:** Ruling out one option does not select another. "Their setting is wrong for
+> us" tells you what *not* to do; the replacement needs its own argument, checked against
+> what the network is actually fed after preprocessing.
 
 **Their pure supervised approach failed — and yours is better posed.** Their §5 and
 Fig. 6 report that straightforward supervised learning gave visually distorted,
