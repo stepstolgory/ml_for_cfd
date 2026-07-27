@@ -15,8 +15,22 @@ docs/model_fixes_explained.md for the full reasoning; in brief:
   * NO normalisation layers, as in the reference network. InstanceNorm strips the
     per-sample mean and variance at every layer -- exactly the amplitude information
     being predicted -- and with affine=False contributes no learnable parameters.
-  * ZERO padding, not the paper's periodic. Their domain is periodic; this one is a
-    box with Dirichlet psi boundary conditions (F-SER/boundary_ser.f90).
+  * REPLICATE padding, not the paper's periodic. Their domain is periodic; this one is
+    a box with Dirichlet psi boundary conditions (F-SER/boundary_ser.f90).
+
+    This was zero padding until it was measured. On job 14519804 the prediction error
+    carries step artefacts at a power-of-two ladder of offsets from the domain edge --
+    512^2 y-edges at [1, 8, 16, 32, 64, 511], 3-4.5x the median gradient, and absent
+    from the target -- which is each dilated layer injecting a step at `dilation` pixels
+    from the border. Zero padding is also simply the wrong constant: the input is
+    STANDARDISED per sample (make_input), so padding with 0 pads with the domain mean,
+    whereas psi at a Dirichlet wall takes specific non-mean values. Replicate at least
+    extends the boundary value it actually has.
+
+    Keep it in proportion. Excluding a 64-pixel border and rescoring the shape head
+    gains 25-37% at 64^2/128^2 but only 6-10% at 512^2/1024^2 -- the contaminated band
+    is a fixed pixel width, so it dominates small domains and barely touches large ones.
+    This is a real artefact and a cheap fix, not the main source of error.
 
 The target is split into a shape and an amplitude (see make_target): dividing the
 target by its own RMS, as an earlier version did, normalises by a quantity that is
@@ -40,6 +54,7 @@ import config
 from create_cfd_dataset import (
     SizeGroupedBatchSampler,
     create_dataset,
+    cv_folds_re,
     expand_transform,
     identity,
     pick_held_out_re,
@@ -60,13 +75,17 @@ class ResidualBlock(nn.Module):
     is no following norm to absorb a shift.
     """
 
-    def __init__(self, channels: int, dilation: int = 1) -> None:
+    def __init__(
+        self, channels: int, dilation: int = 1, padding_mode: str = "replicate"
+    ) -> None:
         super().__init__()
         self.conv1 = nn.Conv2d(
-            channels, channels, 3, padding=dilation, dilation=dilation
+            channels, channels, 3, padding=dilation, dilation=dilation,
+            padding_mode=padding_mode,
         )
         self.conv2 = nn.Conv2d(
-            channels, channels, 3, padding=dilation, dilation=dilation
+            channels, channels, 3, padding=dilation, dilation=dilation,
+            padding_mode=padding_mode,
         )
         self.relu = nn.ReLU(inplace=True)
 
@@ -91,16 +110,27 @@ class CorrectionResNet(nn.Module):
     stagnation error is set by how slowly Jacobi converges on that grid.
     """
 
-    def __init__(self, in_channels=1, width=32, dilations=DEFAULT_DILATIONS):
+    def __init__(
+        self,
+        in_channels=1,
+        width=32,
+        dilations=DEFAULT_DILATIONS,
+        padding_mode="replicate",
+    ):
         super().__init__()
         self.stem = nn.Sequential(
-            nn.Conv2d(in_channels, width, 3, padding=1),
+            nn.Conv2d(in_channels, width, 3, padding=1, padding_mode=padding_mode),
             nn.ReLU(inplace=True),
         )
         self.blocks = nn.Sequential(
-            *[ResidualBlock(width, dilation=d) for d in dilations]
+            *[
+                ResidualBlock(width, dilation=d, padding_mode=padding_mode)
+                for d in dilations
+            ]
         )
-        self.field_head = nn.Conv2d(width, 1, 3, padding=1)
+        self.field_head = nn.Conv2d(
+            width, 1, 3, padding=1, padding_mode=padding_mode
+        )
         self.amp_head = nn.Sequential(
             nn.AdaptiveAvgPool2d(1),
             nn.Flatten(),
@@ -240,16 +270,44 @@ def relative_L2(pred, target, eps=1e-30):
     return num / (den + eps)
 
 
-def reconstruct(shape_pred, amp_pred, rms_sp, amp_stats):
-    """Rebuild the correction field in float64 from the two heads."""
+def reconstruct(shape_pred, amp_pred, rms_sp, amp_stats, shrink=1.0):
+    """Rebuild the correction field in float64 from the two heads.
+
+    ``shrink`` (gamma) damps the whole correction toward zero. It exists because the
+    improvement ratio is wildly ASYMMETRIC in amplitude error: writing the predicted
+    amplitude as a factor f times the true one, a perfect shape gives
+
+        improvement = |f - 1|
+
+    so under-predicting is bounded (f -> 0 gives 1.0, i.e. no worse than not
+    correcting) while over-predicting is unbounded (f = 10 gives 9.0). Measured on
+    job 14518655, the held-out 1024^2 Re=3.25 run over-predicted by 9.5x and scored
+    8.79 on its own; with the true amplitude that same sample scores 0.686. One scalar
+    is enough to insure against that, and gamma = 0 recovers exactly "do nothing".
+
+    Calibrate it on the TRAIN set (calibrate_shrink) -- one parameter fitted on data
+    the model already saw, not a free knob tuned on validation.
+    """
     amp_mean, amp_std = amp_stats
     shape = shape_pred.double()
     shape = shape / (_rms(shape) + 1e-300)  # the head is only asked for a direction
     amp = amp_pred.double() * amp_std + amp_mean
-    return rms_sp * torch.pow(10.0, amp).view(-1, 1, 1, 1) * shape
+    return shrink * rms_sp * torch.pow(10.0, amp).view(-1, 1, 1, 1) * shape
 
 
-def improvement_ratio(shape_pred, amp_pred, batch, device, amp_stats):
+def robust_aggregate(per_grid) -> float:
+    """Median within each grid, then equal weight across grids.
+
+    The single definition of the selection metric. evaluate() and calibrate_shrink()
+    both call it, so a calibrated gamma optimises exactly the number that picks
+    best.pt rather than something correlated with it.
+    """
+    if not per_grid:
+        return float("inf")
+    return float(np.mean([float(np.median(v)) for v in per_grid.values()]))
+
+
+def improvement_ratio(shape_pred, amp_pred, batch, device, amp_stats, shrink=1.0):
     """||(psi_sp + res_hat) - psi_dp|| / ||psi_sp - psi_dp||, per sample, in float64.
 
     The headline metric: below 1.0 the correction genuinely moves the SP field toward
@@ -258,7 +316,7 @@ def improvement_ratio(shape_pred, amp_pred, batch, device, amp_stats):
     """
     sp = batch["image_sp"].to(device=device)
     res_true = batch["residual"].to(device=device)
-    res_hat = reconstruct(shape_pred, amp_pred, _rms(sp), amp_stats)
+    res_hat = reconstruct(shape_pred, amp_pred, _rms(sp), amp_stats, shrink)
     n = sp.shape[0]
     num = torch.linalg.vector_norm((res_hat - res_true).reshape(n, -1), dim=1)
     den = torch.linalg.vector_norm(res_true.reshape(n, -1), dim=1)
@@ -334,8 +392,38 @@ def build_loader(pairs, args, shuffle):
 
 @torch.no_grad()
 def evaluate(model, loader, device, dtype, args, rp_stats, amp_stats):
-    """Mean loss plus per-grid relL2, amplitude error and improvement ratio."""
+    """Mean loss plus per-grid relL2, amplitude error and improvement ratio.
+
+    Two aggregates of the improvement ratio are reported, and the difference between
+    them matters:
+
+      improvement         plain mean over all val samples. Kept because it is the
+                          number the write-up quotes, but it is a mean of RATIOS over
+                          a deliberately heterogeneous dataset and a single sample can
+                          own it. Measured on dataset_converged: at 1024^2 the held-out
+                          Re=3.25 run sits ~2 decades below its grid-mates in
+                          amplitude, and a per-grid-mean amplitude predictor scores
+                          15.4 on it -- dragging that grid's 4-sample mean from 0.72
+                          to 4.38.
+      improvement_robust  median WITHIN each grid (an outlier cannot move a median),
+                          then equal weight ACROSS grids (so the strata that happen to
+                          have more samples, or larger fields, do not dominate).
+
+    Selection runs on improvement_robust. Checkpointing on the plain mean picks the
+    weights that are least-bad on whichever grid is currently worst, which is not the
+    same thing as the best model.
+
+    ``amp`` is the amplitude error in log10 units, i.e. directly comparable to the
+    log10(2) = 0.30 budget within which a correction can help at all. It is
+    de-standardised here rather than left in units of amp_std, because the whole point
+    of reading it is to compare it against that fixed physical threshold.
+    """
     model.eval()
+    amp_std = amp_stats[1]
+    # None means "not fitted yet" (the default); during training the correction is
+    # undamped. Written out rather than `or 1.0` so an explicit --amp-shrink 0 works.
+    shrink = getattr(args, "amp_shrink", None)
+    shrink = 1.0 if shrink is None else float(shrink)
     tot = {"loss": 0.0, "n": 0}
     per_grid = {}
     for batch in loader:
@@ -345,8 +433,8 @@ def evaluate(model, loader, device, dtype, args, rp_stats, amp_stats):
 
         loss = F.mse_loss(shape_p, shape_t) + args.amp_weight * F.mse_loss(amp_p, amp_t)
         rel = relative_L2(shape_p, shape_t)
-        imp = improvement_ratio(shape_p, amp_p, batch, device, amp_stats)
-        amp_err = (amp_p - amp_t).abs()
+        imp = improvement_ratio(shape_p, amp_p, batch, device, amp_stats, shrink)
+        amp_err = (amp_p - amp_t).abs().double() * amp_std  # -> log10 units
 
         n = x.size(0)
         tot["loss"] += loss.item() * n
@@ -358,16 +446,65 @@ def evaluate(model, loader, device, dtype, args, rp_stats, amp_stats):
             d["amp"].append(amp_err[i].item())
 
     n = max(tot["n"], 1)
+    stats = {
+        g: {
+            "rel": float(np.mean(d["rel"])),
+            "imp": float(np.mean(d["imp"])),
+            "imp_med": float(np.median(d["imp"])),
+            "amp": float(np.mean(d["amp"])),
+            "n": len(d["imp"]),
+        }
+        for g, d in sorted(per_grid.items())
+    }
     summary = {
         "loss": tot["loss"] / n,
         "relL2": float(np.mean([v for d in per_grid.values() for v in d["rel"]])),
         "improvement": float(np.mean([v for d in per_grid.values() for v in d["imp"]])),
-        "per_grid": {
-            g: {k: float(np.mean(v)) for k, v in d.items()}
-            for g, d in sorted(per_grid.items())
-        },
+        "improvement_robust": robust_aggregate({g: d["imp"] for g, d in per_grid.items()}),
+        "amp_log10": float(np.mean([v for d in per_grid.values() for v in d["amp"]])),
+        "per_grid": stats,
     }
     return summary
+
+
+@torch.no_grad()
+def calibrate_shrink(model, loader, device, dtype, args, rp_stats, amp_stats, gammas=None):
+    """Fit the damping factor gamma on whichever split `loader` holds.
+
+    Call it on TRAIN. Sweeping gamma on validation and then quoting the validation
+    score would be selecting on the test set; gamma is a model parameter like any
+    other and belongs to the fit.
+
+    The correction is linear in gamma, so every gamma is scored from ONE forward pass
+    per batch -- the sweep is essentially free. gamma = 0 scores exactly 1.0 on every
+    sample (predict nothing), which is the guarantee that makes this safe: the fitted
+    gamma can never be worse than not correcting, on the data it was fitted to.
+    """
+    if gammas is None:
+        gammas = np.round(np.arange(0.0, 1.51, 0.05), 3)
+    model.eval()
+    per_gamma = {float(g): {} for g in gammas}
+    for batch in loader:
+        x = make_input(batch, device, dtype, args, rp_stats)
+        shape_p, amp_p = model(x)
+        sp = batch["image_sp"].to(device=device)
+        res_true = batch["residual"].to(device=device)
+        # Unit-gamma correction; scaling it is exact, so no re-forward is needed.
+        res_hat = reconstruct(shape_p, amp_p, _rms(sp), amp_stats, 1.0)
+        n = sp.shape[0]
+        den = torch.linalg.vector_norm(res_true.reshape(n, -1), dim=1) + 1e-300
+        grids = batch["grid_nx"].tolist()
+        for g in gammas:
+            num = torch.linalg.vector_norm(
+                (float(g) * res_hat - res_true).reshape(n, -1), dim=1
+            )
+            vals = (num / den).tolist()
+            for i, side in enumerate(grids):
+                per_gamma[float(g)].setdefault(side, []).append(vals[i])
+
+    curve = {g: robust_aggregate(d) for g, d in per_gamma.items()}
+    best_g = min(curve, key=lambda g: curve[g])
+    return float(best_g), curve
 
 
 def parse_args():
@@ -401,6 +538,14 @@ def parse_args():
     p.add_argument("--width", type=int, default=32)
     p.add_argument("--depth", type=int, default=6)
     p.add_argument(
+        "--padding-mode",
+        choices=["replicate", "zeros", "reflect", "circular"],
+        default="replicate",
+        help="Convolution padding. Default changed from zeros after the boundary "
+        "artefact measured on job 14519804 -- see the module docstring. Pass 'zeros' "
+        "to reproduce runs up to and including 14519804/14519841.",
+    )
+    p.add_argument(
         "--min-side",
         type=int,
         default=None,
@@ -414,6 +559,25 @@ def parse_args():
         type=int,
         default=4,
         help="Number of Reynolds numbers reserved for validation (0 = random split).",
+    )
+    p.add_argument(
+        "--cv-folds",
+        type=int,
+        default=0,
+        help="Run one fold of a K-fold cross-validation over Reynolds number. "
+        "Overrides --held-out-re. Folds are disjoint and exhaustive over the interior "
+        "Re values, so K runs at --fold 0..K-1 cover every condition exactly once. "
+        "Use this before quoting a number: the single seed-42 split of job 14518655 "
+        "put Re=3.25 on the 1024^2 amplitude branch boundary, the hardest draw available.",
+    )
+    p.add_argument("--fold", type=int, default=0, help="Which CV fold to hold out.")
+    p.add_argument(
+        "--amp-shrink",
+        type=float,
+        default=None,
+        help="Damping factor on the reconstructed correction. Default (None) fits it "
+        "on the train set after training and reports both. Pass a float to force one, "
+        "or 1.0 to disable. See reconstruct().",
     )
     p.add_argument("--use-params", dest="use_params", action="store_true", default=True)
     p.add_argument("--no-params", dest="use_params", action="store_false")
@@ -448,7 +612,16 @@ def main():
     if not pairs:
         raise SystemExit("[data] no runs left after filtering")
 
-    if args.held_out_re > 0:
+    if args.cv_folds > 1:
+        folds = cv_folds_re(pairs, args.cv_folds, seed=args.seed)
+        held = folds[args.fold % args.cv_folds]
+        train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
+        print(
+            f"[data] CV fold {args.fold % args.cv_folds} of {args.cv_folds}: "
+            f"holding out Re={held}"
+        )
+        print(f"[data] all folds: {folds}")
+    elif args.held_out_re > 0:
         held = pick_held_out_re(pairs, args.held_out_re, seed=args.seed)
         train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
         print(f"[data] holding out Re={held} for validation")
@@ -487,18 +660,35 @@ def main():
     in_channels = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
     in_channels += 3 if args.use_params else 0
     dilations = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
-    model = CorrectionResNet(in_channels, args.width, dilations).to(device).to(dtype)
+    model = (
+        CorrectionResNet(in_channels, args.width, dilations, args.padding_mode)
+        .to(device)
+        .to(dtype)
+    )
     n_params = sum(p.numel() for p in model.parameters())
     print(
         f"[config] precision={args.precision} width={args.width} depth={args.depth} "
         f"in_ch={in_channels} params={n_params / 1e3:.0f}k "
-        f"receptive_field={model.receptive_field} loss={args.loss}"
+        f"receptive_field={model.receptive_field} loss={args.loss} "
+        f"padding={args.padding_mode}"
     )
 
     optimiser = torch.optim.Adam(
         model.parameters(), lr=args.lr, weight_decay=args.weight_decay
     )
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimiser, T_max=args.epochs)
+
+    # Legend, so a log file is readable without also having the source to hand.
+    print(
+        "[metrics] val_improvement = mean over samples of "
+        "||(psi_sp+correction)-psi_dp|| / ||psi_sp-psi_dp||; <1 helps, >=1 hurts.\n"
+        "[metrics] robust          = per-grid median, then equal weight per grid. "
+        "This is what best.pt is selected on.\n"
+        "[metrics] dAmp            = |predicted - true| log10 amplitude error. "
+        "A perfect SHAPE still scores >=1 unless dAmp < log10(2) = 0.30, so read this "
+        "first when improvement will not fall.\n"
+        "[metrics] per-grid imp shown as mean/median."
+    )
 
     train_hist, val_hist = [], []
     best = float("inf")
@@ -537,13 +727,15 @@ def main():
             f"[epoch {epoch + 1:3d}/{args.epochs}] "
             f"train_loss={train_loss:.6e} val_loss={val['loss']:.6e} "
             f"val_relL2={val['relL2']:.4f} val_improvement={val['improvement']:.4f} "
+            f"robust={val['improvement_robust']:.4f} dAmp={val['amp_log10']:.3f} "
             f"lr={scheduler.get_last_lr()[0]:.2e} {time.time() - t0:.1f}s",
             flush=True,
         )
         print(
             "            per-grid "
             + "  ".join(
-                f"{g}:relL2={m['rel']:.3f}/imp={m['imp']:.3f}"
+                f"{g}:rel={m['rel']:.3f} imp={m['imp']:.2f}/{m['imp_med']:.2f} "
+                f"dAmp={m['amp']:.2f}"
                 for g, m in val["per_grid"].items()
             ),
             flush=True,
@@ -552,8 +744,13 @@ def main():
         # Checkpoint on the metric that matters -- whether the correction helps --
         # not on the loss. Nothing was saved at all before, so a 60-epoch run
         # produced no weights and could not be built on.
-        if val["improvement"] < best:
-            best = val["improvement"]
+        #
+        # Selection uses the ROBUST aggregate (per-grid median, equal weight per grid).
+        # The plain mean is a mean of ratios across strata that differ by orders of
+        # magnitude, so one pathological sample decides which epoch gets saved. See
+        # evaluate().
+        if val["improvement_robust"] < best:
+            best = val["improvement_robust"]
             torch.save(
                 {
                     "epoch": epoch + 1,
@@ -574,7 +771,58 @@ def main():
                 train_hist, val_hist, save_path=os.path.join(args.out_dir, "loss_curve.png")
             )
 
-    print(f"\n[done] best val improvement ratio = {best:.4f} (<1.0 means the correction helps)")
+    print(
+        f"\n[done] best robust val improvement ratio = {best:.4f} "
+        "(<1.0 means the correction helps; see best.json for the plain mean and the "
+        "per-grid breakdown)"
+    )
+
+    # --- amplitude damping ------------------------------------------------------
+    # Fitted on TRAIN, then applied to VAL, using the best checkpoint rather than the
+    # final weights (the two differ -- best.pt is selected on the robust metric).
+    ckpt_path = os.path.join(args.out_dir, "best.pt")
+    if os.path.exists(ckpt_path):
+        model.load_state_dict(torch.load(ckpt_path, map_location=device)["model"])
+    if args.amp_shrink is None:
+        gamma, curve = calibrate_shrink(
+            model, train_loader, device, dtype, args, rp_stats, amp_stats
+        )
+        print(f"\n[shrink] fitted on train: gamma={gamma:.2f} (train robust {curve[gamma]:.4f})")
+        print(
+            "[shrink] train curve "
+            + "  ".join(
+                f"{g:.2f}:{curve[g]:.3f}"
+                for g in sorted(curve)
+                if abs(g * 4 - round(g * 4)) < 1e-9  # every 0.25, to keep the line short
+            )
+        )
+    else:
+        gamma = args.amp_shrink
+        print(f"\n[shrink] gamma={gamma:.2f} (forced by --amp-shrink, not fitted)")
+
+    args.amp_shrink = 1.0
+    undamped = evaluate(model, val_loader, device, dtype, args, rp_stats, amp_stats)
+    args.amp_shrink = gamma
+    damped = evaluate(model, val_loader, device, dtype, args, rp_stats, amp_stats)
+    print(
+        f"[shrink] val robust  {undamped['improvement_robust']:.4f} (gamma=1) "
+        f"-> {damped['improvement_robust']:.4f} (gamma={gamma:.2f})"
+    )
+    print(
+        f"[shrink] val mean    {undamped['improvement']:.4f} (gamma=1) "
+        f"-> {damped['improvement']:.4f} (gamma={gamma:.2f})"
+    )
+    print(
+        "[shrink] per-grid "
+        + "  ".join(
+            f"{g}:{undamped['per_grid'][g]['imp_med']:.2f}->{m['imp_med']:.2f}"
+            for g, m in damped["per_grid"].items()
+        )
+    )
+    with open(os.path.join(args.out_dir, "shrink.json"), "w") as f:
+        json.dump(
+            {"gamma": gamma, "val_gamma1": undamped, "val_damped": damped}, f, indent=2
+        )
 
 
 if __name__ == "__main__":

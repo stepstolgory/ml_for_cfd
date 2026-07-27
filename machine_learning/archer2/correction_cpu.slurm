@@ -77,13 +77,69 @@ DATASET=dataset_converged
 
 # Smallest grid to train on; 0 = no filter. Set from diagnose_residuals.py -- see the
 # note at the top before changing it.
-MIN_SIDE=64
+MIN_SIDE=${MIN_SIDE:-64}
 MIN_SIDE_ARG=""
 if [ "${MIN_SIDE}" -gt 0 ]; then MIN_SIDE_ARG="--min-side ${MIN_SIDE}"; fi
 
-# Per-job output directory (best.pt, best.json, loss_curve.png land here).
-OUT=${SLURM_SUBMIT_DIR}/runs/${SLURM_JOB_ID}
+# Overridable at submit time so a sweep does not need one edited copy of this file per
+# job:  sbatch --export=ALL,DEPTH=8,EPOCHS=90 archer2/correction_cpu.slurm
+#
+# WIDTH defaults to 64, not 32. Measured, not assumed: width 64 took the robust
+# improvement ratio from 1.0582 (job 14518655) to 0.8022 (job 14519804) -- the first
+# result below 1.0, i.e. the first correction that actually helps. The 64->32 cut listed
+# as a fix in docs/model_fixes_explained.md section 3.9 was wrong; capacity was never
+# the problem. At 453k params it is still UNDERFIT (train 0.517 vs val 0.584), so more
+# capacity is a live option rather than an overfitting risk.
+#
+# Measured cost, 85 pairs, min_side 64, one standard node:
+#   WIDTH=32 DEPTH=6    77 s/epoch    76 min for 60 epochs   (job 14518655)
+#   WIDTH=64 DEPTH=6   195 s/epoch   3.25 h for 60 epochs    (job 14519804)
+# Scales roughly as WIDTH^2 * DEPTH * EPOCHS from there, so WIDTH=64 DEPTH=8 is ~4.3 h.
+# Raise --time above 6 h before going past that.
+WIDTH=${WIDTH:-64}
+DEPTH=${DEPTH:-6}
+EPOCHS=${EPOCHS:-60}
+LR=${LR:-1e-4}
+
+# Convolution padding. Default changed from zeros after the boundary artefact measured
+# on 14519804: the prediction error carries steps at a power-of-two ladder of offsets
+# from the domain edge (512^2 y-edges at 1/8/16/32/64, 4.5x the median gradient, absent
+# from the target) -- each dilated layer injecting a step at `dilation` pixels from the
+# border. Set PADDING=zeros to reproduce runs up to 14519841.
+PADDING=${PADDING:-replicate}
+
+# Data term. Do NOT set this to physics/both without re-reading the note below: job
+# 14519841 ran --loss both at the same width and was worse on every raw metric (robust
+# 0.9000 vs 0.8022, relL2 0.7109 vs 0.6733, dAmp 0.330 vs 0.316). The physics residual
+# only applies to the 5 irrotational (Re=-1) training pairs, where the Laplace equation
+# holds EXACTLY -- so failing there is the strongest form of the test. Note also that
+# its epoch-1 train_loss was 270.99 against 1.985 for mse, i.e. --physics-weight 1.0
+# lets the physics term outweigh the data term ~270x; if it is ever revisited, scale it
+# down first.
+LOSS=${LOSS:-mse}
+
+# Validation split. Default is the single held-out-Re draw. For cross-validation set
+# CV_FOLDS=5 and submit FOLD=0..4 as five jobs -- the folds are disjoint and exhaustive,
+# so they cover every interior Re exactly once:
+#   for f in 0 1 2 3 4; do
+#     sbatch --export=ALL,CV_FOLDS=5,FOLD=$f archer2/correction_cpu.slurm
+#   done
+CV_FOLDS=${CV_FOLDS:-0}
+FOLD=${FOLD:-0}
+if [ "${CV_FOLDS}" -gt 1 ]; then
+    SPLIT_ARG="--cv-folds ${CV_FOLDS} --fold ${FOLD}"
+    TAG="cv${CV_FOLDS}f${FOLD}"
+else
+    SPLIT_ARG="--held-out-re 4"
+    TAG="w${WIDTH}d${DEPTH}"
+fi
+
+# Per-job output directory (best.pt, best.json, shrink.json, loss_curve.png land here).
+OUT=${SLURM_SUBMIT_DIR}/runs/${SLURM_JOB_ID}_${TAG}
 mkdir -p "${OUT}"
+
+echo "[slurm] width=${WIDTH} depth=${DEPTH} epochs=${EPOCHS} lr=${LR} loss=${LOSS}" \
+     "padding=${PADDING} ${SPLIT_ARG} out=${OUT}"
 
 cd "${SLURM_SUBMIT_DIR}"
 srun --ntasks=1 --cpus-per-task=${SLURM_CPUS_PER_TASK} --hint=nomultithread \
@@ -92,13 +148,14 @@ srun --ntasks=1 --cpus-per-task=${SLURM_CPUS_PER_TASK} --hint=nomultithread \
         --precision     f32norm \
         --size-mode     fcn \
         ${MIN_SIDE_ARG} \
-        --loss          mse \
-        --width         32 \
-        --depth         6 \
+        ${SPLIT_ARG} \
+        --loss          "${LOSS}" \
+        --width         "${WIDTH}" \
+        --depth         "${DEPTH}" \
+        --padding-mode  "${PADDING}" \
         --batch-size    16 \
-        --held-out-re   4 \
-        --epochs        60 \
-        --lr            1e-4 \
+        --epochs        "${EPOCHS}" \
+        --lr            "${LR}" \
         --weight-decay  1e-4 \
         --clip-grad     1.0 \
         --num-workers   8 \

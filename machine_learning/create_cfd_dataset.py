@@ -339,6 +339,35 @@ def pick_held_out_re(pairs, n_held_out: int, seed: int = config.SEED) -> list[fl
     )
 
 
+def cv_folds_re(pairs, n_folds: int, seed: int = config.SEED) -> list[list[float]]:
+    """Partition the interior Reynolds numbers into `n_folds` DISJOINT validation folds.
+
+    `pick_held_out_re` with different seeds does not give cross-validation -- the draws
+    overlap, so the folds are neither disjoint nor exhaustive and averaging over them
+    double-counts some conditions while missing others. This walks a shuffled ordering
+    round-robin into `n_folds` buckets, which is disjoint, exhaustive over the interior,
+    and balanced to within one element.
+
+    Endpoints are excluded for the same reason as in `pick_held_out_re`: Re = -1 is the
+    irrotational sentinel and the largest Re sits at the Jacobi stability limit, so
+    neither is representative of the interpolation the model is being asked for.
+    """
+    if n_folds < 2:
+        raise ValueError(f"n_folds must be >= 2, got {n_folds}")
+    res = sorted({float(p.re) for p in pairs})
+    interior = res[1:-1] if len(res) > 2 else res
+    if len(interior) < n_folds:
+        raise ValueError(
+            f"{len(interior)} interior Re values cannot fill {n_folds} folds"
+        )
+    rng = np.random.RandomState(seed)
+    order = rng.permutation(len(interior))
+    folds: list[list[float]] = [[] for _ in range(n_folds)]
+    for i, idx in enumerate(order):
+        folds[i % n_folds].append(float(interior[idx]))
+    return [sorted(f) for f in folds]
+
+
 def split_pairs(
     pairs, val_frac=0.2, held_out_re=None, held_out_scale=None, seed=config.SEED
 ):
