@@ -1,0 +1,336 @@
+#!/usr/bin/env python
+"""Decompose a trained checkpoint's improvement ratio into shape error vs amplitude error.
+
+The per-epoch log tells you *that* the correction is not helping. It does not tell you
+which of the two heads to fix, and guessing from the `dAmp` column is not reliable --
+on job 14518655 the column pattern suggested the amplitude head was the bottleneck and
+the measurement below showed the opposite.
+
+For every sample it recomputes the improvement ratio three ways:
+
+    actual        predicted shape, predicted amplitude   -- what the log reports
+    true amp      predicted shape, TRUE amplitude        -- what the shape head is worth
+    true shape    TRUE shape,      predicted amplitude   -- what the amplitude head costs
+
+The marginal value of fixing each head is (actual - the corresponding oracle). Fix the
+one with the larger gap.
+
+Why both oracles are needed: with shape error eps and amplitude factor f,
+
+    improvement ~= sqrt((f - 1)^2 + f^2 * eps^2)
+
+so the amplitude factor MULTIPLIES the shape error and the two compound. Neither
+oracle alone predicts the combined score, and neither alone establishes a ranking.
+
+Run on the training split as well (`--split both`) to separate "the model cannot fit
+this grid" from "the model cannot generalise to held-out Re at this grid" -- the two
+call for completely different fixes.
+
+Usage:
+    python analyse_checkpoint.py runs/<jobid>/best.pt
+    python analyse_checkpoint.py logs/best.pt --split both
+"""
+
+from __future__ import annotations
+
+import argparse
+from types import SimpleNamespace
+
+import numpy as np
+import torch
+
+import config
+
+
+def relnorm(pred, true):
+    """Per-sample ||pred - true|| / ||true||, as a list."""
+    n = pred.shape[0]
+    num = torch.linalg.vector_norm((pred - true).reshape(n, -1), dim=1)
+    den = torch.linalg.vector_norm(true.reshape(n, -1), dim=1) + 1e-300
+    return (num / den).tolist()
+
+
+@torch.no_grad()
+def correction_variants(model, batch, device, dtype, args, rp_stats, amp_mean, amp_std):
+    """The three reconstructions, as float64 [N, 1, H, W] fields.
+
+    The single source of truth for the decomposition: `analyse()` reduces these to norms
+    for the table, and `--plot` draws them. Two implementations would eventually disagree,
+    and a figure that contradicts the metric it is meant to explain is worse than none.
+
+    `actual` goes through cfd_resnet.reconstruct() rather than being rebuilt here, for
+    the same reason -- it is the code path training and evaluation actually take.
+    """
+    from cfd_resnet import _rms, make_input, reconstruct
+
+    x = make_input(batch, device, dtype, args, rp_stats)
+    sp = batch["image_sp"].to(device=device)  # float64
+    res_true = batch["residual"].to(device=device)
+    shape_p, amp_p = model(x)
+
+    rms_sp, rms_res = _rms(sp), _rms(res_true)
+    shape_hat = shape_p.double()
+    shape_hat = shape_hat / (_rms(shape_hat) + 1e-300)  # the head gives a direction
+    shape_true = res_true / (rms_res + 1e-300)
+
+    amp_pred_log = (amp_p.double() * amp_std + amp_mean).view(-1, 1, 1, 1)
+    amp_true_log = torch.log10(rms_res / rms_sp)
+
+    return {
+        "sp": sp,
+        "res_true": res_true,
+        "actual": reconstruct(shape_p, amp_p, rms_sp, (amp_mean, amp_std)),
+        "true amp": rms_res * shape_hat,
+        "true shape": rms_sp * torch.pow(10.0, amp_pred_log) * shape_true,
+        "dAmp": (amp_pred_log - amp_true_log).flatten(),
+    }
+
+
+def analyse(model, loader, device, dtype, args, rp_stats, amp_mean, amp_std):
+    rows = []
+    for batch in loader:
+        v = correction_variants(
+            model, batch, device, dtype, args, rp_stats, amp_mean, amp_std
+        )
+        res_true = v["res_true"]
+        d = v["dAmp"].tolist()
+        scores = {k: relnorm(v[k], res_true) for k in ("actual", "true amp", "true shape")}
+        rp = batch["run_params"]
+        for i, g in enumerate(batch["grid_nx"].tolist()):
+            rows.append(
+                {
+                    "grid": int(g),
+                    "re": float(rp[i, 0]),
+                    "dAmp": d[i],
+                    **{k: s[i] for k, s in scores.items()},
+                }
+            )
+    return rows
+
+
+def report(rows, label):
+    keys = ("actual", "true amp", "true shape")
+    grids = sorted({r["grid"] for r in rows})
+
+    print(f"\n=== {label} ({len(rows)} samples) ===")
+    print(f"{'grid':>6} {'re':>6} {'dAmp':>7} {'actual':>9} {'true amp':>9} {'true shape':>11}")
+    for r in sorted(rows, key=lambda q: (q["grid"], q["re"])):
+        print(
+            f"{r['grid']:>6} {r['re']:>6.2f} {r['dAmp']:>+7.2f} {r['actual']:>9.3f} "
+            f"{r['true amp']:>9.3f} {r['true shape']:>11.3f}"
+        )
+
+    print(f"\n{'':<13}" + "".join(f"{g:>9}" for g in grids) + f"{'ROBUST':>9}")
+    agg = {}
+    for k in keys:
+        med = [float(np.median([r[k] for r in rows if r["grid"] == g])) for g in grids]
+        agg[k] = float(np.mean(med))
+        print(f"{k:<13}" + "".join(f"{v:>9.3f}" for v in med) + f"{agg[k]:>9.3f}")
+
+    print(
+        f"\nmarginal value of fixing the AMPLITUDE head: "
+        f"{agg['actual'] - agg['true amp']:+.3f}"
+    )
+    print(
+        f"marginal value of fixing the SHAPE     head: "
+        f"{agg['actual'] - agg['true shape']:+.3f}"
+    )
+    print("(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)")
+    return agg
+
+
+def pick_pair(splits, cli):
+    """Choose the single pair to draw, and say which one it was.
+
+    A random sample you cannot identify afterwards is not a diagnostic, so the choice is
+    always printed and --sample-seed makes it reproducible.
+    """
+    candidates = [(name, p) for name, ps in splits.items() for p in ps]
+    if cli.grid is not None:
+        candidates = [(n, p) for n, p in candidates if p.grid_nx == cli.grid]
+    if cli.re is not None:
+        candidates = [(n, p) for n, p in candidates if abs(p.re - cli.re) < 1e-9]
+    if not candidates:
+        raise SystemExit(
+            f"[plot] no sample matches grid={cli.grid} re={cli.re} in split(s) "
+            f"{list(splits)}"
+        )
+    rng = np.random.RandomState(cli.sample_seed)
+    return candidates[int(rng.randint(len(candidates)))]
+
+
+def plot_sample(model, splits, cli, device, dtype, args, rp_stats, amp_mean, amp_std):
+    from torch.utils.data import default_collate
+
+    from create_cfd_dataset import create_dataset, identity
+    from ml_plotter import plot_correction_breakdown
+
+    split_name, pair = pick_pair(splits, cli)
+    print(
+        f"\n[plot] {split_name} sample: grid={pair.grid_nx} re={pair.re} "
+        f"scale={pair.scale} key={pair.key}"
+    )
+
+    # One-pair dataset rather than scanning the full loader for a match (smoke_test.py
+    # builds its single real batch the same way).
+    dataset = create_dataset(identity, dim=None, pairs=[pair])
+    batch = default_collate([dataset[0]])
+    v = correction_variants(
+        model, batch, device, dtype, args, rp_stats, amp_mean, amp_std
+    )
+
+    def f(t):
+        return t[0, 0].detach().cpu().numpy()
+
+    dp = f(v["sp"]) + f(v["res_true"])
+    d_amp = float(v["dAmp"][0])
+    ratios = plot_correction_breakdown(
+        dp,
+        f(v["res_true"]),
+        f(v["actual"]),
+        f(v["true amp"]),
+        f(v["true shape"]),
+        info=(
+            f"{split_name}  grid={pair.grid_nx}  Re={pair.re}  "
+            f"dAmp={d_amp:+.2f} (x{10 ** d_amp:.2f})"
+        ),
+        save_path=cli.plot or None,
+    )
+    for k, r in ratios.items():
+        # Panel labels carry newlines for the figure; flatten them for the console.
+        print(f"[plot]   {' '.join(k.split()):<44} imp={r:.3f}")
+    if cli.plot:
+        print(f"[plot] wrote {cli.plot}")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("checkpoint", help="Path to best.pt")
+    p.add_argument(
+        "--split",
+        choices=["val", "train", "both"],
+        default="val",
+        help="'both' separates a fitting failure from a generalisation failure.",
+    )
+    p.add_argument("--num-workers", type=int, default=0)
+    p.add_argument(
+        "--plot",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="PATH",
+        help="Draw the shape/amplitude/combined breakdown for ONE sample. Give a path "
+        "to save a PNG, or pass --plot with no path to show it interactively.",
+    )
+    p.add_argument("--grid", type=int, default=None, help="Pin the plotted sample's grid.")
+    p.add_argument("--re", type=float, default=None, help="Pin the plotted sample's Re.")
+    p.add_argument(
+        "--sample-seed",
+        type=int,
+        default=None,
+        help="Seed for the random pick, so a figure can be regenerated. Default: "
+        "genuinely random (the chosen pair is always printed either way).",
+    )
+    cli = p.parse_args(argv)
+
+    ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
+    a = dict(ck["args"])
+    print(f"checkpoint: {cli.checkpoint}  (epoch {ck['epoch']})")
+    print(
+        f"  dataset={a['dataset']} min_side={a['min_side']} "
+        f"held_out_re={a.get('held_out_re')} cv_folds={a.get('cv_folds', 0)} "
+        f"fold={a.get('fold', 0)} seed={a['seed']}"
+    )
+    print(
+        f"  width={a['width']} depth={a['depth']} amp_weight={a['amp_weight']} "
+        f"loss={a['loss']}"
+    )
+    v = ck.get("val", {})
+    print(
+        f"  recorded val: improvement={v.get('improvement', float('nan')):.4f} "
+        f"robust={v.get('improvement_robust', float('nan')):.4f} "
+        f"relL2={v.get('relL2', float('nan')):.4f}"
+    )
+
+    if a.get("dataset"):
+        config.set_dataset(a["dataset"])
+
+    # Imported after set_dataset so the index path resolves from the final config.
+    from cfd_resnet import DEFAULT_DILATIONS, CorrectionResNet, build_loader, derive_params
+    from create_cfd_dataset import cv_folds_re, pick_held_out_re, split_pairs
+    from data import pairs_from_index
+
+    args = SimpleNamespace(**a)
+    args.num_workers = cli.num_workers
+    device = torch.device("cpu")
+    dtype = torch.float64 if args.precision == "f64" else torch.float32
+
+    pairs = [q for q in pairs_from_index() if q.both_converged]
+    if args.min_side is not None:
+        pairs = [q for q in pairs if q.grid_nx >= args.min_side]
+    if args.max_side is not None:
+        pairs = [q for q in pairs if q.grid_nx <= args.max_side]
+
+    if getattr(args, "cv_folds", 0) > 1:
+        held = cv_folds_re(pairs, args.cv_folds, seed=args.seed)[args.fold % args.cv_folds]
+    else:
+        held = pick_held_out_re(pairs, args.held_out_re, seed=args.seed)
+    train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
+    print(f"  held-out Re={held} -> {len(train_pairs)} train / {len(val_pairs)} val")
+
+    # Conditioning stats must be rebuilt from TRAIN pairs exactly as main() did.
+    rp_train = derive_params(
+        np.array([q.re for q in train_pairs], dtype=np.float64),
+        np.array([q.scale for q in train_pairs], dtype=np.float64),
+    )
+    rp_stats = (
+        torch.tensor(rp_train.mean(0), device=device, dtype=dtype),
+        torch.tensor(rp_train.std(0) + 1e-8, device=device, dtype=dtype),
+    )
+    amp_mean, amp_std = (torch.tensor(x, dtype=torch.float64) for x in ck["amp_stats"])
+    print(f"  amp_stats: mean={amp_mean.item():.4f} std={amp_std.item():.4f}")
+
+    in_ch = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
+    in_ch += 3 if args.use_params else 0
+    dil = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
+    # Checkpoints written before --padding-mode existed were all trained with zero
+    # padding, which is no longer the default. Without this fallback every run up to
+    # 14519841 would be silently re-analysed under the wrong architecture.
+    pad = a.get("padding_mode", "zeros")
+    model = CorrectionResNet(in_ch, args.width, dil, pad).to(dtype)
+    model.load_state_dict(ck["model"])
+    model.eval()
+
+    todo = {"val": val_pairs, "train": train_pairs}
+    if cli.split != "both":
+        todo = {cli.split: todo[cli.split]}
+
+    if cli.plot is not None:
+        plot_sample(
+            model, todo, cli, device, dtype, args, rp_stats, amp_mean, amp_std
+        )
+        return 0
+
+    out = {}
+    for name, ps in todo.items():
+        loader = build_loader(ps, args, shuffle=False)
+        out[name] = report(
+            analyse(model, loader, device, dtype, args, rp_stats, amp_mean, amp_std),
+            name,
+        )
+
+    if len(out) == 2:
+        print("\n=== train vs val, 'true amp' (i.e. the shape head alone) ===")
+        print(
+            f"  train {out['train']['true amp']:.3f}   val {out['val']['true amp']:.3f}"
+        )
+        print(
+            "  A grid that is bad on BOTH is a fitting failure -- more capacity, longer\n"
+            "  schedule. A grid that is good on train and bad on val is a generalisation\n"
+            "  failure -- more data or a different split, and capacity will make it worse."
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
