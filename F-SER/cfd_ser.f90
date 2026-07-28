@@ -30,7 +30,11 @@ program cfd
     ! used in window mode.
 
     logical :: windowconv = .false.    ! .true. selects the sliding-window mode
-    integer :: windowsize = 1000       ! window width (override with -window N)
+    ! Default 10000 to match F-MPI, which is the production path and what
+    ! generated data/datasets/dataset_converged. This previously defaulted to
+    ! 1000 while MPI used 100, so neither tree reproduced the dataset and a
+    ! serial run silently converged at a different point from the MPI one.
+    integer :: windowsize = 10000      ! window width (override with -window N)
     real(np), allocatable :: errwin(:) ! circular buffer of recent errors
     real(np) :: winsum = 0.0_np        ! running sum of the values in errwin
     real(np) :: curravg, prevavg = 0.0_np
@@ -279,6 +283,17 @@ program cfd
         allocate(zettmp(0:m+1, 0:n+1))
 
     end if
+
+    !  errwin is only touched in window mode, but it was never allocated at all
+    !  -- so "-convmode window" wrote into an unallocated allocatable, which is
+    !  undefined behaviour (and there is no -fcheck=bounds in the Makefile to
+    !  catch it). It cannot be an automatic array because windowsize is settable
+    !  with -window, so allocate it here, once the argument parsing has fixed the
+    !  size. F-MPI is unaffected: windowsize is a parameter there, so its errwin
+    !  is a fixed-size automatic array.
+
+    allocate(errwin(windowsize))
+    errwin(:) = 0.0_np
 
     !  Zero the psi array
 

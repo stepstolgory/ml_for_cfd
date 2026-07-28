@@ -30,8 +30,20 @@ program cfd
     ! used in window mode.  `error` is already globally reduced below, so every
     ! rank keeps an identical window and decides to exit on the same iteration.
 
+    ! windowsize 10000, not 100. This file said 100 in every commit, but the
+    ! ARCHER2 build that produced data/datasets/dataset_converged used 10000 and
+    ! the change was never brought back into the repo. The recorded results say
+    ! so unambiguously: window mode stops once the rolling average falls below
+    ! roughly tolerance/(windowsize*(1-rho)), and with Jacobi's
+    ! 1-rho ~ pi^2/(2N^2) that predicts a final error of 2.1e-7 at 1024^2 and
+    ! 5.3e-8 at 512^2 for windowsize=10000, against 1.96e-7 and 3.86e-8 actually
+    ! recorded in inputs.dat. windowsize=100 predicts values 100x larger.
+    !
+    ! Do not "tidy" this back to 100 without regenerating the dataset: the
+    ! window width sets where a run stops, so it changes the data, not just the
+    ! runtime.
     logical :: windowconv = .false.    ! .true. selects the sliding-window mode
-    integer, parameter :: windowsize = 100
+    integer, parameter :: windowsize = 10000
     real(np) :: errwin(windowsize)     ! circular buffer of recent errors
     real(np) :: winsum = 0.0_np        ! running sum of the values in errwin
     real(np) :: curravg, prevavg = 0.0_np

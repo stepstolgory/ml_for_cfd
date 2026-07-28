@@ -3,10 +3,10 @@
 #SBATCH --nodes=4
 #SBATCH --ntasks-per-node=128
 #SBATCH --cpus-per-task=1
-#SBATCH --time=05:00:00
-#SBATCH --account=e609     
+#SBATCH --time=12:00:00
+#SBATCH --account=e609
 #SBATCH --partition=standard
-#SBATCH --qos=standard                   
+#SBATCH --qos=standard
 #SBATCH --output=cfd_dataset_%j.out
 #SBATCH --error=cfd_dataset_%j.err
 #
@@ -52,10 +52,12 @@
 # cray-mpich comes with either PrgEnv module set and provides the MPI library.
 COMPILER="${COMPILER:-cray}"
 case "$COMPILER" in
-    cray) ;;                          # PrgEnv-cray is the ARCHER2 default
-    gnu)  module load PrgEnv-gnu ;;
-    *) echo "ERROR: COMPILER must be 'cray' or 'gnu' (got '$COMPILER')" >&2
-       exit 1 ;;
+cray) ;; # PrgEnv-cray is the ARCHER2 default
+gnu) module load PrgEnv-gnu ;;
+*)
+  echo "ERROR: COMPILER must be 'cray' or 'gnu' (got '$COMPILER')" >&2
+  exit 1
+  ;;
 esac
 
 set -euo pipefail
@@ -65,8 +67,11 @@ export OMP_NUM_THREADS=1
 export SRUN_CPUS_PER_TASK="${SLURM_CPUS_PER_TASK:-1}"
 
 # --- User-editable sweep parameters -----------------------------------------
-SRC_DIR="${SLURM_SUBMIT_DIR}/F-MPI"          # CFD source (on /work)
-OUTROOT="${SLURM_SUBMIT_DIR}/data/datasets/dataset_converged"   # output root (on /work)
+SRC_DIR="${SLURM_SUBMIT_DIR}/F-MPI" # CFD source (on /work)
+# Output root (on /work). NOT dataset_converged -- that sweep's DP reference is
+# unconverged at >=512^2 and must be kept intact for comparison. Override with
+#   sbatch --export=ALL,OUTROOT=/path/to/dataset_foo scripts/submit_archer2.slurm
+OUTROOT="${OUTROOT:-${SLURM_SUBMIT_DIR}/data/datasets/dataset_dpconv}"
 # Precisions to sweep and their index-matched tolerances.
 #
 # Half (16-bit) is currently DROPPED: ARCHER2's CCE 16.0.1 has no 16-bit
@@ -75,105 +80,207 @@ OUTROOT="${SLURM_SUBMIT_DIR}/data/datasets/dataset_converged"   # output root (o
 # "half" to PRECISIONS and its tolerance (e.g. "1e-3", ~half's reachable
 # residual floor) to TOLS. Emulated half is portable single-precision code, so
 # it will build under COMPILER=gnu too -- no compiler-specific handling needed.
-PRECISIONS="double single"                   # half (16-bit) is unsupported on ARCHER2 (see note above)
-RES="-1 0 0.25 0.5 0.75 1 1.25 1.5 1.75 2 2.25 2.5 2.75 3 3.25 3.5 3.7"                                 # e.g. "100 400 1000"; 'irrot'/-1 = irrotational (no -r)
+PRECISIONS="double single"                                              # half (16-bit) is unsupported on ARCHER2 (see note above)
+RES="-1 0 0.25 0.5 0.75 1 1.25 1.5 1.75 2 2.25 2.5 2.75 3 3.25 3.5 3.7" # e.g. "100 400 1000"; 'irrot'/-1 = irrotational (no -r)
 SCALES="1 2 4 8 16 32"
 
-# Convergence: use the F-MPI solver's new sliding-window plateau checker.
-# "window" declares convergence once the rolling average of the error stops
-# changing between successive 100-iteration windows (use "point" for the
-# original instantaneous error < tol test).
-CONVMODE="window"
+# Convergence mode, index-matched to PRECISIONS. THIS IS NOT THE SAME FOR BOTH.
+#
+# The two precisions need different tests, and using one for both is what broke
+# dataset_converged:
+#
+#   single  MUST use "window". SP cannot satisfy any point test below float32
+#           eps (1.19e-7) -- it stagnates instead of converging, and detecting
+#           that plateau is the whole point. Its stopping behaviour IS the
+#           physical effect being studied.
+#   double  MUST use "point". DP can reach a genuine tolerance, but window mode
+#           tests whether the UPDATE has plateaued, not whether the solution is
+#           accurate -- and the update norm understates the true error by
+#           ~1/(1-rho) ~ 2N^2/pi^2, i.e. ~1e4 at 1024^2. Measured on
+#           dataset_converged: the DP reference at 1024^2 sits 3.7x FURTHER from
+#           the true solution than the SP->DP gap it is supposed to define, while
+#           reporting converged=T. Worse, the target amplitude correlates -0.84
+#           with DP iteration count and only -0.12 with SP iteration count, so
+#           most of what the model was being asked to learn was an artefact of
+#           where the reference stopped.
+CONVMODES="point window"
 
-# Iteration cap only -- window-mode runs exit as soon as they converge. Set
-# high so even the finest grids (scale 32) can reach a plateau before the cap.
-NUMITER=5000000
+# Iteration cap only -- runs exit as soon as they converge. DP now runs far
+# longer than before: reaching 1e-12 at 1024^2 needs ~3.7e6 iterations against
+# the ~1.1e6 it previously used, at roughly 4.9e5 iterations per decade
+# (2.3/(1-rho)). 8e6 leaves headroom; raise it further before adding scale 64,
+# where 1-rho falls 4x and the same target needs ~1e7.
+NUMITER=8000000
 
-# Convergence tolerance, index-matched to PRECISIONS. In window mode this is the
-# largest allowed change in the rolling error average between successive
-# windows; 1e-7 matches the validation runs, applied to both double and single.
-TOLS="1e-7 1e-7"
+# Convergence tolerance, index-matched to PRECISIONS. Both are grid-independent.
+#
+# single = 1e-8. This file previously said 1e-7, which does not reproduce the
+# dataset it claims to have generated: every row of
+# data/datasets/dataset_converged/inputs.dat records tol = 0.1000E-07 = 1e-8.
+# The value is load-bearing. 1e-8 is BELOW float32 epsilon (1.19e-7), so an SP
+# run can never satisfy a point test and window mode lets it stagnate at every
+# resolution -- which is why the residual is a genuine solution error at all
+# grid sizes rather than rounding noise on the coarse ones. That argument, and
+# the --min-side 64 gate derived from it, both collapse at 1e-7. Leaving SP
+# untouched also means the SP fields should come out bit-identical to
+# dataset_converged, making the new sweep a controlled single-variable change.
+# See docs/model_fixes_explained.md §4.
+#
+# double = 1e-11, and deliberately NOT scaled with the grid. The tempting move is
+# to tighten it as 1/N^2, on the grounds that a point tolerance bounds the UPDATE
+# norm while the true error is larger by ~1/(1-rho) ~ 2N^2/pi^2. That is the
+# right reasoning about the numerator and the wrong conclusion, because the
+# denominator moves too: the SP->DP gap being measured also grows as N^2*eps, so
+# the CONTAMINATION RATIO ||dp-true||/||dp-sp|| is what matters and it is roughly
+# tolerance-proportional at fixed tolerance. Working backwards from the measured
+# ratios in dataset_converged (0.05, 0.49, 3.70 at 256/512/1024 against recorded
+# errors of 3.9e-9, 3.9e-8, 2.0e-7) the tolerance needed for <=1% contamination
+# is ~8e-10 at all three -- flat, not N^2.
+#
+# Scaling it would also have made the SMALL grids worse: at 64^2 window mode
+# already reaches below 1e-11, so a 1/N^2 rule anchored to make 1024^2 clean
+# hands 32^2 and 64^2 a LOOSER tolerance than they have today. Verified locally:
+# a 64^2 run at point/2.5e-10 stops after 13709 iterations while window/1e-8
+# runs to 30000 and finishes further converged.
+#
+# 1e-11 gives ~0.1% contamination at 1024^2 (versus 370% now), is at least as
+# tight as the current behaviour at every grid, and costs ~4.3 decades from where
+# DP stops today, i.e. ~2.1e6 extra iterations at 1024^2 (2.3/(1-rho) per decade).
+TOLS="1e-11 1e-8"
 
-MAX_TASKS=512                                # cap on MPI ranks = cores per node requested
-MBASE=32                                     # base grid (must match the solver's mbase/nbase)
+# Inlet speed, passed explicitly with -v. DO NOT rely on the solver default.
+#
+# Every run in dataset_converged recorded v_infill = 1.0, but the solver has
+# defaulted to 2.0d0 ever since -v was introduced (36f193a, 2026-07-20), i.e.
+# including on the date that sweep ran -- so the ARCHER2 source or its
+# invocation differed from this repo, and nothing here recorded it. Running this
+# script as tracked would have silently produced a DIFFERENT FLOW: v_infill sets
+# the boundary streamfunction, so it changes the solution, not just the runtime.
+# Pinning it here makes the new sweep comparable to the old one.
+V_INFILL=1.0
+
+MAX_TASKS=512 # cap on MPI ranks = cores per node requested
+MBASE=32      # base grid (must match the solver's mbase/nbase)
 
 # --- Build every precision with the ftn wrapper ------------------------------
 build_prec() {
-    local prec="$1"
-    make -C "$SRC_DIR" clean >/dev/null
-    if [[ "$prec" == "double" ]]; then
-        make -C "$SRC_DIR" FC=ftn
-    else
-        make -C "$SRC_DIR" FC=ftn PREC="$prec"
-    fi
-    cp "$SRC_DIR/build/cfd.exe" "$SRC_DIR/build/cfd_${prec}.exe"
+  local prec="$1"
+  make -C "$SRC_DIR" clean >/dev/null
+  if [[ "$prec" == "double" ]]; then
+    make -C "$SRC_DIR" FC=ftn
+  else
+    make -C "$SRC_DIR" FC=ftn PREC="$prec"
+  fi
+  cp "$SRC_DIR/build/cfd.exe" "$SRC_DIR/build/cfd_${prec}.exe"
 }
 for prec in $PRECISIONS; do build_prec "$prec"; done
 
 # --- Provenance + metadata target -------------------------------------------
+# Record which source built this. The 1e-7/1e-8 tolerance and the 100/10000
+# window width both drifted between the repo and the ARCHER2 build, and neither
+# was detectable from the dataset afterwards. Computed here, outside the
+# redirect below, so a git failure cannot take the script down under `set -e`.
+GIT_COMMIT="n/a"
+GIT_DIRTY="unknown"
+if git -C "$SLURM_SUBMIT_DIR" rev-parse --short HEAD >/dev/null 2>&1; then
+  GIT_COMMIT=$(git -C "$SLURM_SUBMIT_DIR" rev-parse --short HEAD)
+  if [[ -n "$(git -C "$SLURM_SUBMIT_DIR" status --porcelain 2>/dev/null)" ]]; then
+    GIT_DIRTY="yes"
+  else
+    GIT_DIRTY="no"
+  fi
+fi
+
+# The per-run skip below keys on psi_<nrun>.dat existing, so pointing OUTROOT at
+# a populated directory silently skips the entire sweep. Refuse rather than
+# appear to succeed.
+if [[ -f "$OUTROOT/inputs.dat" ]]; then
+  echo "ERROR: $OUTROOT/inputs.dat already exists." >&2
+  echo "       Every run would be skipped and the metadata would be appended to a" >&2
+  echo "       previous sweep's file. Point OUTROOT at a new directory." >&2
+  exit 1
+fi
+
 mkdir -p "$OUTROOT"
-export CFD_INPUTS="$OUTROOT/inputs.dat"      # the solver appends one row per run here
+export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run here
 {
-    echo "# ARCHER2 run conditions"
-    echo "date        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    echo "job_id      : ${SLURM_JOB_ID:-n/a}"
-    echo "nodes       : ${SLURM_JOB_NUM_NODES:-1}"
-    echo "submit_dir  : ${SLURM_SUBMIT_DIR}"
-    echo "precisions  : $PRECISIONS"
-    echo "reynolds    : $RES"
-    echo "scales      : $SCALES"
-    echo "numiter_cap : $NUMITER"
-    echo "convmode    : $CONVMODE"
-    echo "tolerances  : $TOLS"
-    echo "compiler    : $COMPILER (ftn wrapper)"
-} > "$OUTROOT/run_conditions.txt"
+  echo "# ARCHER2 run conditions"
+  echo "date        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "job_id      : ${SLURM_JOB_ID:-n/a}"
+  echo "nodes       : ${SLURM_JOB_NUM_NODES:-1}"
+  echo "submit_dir  : ${SLURM_SUBMIT_DIR}"
+  echo "precisions  : $PRECISIONS"
+  echo "reynolds    : $RES"
+  echo "scales      : $SCALES"
+  echo "numiter_cap : $NUMITER"
+  echo "convmodes   : $CONVMODES          # index-matched to precisions"
+  echo "tolerances  : $TOLS               # at scale 1, before scaling"
+  echo "windowsize  : 10000               # F-MPI/cfd_mpi.f90, window mode only"
+  echo "v_infill    : $V_INFILL           # passed with -v, not the solver default"
+  echo "compiler    : $COMPILER (ftn wrapper)"
+  echo "git_commit  : $GIT_COMMIT"
+  echo "git_dirty   : $GIT_DIRTY"
+} >"$OUTROOT/run_conditions.txt"
 
 # --- Sweep ------------------------------------------------------------------
-read -r -a RES_ARR   <<< "${RES//,/ }"
-read -r -a SCALE_ARR <<< "${SCALES//,/ }"
-read -r -a PREC_ARR  <<< "$PRECISIONS"
-read -r -a TOL_ARR  <<< "$TOLS"
+read -r -a RES_ARR <<<"${RES//,/ }"
+read -r -a SCALE_ARR <<<"${SCALES//,/ }"
+read -r -a PREC_ARR <<<"$PRECISIONS"
+read -r -a TOL_ARR <<<"$TOLS"
+read -r -a MODE_ARR <<<"$CONVMODES"
 N_RES=${#RES_ARR[@]}
 N_SCALES=${#SCALE_ARR[@]}
 
+for arr in TOL_ARR MODE_ARR; do
+  declare -n _a="$arr"
+  if ((${#_a[@]} != ${#PREC_ARR[@]})); then
+    echo "ERROR: $arr has ${#_a[@]} entries but PRECISIONS has ${#PREC_ARR[@]}" >&2
+    exit 1
+  fi
+  unset -n _a
+done
+
 for pi in "${!PREC_ARR[@]}"; do
-    prec="${PREC_ARR[$pi]}"
-    tol="${TOL_ARR[$pi]}"
-    exe="$SRC_DIR/build/cfd_${prec}.exe"
-    for ri in "${!RES_ARR[@]}"; do
-        re="${RES_ARR[$ri]}"
-        for si in "${!SCALE_ARR[@]}"; do
-            scale="${SCALE_ARR[$si]}"
+  prec="${PREC_ARR[$pi]}"
+  tol="${TOL_ARR[$pi]}"
+  convmode="${MODE_ARR[$pi]}"
+  exe="$SRC_DIR/build/cfd_${prec}.exe"
+  for ri in "${!RES_ARR[@]}"; do
+    re="${RES_ARR[$ri]}"
+    for si in "${!SCALE_ARR[@]}"; do
+      scale="${SCALE_ARR[$si]}"
 
-            # Deterministic, resumable run number from the sweep position.
-            nrun=$(( 1 + ((pi * N_RES + ri) * N_SCALES + si) ))
-            outdir="$OUTROOT/re_${re}/${prec}"
-            mkdir -p "$outdir"
+      # Deterministic, resumable run number from the sweep position.
+      nrun=$((1 + ((pi * N_RES + ri) * N_SCALES + si)))
+      outdir="$OUTROOT/re_${re}/${prec}"
+      mkdir -p "$outdir"
 
-            if [[ -f "$outdir/psi_${nrun}.dat" ]]; then
-                echo "skip  nrun=$nrun ($prec re=$re scale=$scale) — already present"
-                continue
-            fi
+      if [[ -f "$outdir/psi_${nrun}.dat" ]]; then
+        echo "skip  nrun=$nrun ($prec re=$re scale=$scale) — already present"
+        continue
+      fi
 
-            # The grid is n = MBASE*scale and the solver requires n to be
-            # divisible by the rank count. Use as many ranks as possible up to
-            # one node while staying a divisor (true for power-of-two scales).
-            n=$(( MBASE * scale ))
-            if (( n < MAX_TASKS )); then ntasks=$n; else ntasks=$MAX_TASKS; fi
-            if (( n % ntasks != 0 )); then
-                echo "WARNING: grid n=$n not divisible by ntasks=$ntasks for scale=$scale; skipping" >&2
-                continue
-            fi
+      # The grid is n = MBASE*scale and the solver requires n to be
+      # divisible by the rank count. Use as many ranks as possible up to
+      # one node while staying a divisor (true for power-of-two scales).
+      n=$((MBASE * scale))
+      if ((n < MAX_TASKS)); then ntasks=$n; else ntasks=$MAX_TASKS; fi
+      if ((n % ntasks != 0)); then
+        echo "WARNING: grid n=$n not divisible by ntasks=$ntasks for scale=$scale; skipping" >&2
+        continue
+      fi
 
-            re_args=()
-            if [[ "$re" != "irrot" && "$re" != "-1" ]]; then re_args=(-r "$re"); fi
+      re_args=()
+      if [[ "$re" != "irrot" && "$re" != "-1" ]]; then re_args=(-r "$re"); fi
 
-            echo "=== nrun=$nrun  prec=$prec  re=$re  scale=$scale  ntasks=$ntasks ==="
-            srun --ntasks="$ntasks" --distribution=block:block --hint=nomultithread \
-                "$exe" "$scale" "$NUMITER" \
-                -nrun "$nrun" -outdir "$outdir" -tol "$tol" -convmode "$CONVMODE" "${re_args[@]}"
-        done
+      echo "=== nrun=$nrun  prec=$prec  re=$re  scale=$scale  ntasks=$ntasks" \
+        " convmode=$convmode  tol=$tol ==="
+      srun --ntasks="$ntasks" --distribution=block:block --hint=nomultithread \
+        "$exe" "$scale" "$NUMITER" \
+        -nrun "$nrun" -outdir "$outdir" -tol "$tol" -convmode "$convmode" \
+        -v "$V_INFILL" "${re_args[@]}"
     done
+  done
 done
 
 echo "=== sweep complete. Output in $OUTROOT ==="
