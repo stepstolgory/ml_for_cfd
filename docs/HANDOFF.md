@@ -20,7 +20,76 @@ i.e. predict the precision-induced error field.
   is *not* steady state; ours is, which makes supervised learning better posed here than
   it was for them (their §5/Fig. 6 report pure supervised learning failed for them).
 
-## READ THIS FIRST — the training target is compromised (2026-07-28)
+## READ THIS FIRST — status as of 2026-07-29
+
+**The DP reference problem below is FIXED and verified.** `dataset_dpconv` is
+extracted, QC-clean and indexed locally, and is the dataset to work with. Everything
+in the original "READ THIS FIRST" (kept below for the reasoning) is now history.
+
+**A second instance of the same bug was then found on the SP side, at 1024² only.**
+A repair sweep is written and queued; 5 of 102 pairs are affected. Details in
+"The SP scale-32 problem" immediately below.
+
+### What the re-sweep confirmed
+
+| check | result |
+|---|---|
+| SP fields unchanged | **102/102 identical** — a genuinely controlled single-variable change |
+| DP fields moved | **102/102**; every 1024² DP run now reaches 1e-11 in 1.74M–2.18M iterations (was 300k–1100k) |
+| Iteration cap | no run hit the 8e6 cap |
+| DP vs truth | ‖∇²ψ_dp‖ is 24 000×–276 000× below ‖∇²ψ_sp‖ on the irrotational runs, so ψ_dp is now a sound stand-in for truth |
+| `--min-side` | **unchanged at 64** — the training config does not need to change |
+
+The N²·eps law now holds uniformly at ≈4.2× per doubling (5 → 20 → 95 → 458 → 1928 →
+8114 eps at 32²…1024²), instead of 1024² breaking it with a 360× jump.
+
+**The amplitude correlation flipped from the reference to the input**, which is the
+result that resolves the retraction:
+
+```
+                          dataset_converged    dataset_dpconv
+corr(log rel, DP iters)         -0.84              +0.16
+corr(log rel, SP iters)         -0.12              -0.905
+```
+
+The target is no longer encoding where the reference stopped. Re-run the width
+32/64/depth 8 comparison on this data — the amplitude head should look very
+different.
+
+### The SP scale-32 problem (found 2026-07-29)
+
+Window mode stops once the rolling average falls below ~`tolerance/(windowsize·(1−ρ))`,
+and with `1−ρ ~ π²/(2N²)` that threshold grows as N². Once it exceeds the float32
+update floor (~eps = 1.19e-7) the test fires while the error is still *decaying*
+rather than when it has plateaued. Margin (floor ÷ threshold) at tolerance 1e-8,
+windowsize 10000:
+
+```
+  32²  575x     256²   9.0x     1024²  0.56x   <- fires on the decay curve
+  64²  144x     512²   2.2x     2048²  0.14x   <- fires on the decay curve
+ 128²   36x
+```
+
+1024² is the first grid below 1, and that is exactly where the symptom is. Up to 512²
+the SP iteration count varies at most 1.9× and does not predict the error; at 1024² it
+varies 4.9× and correlates −0.90. Five runs (Re = 0.5, 1.0, 1.5, 2.5, 3.7) stopped at
+250k–430k iterations against 660k–1220k for the rest and sit ~100× further from the
+reference. That ratio matches the Jacobi decay curve (109× observed, 26× predicted from
+ρ^Δ), not the flat profile a genuine arithmetic floor would give.
+
+The model is validated against the data: it predicts final errors of 5.31e-8 at 512²
+and 2.13e-7 at 1024², against **3.86e-8 and 1.96e-7 recorded** in `inputs.dat`.
+
+**Consequence for feature choice: do NOT add `single_error` or `single_iters` yet.**
+The −0.905 correlation is strong precisely because it tracks the stopping heuristic.
+Conditioning on it would teach the model to predict the convergence checker — the same
+mistake as the DP one, moved one level down. (For the record `single_iters` is the
+stronger of the two: R² +0.074 vs +0.024 over `log2(grid)` alone, within-grid
+correlation −0.94 vs −0.67 at 1024²; and `single_error` is exactly 0.0 on 4 runs.)
+Re-measure after the repair sweep lands; if the amplitude becomes a smooth function of
+(Re, scale), neither is needed.
+
+### Original 2026-07-28 finding (kept for the reasoning — now fixed)
 
 **The double-precision field the model is trained to reproduce is not a converged steady
 state at ≥512², and at 1024² it sits 3.7× further from the true solution than the SP→DP
@@ -103,7 +172,13 @@ a discrete Laplacian amplifies low-frequency error by ~`(N/π)²`.
 
 ## Where things stand
 
-Branch `machine_learning`, head **`6fc205c`** — not pushed. Everything below is committed.
+Branch `machine_learning`, head **`d075c0b`**. Level with `origin`
+(git.ecdf.ed.ac.uk) as of the 2026-07-28 session; the 2026-07-29 commits are local
+until pushed. Everything below is committed.
+
+2026-07-29 added `d075c0b`: `-windowsize` as a runtime solver argument,
+`scripts/submit_archer2_sp32.slurm` (the repair sweep), and
+`machine_learning/plot_dataset_overview.py`.
 
 The rewrite landed in `8bd9d5f`; the 2026-07-27 session added `7bc4f65` (track the
 archer2 job scripts, ignore `*.pt`), `3425471` (robust selection metric, CV folds,
@@ -394,33 +469,62 @@ helps most where the model already does best.
    **Do not.** Job 14519841 ran it where it is exactly correct and it was worse on every
    metric — see "The physics loss was tested and rejected" above.
 
-## Immediate next step — regenerate the dataset
+## Immediate next step — the SP scale-32 repair sweep (QUEUED 2026-07-29)
 
-Everything else is downstream of this. Do not spend more runs optimising against the
-current target.
+The main re-sweep is **done**; `dataset_dpconv` is extracted, QC-clean (102 pairs, 0
+problems) and indexed at `data/datasets/dataset_dpconv`. What is outstanding is the
+17-run SP repair at scale 32.
+
+**Queued on ARCHER2, not yet started at the time of writing.** Check it:
 
 ```bash
-cd /work/e609/e609/smikoyan && sbatch scripts/submit_archer2.slurm
+squeue -u $USER
 ```
 
-Writes to `data/datasets/dataset_dpconv`; the script now refuses to start if the target
-already has an `inputs.dat`, because the per-run skip keys on `psi_<nrun>.dat` and pointing
-at a populated directory silently skipped the entire sweep while appending metadata to the
-previous one. `dataset_converged` stays untouched for comparison.
+It was submitted with:
 
-**Two checks when it lands, both cheap and both diagnostic:**
+```bash
+cd /work/e609/e609/smikoyan && checkScript scripts/submit_archer2_sp32.slurm && sbatch scripts/submit_archer2_sp32.slurm
+```
 
-1. **The SP fields should be bit-identical to `dataset_converged`.** Nothing about the SP
-   path changed, so per-run `single_iters` and `single_error` matching confirms the rebuild
-   is sound *and* makes this a controlled single-variable change — only the DP reference
-   moved. If they differ, something else drifted and you need to find out what before
-   trusting anything.
-2. **Re-run `diagnose_residuals.py`** to re-derive `--min-side`. The cutoff is a property
-   of the sweep settings, not the problem, and the settings changed.
+Submit from the **repo root**, not `machine_learning/` — the script derives `SRC_DIR`
+and `OUTROOT` from `SLURM_SUBMIT_DIR`. Watch for `run numbering check OK:
+single/scale-32 spans 108..204` in the first lines; the job aborts if that assertion
+fails, which would mean `PRECISIONS`/`RES`/`SCALES` drifted from the main script.
 
-Then re-measure the width-32 / width-64 / depth-8 comparison on the new data. It is
-entirely possible the ordering changes, and near-certain that the amplitude head looks
-very different once it is no longer being asked to predict where the reference stopped.
+### Retrieving and merging
+
+```bash
+rsync -avz --progress smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/data/datasets/dataset_dpconv_sp32 ~/projects/data/ml_in_cfd/datasets/
+```
+
+Run numbers match the main sweep (108…204 step 6, verified against the index), so the
+psi files are a straight copy. **Merge into a NEW directory**, not in place — keeping
+`dataset_dpconv` intact is what made the DP problem findable.
+
+**The copy is not the whole merge.** `dataset_dpconv/inputs.dat` still holds the *old*
+`single_iters` and `single_error` rows for those 17 runs; patch them from the new
+sweep's `inputs.dat` or that metadata will describe runs that no longer exist. Then
+rebuild:
+
+```bash
+cd ~/projects/ml_in_cfd && .venv/bin/python scripts/dataset.py qc <merged>/inputs.dat && .venv/bin/python scripts/dataset.py index <merged>/inputs.dat
+```
+
+**Three checks when it lands:**
+
+1. **The 12 late stoppers should barely move.** They had already reached the floor, so
+   they are a free control — if they shift, the fix is wrong.
+2. **The 5 early stoppers should land near the control run** (`control/`, Re = 1.0, no
+   early exit, 3M iterations). That is the direct proof that windowsize 40000 reaches a
+   genuine stagnation point rather than a later spurious plateau; everything else is
+   inference from the iteration/error relationship.
+3. **Re-run `diagnose_residuals.py`** and `plot_dataset_overview.py`. The 1024²
+   correlation with SP iterations should collapse from −0.90 toward 0 once every run
+   stops at its true floor. If it does not, the diagnosis is incomplete.
+
+Then re-measure width 32 / width 64 / depth 8 on the merged data, and re-run the
+`single_error` / `single_iters` analysis.
 
 **Hold off on the sweep rebalancing** (denser Re, adding 2048²) until this lands — one
 variable at a time, and 2048² needs `NUMITER` raised to ~1.5e7 anyway, since `1−ρ` falls
@@ -441,8 +545,15 @@ the solver source was allowed to drift out of sync with the repo for weeks (see 
 silent drifts" below):
 
 ```bash
-cd ~/summer_internship && rsync -avz --progress --exclude='__pycache__/' --exclude='*.pyc' --exclude='build/' --exclude='_cache/' --exclude='tutorial_data/' --exclude='runs/' --exclude='logs/' --exclude='*.pdf' F-MPI F-SER machine_learning scripts docs smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/
+cd ~/projects/ml_in_cfd && rsync -avz --progress --exclude='__pycache__/' --exclude='*.pyc' --exclude='build/' --exclude='_cache/' --exclude='tutorial_data/' --exclude='runs/' --exclude='logs/' --exclude='*.pdf' --exclude='*.dat' --exclude='*.pt' F-MPI F-SER machine_learning scripts docs smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/
 ```
+
+(`cd ~/summer_internship` on Machine B — see the machine table below.)
+
+`--exclude='*.dat'` was added 2026-07-29: stray `psi_*.dat` files left in `F-MPI/` by
+local solver runs are gitignored, so they do not show in `git status`, but they are
+30 MB and rsync does not care. With every exclusion in place the payload is 49 files,
+428 KB.
 
 Then, for a training run:
 
@@ -661,8 +772,10 @@ and a convergence-state feature may stop being needed at all.
 
 ## Open threads
 
-Everything here is gated on the re-sweep. Resist starting any of it first — the last four
-runs were all scored against a target that is partly noise at the grids of interest.
+**Updated 2026-07-29:** the re-sweep is done, so these are unblocked *except* that
+1024² is still affected by the SP window-mode problem until the repair sweep lands and
+is merged. Anything whose conclusion depends on 1024² should wait; anything at ≤512²
+can proceed now.
 
 - **The whole run comparison needs re-measuring** on `dataset_dpconv`: width 32 vs 64,
   depth 6 vs 8, padding zeros vs replicate. The ordering may change, and the amplitude
@@ -722,22 +835,31 @@ All four are fixed in `819ef44` and the previous commit. Three defences are now 
 
 ## Environment gotchas (these cost real time)
 
-> The paths below were re-verified on **2026-07-27** on the machine the work is
-> currently on. An earlier revision of this file described a different machine
-> (`~/projects/ml_in_cfd` on `Ubuntu-24.04`); if something here does not match what you
-> see, re-check rather than trusting the note.
+> **This project moves between two machines and they differ.** Confirm which one you
+> are on before trusting anything below — `wsl.exe -l -v` and `readlink data`.
 
-- **The repo lives in WSL.** `~/summer_internship` in the `Ubuntu` distro. From Windows:
-  `\\wsl.localhost\Ubuntu\home\smikoyan\summer_internship`. There is only one distro
-  registered (`wsl.exe -l -v` to confirm before assuming a name).
-- **`data/` is a symlink to `~/cfd_data`.** The target sits outside the repo, so
-  **Windows cannot follow it** — `\\wsl.localhost\...\summer_internship\data\datasets`
-  reports "path does not exist" even though it is fine inside WSL. Anything touching
-  `data/` must run inside WSL. (A naive recursive `grep` from Windows will also miss it
-  entirely rather than erroring, which is worse.)
-- **Git works from both sides here.** The "dubious ownership" failure noted previously
-  does not occur on this machine; `git status` from the Windows path is fine. Still
-  prefer WSL for consistency.
+| | **Machine A** (2026-07-26, -29) | **Machine B** (2026-07-27, -28) |
+|---|---|---|
+| repo | `~/projects/ml_in_cfd` | `~/summer_internship` |
+| distro | `Ubuntu-24.04` | `Ubuntu` |
+| `data/` → | `../data/ml_in_cfd` (i.e. `~/projects/data/ml_in_cfd`) | `~/cfd_data` |
+| git from Windows | **fails**, "dubious ownership" — use WSL | works |
+| Python | 3.12.3, torch 2.13.0+cu130 | 3.14.4, torch 2.12.1+cu130 |
+
+numpy 2.3.5 / pandas 2.3.3 on both. Adjust any `cd` in this file accordingly — the
+rsync command below is written for Machine A.
+
+- **`data/` is a symlink whose target sits outside the repo, on both machines.**
+  **Windows cannot follow it** — the path reports "does not exist" (Machine B) or an
+  I/O error (Machine A) even though it is fine inside WSL. Anything touching `data/`
+  must run inside WSL. A naive recursive `grep` from Windows will hang or silently skip
+  it rather than erroring, which is worse.
+- **`F-MPI` does not build with local gfortran, on either machine.**
+  `cfdio_mpi.f90:16` is 132+ characters and `-Werror=line-truncation` makes it fatal;
+  ARCHER2's Cray `ftn` accepts it. To build locally for a test, pass
+  `make -C F-MPI FFLAGS="-g -ffree-line-length-none"`. This is worth fixing properly —
+  it means the solver cannot be build-tested locally, which is part of why four
+  parameters drifted between the repo and the ARCHER2 build unnoticed.
 - **Calling into WSL from the Windows Bash tool** needs MSYS path conversion disabled,
   or `/home/...` gets rewritten to `C:/Program Files/Git/home/...`:
   ```bash
@@ -784,6 +906,12 @@ All four are fixed in `819ef44` and the previous commit. Three defences are now 
    Then `evaluate()` for the metric definitions and `calibrate_shrink()` for the damping.
 5. `machine_learning/analyse_checkpoint.py` — the shape-vs-amplitude decomposition. This
    is the tool that decides what to work on next; the per-epoch log cannot.
+5b. `machine_learning/plot_dataset_overview.py` — field triptychs, amplitude vs SP
+   iterations, and the two-dataset reference-shift comparison. That last figure is what
+   exposed the DP problem (the reference had moved further than the correction being
+   learned); draw it after every regenerated sweep. PNGs are gitignored, so run the
+   script rather than looking for committed images:
+   `python plot_dataset_overview.py --dataset dataset_dpconv --compare dataset_converged`
 6. `machine_learning/archer2/correction_cpu.slurm` — header explains `MIN_SIDE`, the
    measured per-epoch costs, why `WIDTH` defaults to 64, and why not to set `LOSS=both`.
 
@@ -797,3 +925,16 @@ All four are fixed in `819ef44` and the previous commit. Three defences are now 
 
 Environment overrides in the slurm script: `WIDTH DEPTH EPOCHS LR LOSS PADDING CV_FOLDS
 FOLD MIN_SIDE`, e.g. `sbatch --export=ALL,DEPTH=8 archer2/correction_cpu.slurm`.
+
+### Solver flag added 2026-07-29
+
+| flag | default | what it does |
+|---|---|---|
+| `-windowsize N` | 10000 | window width for `-convmode window`. Was a compile-time `parameter`; it sets where a run stops, so a build-time value is invisible in the data — exactly how 100-vs-10000 drifted. Must scale as N² to hold the stopping margin fixed: 10000 at 512², 40000 at 1024², 160000 at 2048². |
+
+`scripts/submit_archer2_sp32.slurm` overrides: `OUTROOT WINDOWSIZE NUMITER CONTROL_RUN
+CONTROL_RE CONTROL_ITERS COMPILER`.
+
+**F-SER was not changed** — only `F-MPI` gained `-windowsize`, since the sweeps use the
+MPI build. The two solvers are now out of step on this flag; worth reconciling if
+`F-SER` is ever used for a sweep.
