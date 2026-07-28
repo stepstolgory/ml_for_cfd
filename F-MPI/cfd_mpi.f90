@@ -42,9 +42,28 @@ program cfd
     ! Do not "tidy" this back to 100 without regenerating the dataset: the
     ! window width sets where a run stops, so it changes the data, not just the
     ! runtime.
+    ! windowsize is a RUNTIME argument (-windowsize), not a compile-time constant.
+    ! It has to be, for two reasons. It sets where a run stops, so a build-time
+    ! value is invisible in the data -- exactly how 100-vs-10000 drifted between
+    ! this file and the ARCHER2 build without being detectable afterwards. And it
+    ! must vary across a sweep: window mode stops once the rolling average falls
+    ! below ~tolerance/(windowsize*(1-rho)), and with Jacobi's 1-rho ~ pi^2/(2N^2)
+    ! that threshold grows as N^2. Once it rises above the float32 update floor
+    ! (~eps = 1.19e-7) the test fires on the decay curve instead of on a genuine
+    ! plateau, and the run stops before it has stagnated. Margin (floor/threshold)
+    ! at tolerance = 1e-8, windowsize = 10000:
+    !
+    !     32^2  575x    256^2   9.0x    1024^2  0.56x  <- fires early
+    !     64^2  144x    512^2   2.2x    2048^2  0.14x  <- fires early
+    !    128^2   36x
+    !
+    ! Holding the margin fixed needs windowsize proportional to N^2: 10000 at
+    ! 512^2 means 40000 at 1024^2 and 160000 at 2048^2. Five of the seventeen
+    ! 1024^2 single-precision runs in dataset_dpconv stopped 3-4x early because
+    ! of this; see docs/HANDOFF.md.
     logical :: windowconv = .false.    ! .true. selects the sliding-window mode
-    integer, parameter :: windowsize = 10000
-    real(np) :: errwin(windowsize)     ! circular buffer of recent errors
+    integer :: windowsize = 10000      ! -windowsize; default is the historic value
+    real(np), allocatable :: errwin(:) ! circular buffer of recent errors
     real(np) :: winsum = 0.0_np        ! running sum of the values in errwin
     real(np) :: curravg, prevavg = 0.0_np
     integer  :: nwin = 0               ! number of errors accumulated so far
@@ -130,7 +149,7 @@ program cfd
 
     if (command_argument_count() .lt. 2) then
         write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-v infill speed] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-convmode point|window] [-outdir output directory]'
+        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-convmode point|window] [-windowsize N] [-outdir output directory]'
         stop
     end if
 
@@ -217,6 +236,12 @@ program cfd
                         call get_command_argument(i+1, convmode)
                         i = i + 1
                     end if
+                case ("-windowsize")
+                    if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) windowsize
+                        i = i + 1
+                    end if
                 case ("-outdir")
                     if (i .lt. nargs) then
                         call get_command_argument(i+1, outdir)
@@ -244,6 +269,11 @@ program cfd
                 call mpi_abort(comm, 1, ierr)
         end select
 
+        if (windowconv .and. windowsize .lt. 2) then
+            write(*,*) 'ERROR: -windowsize must be >= 2 (got ', windowsize, ')'
+            call mpi_abort(comm, 1, ierr)
+        end if
+
         if (.not. checkerr) then
             write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3)') &
                     scalefactor, numiter, wrbase, wbbase, hbase, bbase
@@ -251,6 +281,9 @@ program cfd
             write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3, &
     '', tolerance = '', g11.4, '', convmode = '', a)') &
                     scalefactor, numiter, wrbase, wbbase, hbase, bbase, tolerance, trim(convmode)
+            if (windowconv) then
+                write(*,fmt='('' windowsize = '', i9)') windowsize
+            end if
         end if
 
         if (irrotational) then
@@ -293,6 +326,17 @@ program cfd
     call mpi_bcast(tolerance,  1, MPI_DOUBLE_PRECISION, 0, comm, ierr)
     call mpi_bcast(checkerr,  1, MPI_LOGICAL, 0, comm, ierr)
     call mpi_bcast(windowconv,  1, MPI_LOGICAL, 0, comm, ierr)
+    call mpi_bcast(windowsize,  1, MPI_INTEGER, 0, comm, ierr)
+
+    ! Allocated after the broadcast so every rank sizes its buffer identically.
+    ! Only window mode reads it, but allocating unconditionally keeps the array
+    ! defined on every path (a zero-size allocation in point mode is fine).
+    if (windowconv) then
+        allocate(errwin(windowsize))
+    else
+        allocate(errwin(0))
+    end if
+    errwin = 0.0_np
 
     !  Calculate b, h & w and m & n
 
