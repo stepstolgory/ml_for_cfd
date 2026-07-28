@@ -20,14 +20,97 @@ i.e. predict the precision-induced error field.
   is *not* steady state; ours is, which makes supervised learning better posed here than
   it was for them (their §5/Fig. 6 report pure supervised learning failed for them).
 
+## READ THIS FIRST — the training target is compromised (2026-07-28)
+
+**The double-precision field the model is trained to reproduce is not a converged steady
+state at ≥512², and at 1024² it sits 3.7× further from the true solution than the SP→DP
+gap it is supposed to define.** Every one of those runs reported `converged=T`.
+
+Measured on the irrotational runs, where the converged solution is harmonic so
+`∇²ψ` is an exact absolute measure of distance from steady state:
+
+| grid | ‖ψ_dp − ψ_true‖ | ‖ψ_dp − ψ_sp‖ | ratio |
+|---|---|---|---|
+| 128² | 1.21e-05 | 4.58e-02 | 0.0003 |
+| 256² | 3.50e-02 | 6.87e-01 | 0.05 |
+| 512² | 3.91e+00 | 8.00e+00 | 0.49 |
+| **1024²** | **2.24e+02** | **6.05e+01** | **3.70** |
+
+Cause: both precisions used window mode, which tests whether the *update* has plateaued,
+not whether the solution is accurate. The update norm understates the true error by
+~`1/(1−ρ)` ~ `2N²/π²`, so a criterion that looks uniform across the sweep is ~10⁴ times
+too loose at 1024².
+
+### What this invalidates
+
+**The amplitude bimodality — the thing that has driven the last several rounds of model
+work — is largely an artefact of where each DP run stopped.** At 1024² the target
+amplitude correlates **−0.84** with DP iteration count and only **−0.12** with SP
+iteration count; at 512² it correlates **+0.93** with the DP final error. The two
+"branches" are exactly the split between DP runs that reached ~800k–1100k iterations
+(`amp ≈ −3.0`) and those that stopped at ~300k–400k (`amp ≈ −1.2`).
+
+That is not a physical property of the flow, and it was never learnable: nothing
+computable from ψ_sp can reveal where the reference stopped. It also explains why
+`single_error` added only +0.002 R² — that measures the *SP* run, and the amplitude is
+driven by *DP*.
+
+So every number in "Results so far" below was measured against a target that is partly
+noise at the two largest grids. The model work is not wasted — the metric structure, the
+decomposition tooling and the shape-head improvements all stand — but **no headline number
+from before 2026-07-28 should be quoted**, and the amplitude head has been being blamed
+for failing to fit something unfittable.
+
+### The fix, and its status
+
+`819ef44` splits the convergence test by precision: single stays on window (it cannot
+satisfy a point test below float32 eps — detecting that plateau *is* the physical effect),
+double moves to point mode at 1e-11. Verified end to end: a 256² DP run under the old rule
+stops at error 3.890e-9, reproducing the `3.890e-09` recorded for 256² in
+`dataset_index.csv` exactly, and gives contamination 0.0510 against the 0.05 measured from
+the dataset; the same case under the new rule reaches 9.999e-12 in 1.53× the iterations,
+for a ratio of **0.0001**. At 1024² the reduction is ~2×10⁴.
+
+**The sweep has not been re-run yet.** That is the immediate next step and everything else
+is downstream of it.
+
+### The Poisson structure (verified, and it is why the above was findable)
+
+The solver's fixed point (`F-MPI/jacobi_mpi.f90:25-27`) is `∇²ψ = ζ`, so with
+`r_sp = ∇²ψ_sp − ζ_sp` and `c = ψ_dp − ψ_sp`:
+
+```
+laplacian(c) = (zet_dp - zet_sp) - r_sp,     c ~= 0 on the boundary
+```
+
+The boundary condition is homogeneous because `boundarypsi` builds wall values from
+integer geometry × `v_infill`, so SP and DP agree to ~1e-7 against an interior correction
+of ~3e-2. For irrotational runs `ζ ≡ 0` in both precisions and the identity is exact.
+
+Confirmed: solving `∇²ĉ = −r_sp` reproduces `c` to a relative error of **0.0000** at
+32²/64², **0.0003** at 128², then degrades to 0.05 / 0.49 / **3.70** — and the degradation
+is *entirely* the missing `∇²ψ_dp` term, not noise (low-passing the source changes nothing,
+so the error lives in the lowest modes). That is how the DP problem was found.
+
+Two consequences. The physics is right, so `r_sp` is a legitimate and powerful input
+feature — it is the source term of the Poisson problem whose solution is the target, and
+it explains the measured autocorrelation ≈ 1.0 and the 257-pixel receptive field
+requirement. But **an explicit Poisson solve is not a viable model component at the grids
+that matter** until the reference is fixed, and possibly not even then, because inverting
+a discrete Laplacian amplifies low-frequency error by ~`(N/π)²`.
+
+---
+
 ## Where things stand
 
-Branch `machine_learning`, head **`cbfcec7`** — not pushed. Everything below is committed.
+Branch `machine_learning`, head **`6fc205c`** — not pushed. Everything below is committed.
 
 The rewrite landed in `8bd9d5f`; the 2026-07-27 session added `7bc4f65` (track the
 archer2 job scripts, ignore `*.pt`), `3425471` (robust selection metric, CV folds,
 amplitude damping, replicate padding), `cd9420a` (`analyse_checkpoint.py`), `7b58ff9`
-(these docs) and `cbfcec7` (the ARCHER2 job logs).
++ `fddb676` (these docs) and `cbfcec7` (the ARCHER2 job logs). 2026-07-28 added
+`b08b63f` (`model_fixes_explained.md` restructure), **`819ef44` (the DP reference fix)**
+and `6fc205c` (the depth-8 log).
 
 ### The original problem
 
@@ -116,10 +199,24 @@ All of the following was re-run from scratch on **2026-07-27** and reproduced ex
     1024   17   3.090e-02   259239.3   +1.0000  0.000  LEARNABLE
   ```
   Note how steeply the residual grows past 512²: the 1024² median is ~360× the 512²
-  one, not the ~4× that pure N²·eps scaling would predict. At 1024² the SP field is
-  ~3% wrong in RMS, so those runs are not "converged with rounding error" — they are
-  genuinely unconverged. That is the regime where a correction is worth having, and it
-  is also why the amplitude head has 4+ orders of magnitude to span.
+  one, not the ~4× that pure N²·eps scaling would predict.
+
+  **The 2026-07-28 reading of that jump is different and less comfortable.** The original
+  gloss — "at 1024² the SP field is ~3% wrong, so those runs are genuinely unconverged;
+  that is the regime where a correction is worth having" — took the SP↔DP difference as a
+  measure of SP's error. It is not. On the irrotational 1024² run, measured against the
+  true harmonic solution:
+
+  ```
+  ||psi_sp - psi_true|| = 254     ||psi_dp - psi_true|| = 224     ||psi_dp - psi_sp|| = 60.5
+  ```
+
+  Both fields are ~12 % wrong; their *difference* is 3 %. So the 360× jump is partly the
+  DP reference falling apart, not the SP field alone, and a perfect SP→DP correction at
+  1024² moves the field from 254 away to 224 away — a ~12 % accuracy gain while being
+  scored on reproducing a 60.5-magnitude difference. Re-measure this on `dataset_dpconv`;
+  with a converged reference the jump should be smaller and the 3 % should genuinely be
+  SP's own error.
 - **`cfd_resnet.py` main() now runs end to end** — this had never been exercised before,
   only its pieces. A 2-epoch dry run (`--min-side 64 --max-side 128`) completes cleanly
   and writes `best.pt`, `best.json` and `loss_curve.png` to `--out-dir`, so the
@@ -131,21 +228,45 @@ All of the following was re-run from scratch on **2026-07-27** and reproduced ex
 
 ## Results so far (2026-07-27)
 
-Three ARCHER2 runs, all `--min-side 64`, 60 epochs, held-out Re = [0.0, 2.25, 2.75, 3.25].
+> **All of these were measured against the compromised DP reference** — see "READ THIS
+> FIRST". They are internally consistent and the *relative* comparisons between runs are
+> still informative, but the absolute numbers are contaminated at 512²/1024² and must be
+> re-measured after the re-sweep before being quoted anywhere.
+
+Four ARCHER2 runs, all `--min-side 64`, 60 epochs, held-out Re = [0.0, 2.25, 2.75, 3.25].
 `robust` is the selection metric (per-grid median, then equal weight per grid);
 **below 1.0 the correction genuinely helps.**
 
 | job | config | `robust` | + fitted shrink | `relL2` | `dAmp` |
 |---|---|---|---|---|---|
-| 14518655 | width 32, mse | 1.0582 | — | 0.8218 | 0.329 |
-| **14519804** | **width 64, mse** | **0.8022** | **0.7542** (γ=0.70) | 0.6733 | 0.316 |
+| 14518655 | width 32, mse, zeros pad | 1.0582 | — | 0.8218 | 0.329 |
+| **14519804** | **width 64, mse, zeros pad** | **0.8022** | **0.7542** (γ=0.70) | 0.6733 | 0.316 |
 | 14519841 | width 64, `--loss both` | 0.9000 | 0.7594 (γ=0.50) | 0.7109 | 0.330 |
+| 14523085 | width 64, **depth 8**, replicate pad | 0.8215 | 0.8215 (γ=**1.00**) | **0.6415** | **0.307** |
 
 **Width 64 is the result.** First run below 1.0, and with the calibrated damping every
 grid helps: `64:0.63  128:0.54  256:0.83  512:0.90  1024:0.87`. 195 s/epoch, 3.25 h.
 
 **The amplitude damping earned its keep.** γ is fitted on *train* only and improved
-*val* in both runs (0.8022 → 0.7542). No validation leakage, one parameter, free.
+*val* in both runs where it fired (0.8022 → 0.7542). No validation leakage, one parameter,
+free — and on the depth-8 run it correctly declined to fire at all.
+
+**Depth 8 redistributed rather than improved, and changed two variables at once.** It wins
+on `relL2`, `dAmp`, the plain mean (1.240 vs 1.461) and needs no damping, but loses the
+equal-weighted headline. Per-grid it fixed the worst grid and regressed the coarse ones:
+
+```
+imp_med    64      128     256     512     1024
+d6       0.618   0.573   0.906   1.083   0.831
+d8       0.771   0.804   0.947   0.772   0.814
+```
+
+512² went 1.083 → 0.772 with `dAmp` 0.409 → 0.293, inside the log₁₀(2) budget for the
+first time. The decomposition says its *shape* head is better and generalises better
+(train 0.540 → val 0.590, against d6's 0.563 → 0.628) while its *amplitude* head overfits
+(0.431 → 0.531 against 0.474 → 0.524). It moved depth and padding together, so none of
+that is attributable — the separator run (`PADDING=zeros,DEPTH=8`) was never done and is
+now moot until after the re-sweep.
 
 ### One earlier conclusion is falsified
 
@@ -236,23 +357,32 @@ helps most where the model already does best.
    field, `target_i = ψ_dp_converged − ψ_sp^(k_i)`. Condition on the SP convergence error
    at each snapshot so the model knows how converged its input is.
 
-   **Assessed 2026-07-27: worth doing, but not next.** The case for it got stronger, not
-   weaker. The model cannot fit the amplitude at 512²/1024² *on training samples it has
-   memorised access to* — 512² at Re = 0.5/0.75/1.0 gives dAmp +0.90/+0.80/+0.83, scoring
-   7.17/5.51/6.04, and 1024² at Re = 3.0 gives +1.06 and 10.76. So (Re, scale) does not
-   *determine* the answer: at 512² the amplitude jumps 1.7 decades between Re = 0.25 and
-   0.5 and back by 1.25. No smooth function of the inputs can express that, and Route A
-   makes convergence state an explicit continuous input — the missing variable.
+   **Assessed 2026-07-27 as "worth doing, but not next"; downgraded further 2026-07-28.**
+   The 2026-07-27 argument was that the model cannot fit the amplitude at 512²/1024² *even
+   on training samples* (dAmp +0.90/+0.80/+0.83 at 512², +1.06 at 1024²), so (Re, scale)
+   does not determine the answer and Route A supplies the missing variable.
 
-   Three things to plan for: snapshots within one run are near-duplicates, so 30 dumps is
-   nowhere near 30 independent samples; train/val **must** split on run key or it leaks;
-   and it redefines the task from "correct a converged SP run" to "correct a partially
-   converged one" — arguably the more useful claim, since that is the actual efficiency
-   story, but a different experiment the write-up has to name.
+   The observation was right and the diagnosis was wrong. (Re, scale) does not determine
+   the answer **because the answer partly encodes where the DP reference stopped**, not
+   because SP convergence state is a hidden input. Route A adds SP-side convergence
+   information, which is the wrong side of the pair. **Re-assess only after the re-sweep**
+   — if a converged reference makes the amplitude a smooth function of (Re, scale), Route A
+   solves a problem that no longer exists.
 
-   The sweep itself is cheap: the whole 102-pair regeneration is **0.88 h** of wall time
-   on 4 nodes (1024² is 0.65 h of it; everything ≤ 256² is under 4 minutes combined). The
-   cost is the Fortran change and re-plumbing the dataset builder, not the compute.
+   If it is revisited, three things to plan for: snapshots within one run are
+   near-duplicates, so 30 dumps is nowhere near 30 independent samples; train/val **must**
+   split on run key or it leaks; and every snapshot still targets the one converged DP
+   field — it is augmentation for the converged task, not a redefinition of it.
+
+   Note also that the solver's per-iteration `error` is a *step-size* norm
+   (`‖ψ_{k+1} − ψ_k‖/bnorm`), not a distance to the fixed point, so conditioning on it is
+   weaker than the original sketch assumed. The PDE residual `r_sp` is the quantity that
+   actually measures distance to the fixed point.
+
+   The sweep compute is cheap either way: the whole 102-pair regeneration was **0.88 h** on
+   4 nodes before the DP fix (1024² is 0.65 h of it; everything ≤ 256² under 4 minutes).
+   Expect roughly 3–4 h now that DP runs to 1e-11. The cost is the Fortran change and
+   re-plumbing the dataset builder, not the compute.
 3. **Real-data smoke test at 512²/1024² has not been timed.** Default is `--max-grid 128`
    for that reason; larger is available but expect minutes to tens of minutes.
    (The *training* run at full size **has** now been timed — see below — so the walltime
@@ -264,30 +394,40 @@ helps most where the model already does best.
    **Do not.** Job 14519841 ran it where it is exactly correct and it was worse on every
    metric — see "The physics loss was tested and rejected" above.
 
-## Immediate next step
+## Immediate next step — regenerate the dataset
 
-Two runs, in this order.
-
-**1. Capacity + the padding fix** (~4.3 h). `--depth 8` cycles the dilations to
-`[1,2,4,8,16,32,1,2]`, adding capacity while *keeping* the receptive field at 269, and
-`PADDING=replicate` is now the default:
+Everything else is downstream of this. Do not spend more runs optimising against the
+current target.
 
 ```bash
-sbatch --export=ALL,DEPTH=8 archer2/correction_cpu.slurm
+cd /work/e609/e609/smikoyan && sbatch scripts/submit_archer2.slurm
 ```
 
-**Submitted as 14523085 and it did not finish** — see "Open threads" before resubmitting.
+Writes to `data/datasets/dataset_dpconv`; the script now refuses to start if the target
+already has an `inputs.dat`, because the per-run skip keys on `psi_<nrun>.dat` and pointing
+at a populated directory silently skipped the entire sweep while appending metadata to the
+previous one. `dataset_converged` stays untouched for comparison.
 
-Judge it on `robust` against **0.8022**, and on the shape-alone score (`analyse_checkpoint.py
---split both`, the `true amp` row) against **0.628**. Note it changes *two* things at once
-(depth and padding); if the result is ambiguous, `--export=ALL,PADDING=zeros,DEPTH=8`
-separates them.
+**Two checks when it lands, both cheap and both diagnostic:**
 
-**2. Cross-validation** of whichever config wins (~16 h of queue, five jobs):
+1. **The SP fields should be bit-identical to `dataset_converged`.** Nothing about the SP
+   path changed, so per-run `single_iters` and `single_error` matching confirms the rebuild
+   is sound *and* makes this a controlled single-variable change — only the DP reference
+   moved. If they differ, something else drifted and you need to find out what before
+   trusting anything.
+2. **Re-run `diagnose_residuals.py`** to re-derive `--min-side`. The cutoff is a property
+   of the sweep settings, not the problem, and the settings changed.
 
-```bash
-for f in 0 1 2 3 4; do sbatch --export=ALL,CV_FOLDS=5,FOLD=$f archer2/correction_cpu.slurm; done
-```
+Then re-measure the width-32 / width-64 / depth-8 comparison on the new data. It is
+entirely possible the ordering changes, and near-certain that the amplitude head looks
+very different once it is no longer being asked to predict where the reference stopped.
+
+**Hold off on the sweep rebalancing** (denser Re, adding 2048²) until this lands — one
+variable at a time, and 2048² needs `NUMITER` raised to ~1.5e7 anyway, since `1−ρ` falls
+4× and the same tolerance target needs ~1e7 iterations.
+
+**Cross-validation** (`--cv-folds 5 --fold 0..4`, five jobs, ~16 h queue) is still
+outstanding and is what makes any number quotable — but run it on the new data.
 
 ### Syncing
 
@@ -295,13 +435,16 @@ for f in 0 1 2 3 4; do sbatch --export=ALL,CV_FOLDS=5,FOLD=$f archer2/correction
 password), so it cannot be automated; `ssh -o BatchMode=yes` returns
 `Permission denied (keyboard-interactive)`.
 
-From `~/summer_internship`, inside WSL:
+From `~/summer_internship`, inside WSL. **Note `F-MPI` and `F-SER` in the list** — the
+command here previously carried only `machine_learning scripts docs`, which is exactly how
+the solver source was allowed to drift out of sync with the repo for weeks (see "Four
+silent drifts" below):
 
 ```bash
-cd ~/summer_internship && rsync -avz --progress --exclude='__pycache__/' --exclude='*.pyc' --exclude='_cache/' --exclude='tutorial_data/' --exclude='runs/' --exclude='logs/' --exclude='*.pdf' machine_learning scripts docs smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/
+cd ~/summer_internship && rsync -avz --progress --exclude='__pycache__/' --exclude='*.pyc' --exclude='build/' --exclude='_cache/' --exclude='tutorial_data/' --exclude='runs/' --exclude='logs/' --exclude='*.pdf' F-MPI F-SER machine_learning scripts docs smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/
 ```
 
-Then:
+Then, for a training run:
 
 ```bash
 cd /work/e609/e609/smikoyan/machine_learning && mkdir -p logs && checkScript archer2/correction_cpu.slurm && sbatch archer2/correction_cpu.slurm
@@ -430,12 +573,17 @@ the per-grid σ it must beat is 0.24–0.70 in log₁₀ against a budget of 0.3
    stratum dominates) — and selection runs on that. The plain mean is still reported and
    still lands in `best.json`, so the number the write-up quotes is unchanged.
 
-2. **The residual is bimodal in Re at 1024².** From `diagnose_residuals.py`: Re = −1
-   (irrotational) and Re ≥ 3.0 sit at rel ≈ 8e-4–1e-3, while Re = 0–2.75 sit at
-   1e-2–8.7e-2 — nearly two decades apart at the same grid size. Amplitude is a strongly
-   non-monotonic function of Re, so a smooth conditioning map will not capture it. This
-   is worth a paragraph in the write-up in its own right: it says the mid-Re runs are
-   the ones where single precision actually stalls.
+2. ~~**The residual is bimodal in Re at 1024².**~~ **RETRACTED 2026-07-28 — this was a
+   DP artefact, not physics.** The observation is real: Re = −1 and Re ≥ 3.0 sit at
+   rel ≈ 8e-4–1e-3 while Re = 0–2.75 sit at 1e-2–8.7e-2. The interpretation ("mid-Re runs
+   are where single precision actually stalls", worth a paragraph in the write-up) was
+   wrong. The split tracks **DP iteration count** (corr −0.84), not SP behaviour
+   (corr −0.12). The two branches are the DP runs that reached ~800k–1100k iterations
+   versus those that stopped at ~300k–400k. See the top of this file.
+
+   The transferable part: a bimodal distribution in a target variable is a claim about
+   the *data-generating process*, and the reference side of a paired dataset is part of
+   that process. Check both sides before attributing structure to the physics.
 
 ### What to watch in the log — and what the log cannot tell you
 
@@ -492,30 +640,85 @@ low-amplitude runs there (Re = −1, 3.0, 3.25, 3.5, all near 10⁻³) report
 `single_error` = 3.1e-7, 3.7e-5, 2.7e-5, 5.5e-5, which is indistinguishable from their
 high-amplitude neighbours (Re = 0 → 3.4e-5, Re = 2.75 → 4.9e-5, both near 10⁻¹·²).
 
-So the amplitude structure is *physical*, not a convergence artefact — 512² and 1024²
-both split by Reynolds number into a well-converged branch and a stalled one. Whatever
-lets the amplitude head resolve that, it is not this feature. Do not spend time re-adding
-it; the earlier finding was true of a sweep with a 1e-6 SP tolerance where a quarter of
-the SP runs failed to converge at all, which is a different regime.
+~~So the amplitude structure is *physical*, not a convergence artefact.~~ **The measurement
+stands; that conclusion was exactly backwards.** It *is* a convergence artefact — just of
+the **DP** run, not the SP one. Which is why `single_error` could never have helped: it
+records the SP solver's final update norm, and the amplitude is set by where **DP**
+stopped (corr −0.84 with DP iterations, −0.12 with SP iterations). The feature was
+measuring the wrong side of the pair.
 
-None of this blocks the run — it is precisely the experiment that settles it.
+Do not re-add `single_error` on the strength of the earlier `ML/` result — that was a
+sweep with a 1e-6 SP tolerance where a quarter of the SP runs failed to converge, a
+genuinely different regime. But **do re-run this whole analysis after the re-sweep**: with
+a converged reference, the amplitude should become a much smoother function of (Re, scale),
+and a convergence-state feature may stop being needed at all.
+
+> **Rule:** when a feature that "should" work does not, check whether it describes the
+> same object as the target. Here the target turned out to be a property of the reference
+> and the feature a property of the input — two different runs.
 
 ---
 
 ## Open threads
 
-- **`14523085_w64d8` (depth 8) is incomplete.** `best.json` is from **epoch 5**, there is
-  no `shrink.json`, and the `.out` never came off ARCHER2. Epoch 5 reads `robust=1.179`,
-  `relL2=1.082`, which is meaningless as a verdict — 14519804 was at ~4.1 by epoch 5 and
-  finished at 0.802. Either it is still queued/running or it died early. Check
-  `sacct -j 14523085 --format=JobID,Elapsed,State,ExitCode` and pull the log before
-  resubmitting: at 600k params this is the first config to exceed the 5.6 GB peak RSS
-  measured for width 32, so an OOM is worth ruling out.
-- **An ablation with the small grids included**, to quantify the noise-floor effect for
-  the write-up. A genuine finding, not just a bug fix. Cheap now that `--min-side` is a
-  flag: rerun the winning config at `--min-side 0`.
+Everything here is gated on the re-sweep. Resist starting any of it first — the last four
+runs were all scored against a target that is partly noise at the grids of interest.
+
+- **The whole run comparison needs re-measuring** on `dataset_dpconv`: width 32 vs 64,
+  depth 6 vs 8, padding zeros vs replicate. The ordering may change, and the amplitude
+  head should look very different once it is no longer being asked to predict where the
+  reference stopped.
+- **Cross-validation**, five folds, on the new data. Still the thing that makes any number
+  quotable.
+- **The padding/depth separator** (`PADDING=zeros,DEPTH=8`), now moot until after the
+  re-sweep but still owed — 14523085 moved two variables.
+- **An ablation with the small grids included** (`--min-side 0`), to quantify the noise
+  floor for the write-up. A genuine finding, not just a bug fix.
+- **Sweep rebalancing** — denser Re at large scales, and adding 2048². Deliberately
+  deferred so the DP fix lands as a single variable. 2048² needs `NUMITER` ~1.5e7.
+- **`zet` dump.** Rejected for the physics loss and that still stands, but it has a much
+  better justification now: DP convergence can only be *verified* directly on the
+  irrotational runs, because `∇²ψ = 0` needs no vorticity. For Re ≥ 0 — 16 of 17 Reynolds
+  values — confirming the reference is converged requires `zet`. Same ~4 edits;
+  `writerawfieldfiles` is already field-agnostic, and `scripts/dataset.py:113` globs
+  `psi_*.dat` so nothing downstream breaks.
+- **`r_sp` as an input channel.** The Poisson framing is verified (see the top), so the
+  residual is the source term of the equation whose solution is the target. Worth trying
+  once the reference is trustworthy — but note that an *explicit* Poisson solve is not
+  viable at large grids, since inverting a discrete Laplacian amplifies low-frequency
+  error by ~(N/π)².
 
 ---
+
+## Four silent drifts between this repo and the ARCHER2 build
+
+Found in one afternoon, all in the sweep path, none detectable from the dataset
+afterwards. Worth reading as a group, because the pattern matters more than any one of
+them: **the code that produced the data was not the code in the repo, and nothing checked.**
+
+| what | repo said | dataset says | consequence |
+|---|---|---|---|
+| `TOLS` | 1e-7 | 1e-8 (every row of `inputs.dat`) | the "below float32 eps" argument and the `--min-side` gate both collapse at 1e-7 |
+| `windowsize` | 100 (every commit) | 10000 (recovered from the recorded errors) | sets where every run stops |
+| `v_infill` | solver default 2.0 | 1.0 (every row) | **changes the flow** — it sets the boundary streamfunction |
+| convergence mode | one mode for both precisions | — | the DP reference was never converged; see the top of this file |
+
+The `v_infill` one is the sharpest: the sweep script never passed `-v`, and the solver has
+defaulted to `2.0d0` since the flag was introduced (`36f193a`, before the sweep). Running
+the tracked script with the tracked solver would have produced a *different flow* while
+looking entirely normal.
+
+All four are fixed in `819ef44` and the previous commit. Three defences are now in place:
+
+- Every value the sweep depends on is set explicitly in `scripts/submit_archer2.slurm`,
+  including ones that merely restate a default.
+- `run_conditions.txt` records `convmodes`, `windowsize`, `v_infill`, the git commit and
+  whether the tree was dirty.
+- The rsync command above carries `F-MPI`/`F-SER`.
+
+> **Rule for this project:** a parameter that changes the data must be recorded *in the
+> data*. `inputs.dat` is what caught three of these, because the solver writes it per run.
+> Anything the solver does not write is a value you are trusting on faith.
 
 ## Environment gotchas (these cost real time)
 
@@ -566,9 +769,12 @@ None of this blocks the run — it is precisely the experiment that settles it.
 
 ## Reading order for a new session
 
-1. **"Results so far" above** — where the numbers currently stand and which two earlier
-   conclusions were retracted. Read this before the older sections, several of which are
-   marked superseded.
+0. **"READ THIS FIRST" at the top** — the DP reference is not converged at ≥512², which
+   invalidates the absolute numbers below and retracts the amplitude-bimodality finding.
+   Nothing else in this file makes sense without it.
+1. **"Results so far"** — where the numbers stood as of 2026-07-27, and which earlier
+   conclusions were retracted. Read this *after* the section above, and treat every
+   absolute figure as provisional. Several older sections are marked superseded in place.
 2. `docs/model_fixes_explained.md` — why each change was made, with the transferable rule
    behind it. §3.9 carries the retraction of the width cut.
 3. `machine_learning/diagnose_residuals.py` — the learnability gate, and the reasoning it
