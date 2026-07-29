@@ -1,5 +1,13 @@
 #!/bin/bash --login
 #
+# DEPRECATED as of 2026-07-29 -- use archer2/correction_gpu.slurm instead.
+# Training moved to the GPU partition once the pandas/numpy ABI clash that was
+# aborting those jobs at import was fixed (commit "Drop pandas and torchvision from
+# the ML training path"). This file is kept because it is the provenance for every
+# run up to and including 14545701, and because the measured CPU epoch costs below
+# are still the reference for sizing --time. Do not submit it for new work: results
+# from the two partitions should not be mixed in one comparison.
+#
 # SP->DP correction ResNet (cfd_resnet.py) on ARCHER2.
 # Single-process PyTorch (NOT DDP), same shape as train_cnn_cpu.slurm: one standard
 # node with all 128 cores handed to PyTorch as OpenMP intra-op threads for the large
