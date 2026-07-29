@@ -22,13 +22,89 @@ i.e. predict the precision-induced error field.
 
 ## READ THIS FIRST — status as of 2026-07-29
 
-**The DP reference problem below is FIXED and verified.** `dataset_dpconv` is
-extracted, QC-clean and indexed locally, and is the dataset to work with. Everything
-in the original "READ THIS FIRST" (kept below for the reasoning) is now history.
+**Both convergence problems are FIXED, verified, and merged. Use
+`dataset_spdpconv`.** The DP reference issue (2026-07-28) and the SP window-mode
+issue (2026-07-29) are both history; the sections below are kept for their reasoning,
+not because anything is outstanding.
 
-**A second instance of the same bug was then found on the SP side, at 1024² only.**
-A repair sweep is written and queued; 5 of 102 pairs are affected. Details in
-"The SP scale-32 problem" immediately below.
+**Nothing has been trained on the corrected data yet.** That is the next step, and
+until it happens there is no quotable number for this project — every ARCHER2 run so
+far (14518655, 14519804, 14519841, 14523085) used `dataset_converged`, whose DP
+reference was never converged.
+
+### Dataset lineage — train on the last one
+
+| dataset | state |
+|---|---|
+| `dataset_5e6` | tol 5e-6. Coarse-grid residuals are genuine white rounding noise. Historical. |
+| `dataset_converged` | tol 1e-8, window mode both precisions. **DP never converged at ≥512²**; at 1024² it sits 3.7× further from truth than the SP→DP gap it defines. All four ARCHER2 training runs used this. |
+| `dataset_dpconv` | DP fixed (point mode, 1e-11). **5 of 17 SP runs at 1024² stopped 3–5× early** on a window-mode plateau. |
+| **`dataset_spdpconv`** | **both fixed. This is the one.** 102 pairs, QC clean, indexed. `--min-side 64` (unchanged throughout). |
+
+`dataset_spdpconv` was produced locally by `scripts/merge_sp_repair.py` from
+`dataset_dpconv` + `dataset_dpconv_sp32`. **It does not exist on ARCHER2** — see
+"Building the dataset on ARCHER2" below; do not rsync 641 MB.
+
+### The repair is proved, not inferred
+
+The control run (Re = 1.0, early exit disabled, 3M iterations) settles it directly:
+
+```
+||new - control|| / ||control||  =  8.63e-06   ws=40000 @1.28M iters == no-early-exit @3M
+||old - control|| / ||control||  =  8.17e-02   the ws=10000 run was 8% adrift
+
+distance from DP:   old 7.69e-02    new 1.44e-03    control 1.44e-03
+```
+
+The old "correction" of 7.7e-2 was almost entirely the SP run unfinished, not a
+precision effect. True SP stagnation error at Re = 1.0 is **53× smaller**.
+
+Iteration counts behaved as predicted: the 5 early stoppers ran **2.6–4.9×** longer,
+the 12 late stoppers **1.04–1.82×** — that group was a free control and it held. The
+irrotational run now reports final error **exactly 0.000** (no vorticity, so float32
+reaches a true fixed point where ψ stops changing).
+
+Merge verification: 17 SP fields replaced (all 1024², all 17 Re), 17 metadata rows
+replaced, 0 appended, 85 SP fields and **0 DP fields** byte-identical.
+
+### What changed at 1024², and why it matters for the model
+
+```
+                     dataset_dpconv    dataset_spdpconv
+residual spread          214.5x              7.9x     (other grids: 7.1-11.2)
+corr(SP iters, rel)       -0.90              +0.41    (other grids: -0.21..+0.51)
+amplitude sigma           0.915              0.262
+```
+
+The `log10(2) = 0.30` budget is the threshold below which a correction can help at
+all. **Every grid is now inside it** (0.240 / 0.285 / 0.298 / 0.255 / 0.262); before,
+1024² was 3× over. The oracle — perfect shape head, amplitude from grid size alone,
+which `log2_scale` conditioning already supplies free — moves from **2.208 → 0.642**
+mean over the 20 val pairs, i.e. from actively harmful to helping, with 1024²
+going 8.813 → 0.837.
+
+So the amplitude head's job has changed from "resolve a bimodal distribution nothing
+in the input explains" to "refine a modest within-grid Re variation". Expect the
+baseline re-run to improve substantially with no model change at all.
+
+### The conditioning-feature question is settled: do NOT add single_iters
+
+```
+                        dpconv     spdpconv
+log2(grid) alone         0.822       0.916
++ log10(single_iters)    0.896       0.917
+                        (+0.073)    (+0.001)
+within-grid corr @1024²   -0.94       +0.39
+```
+
+It was worth +0.073 R² *purely because it encoded the stopping bug*. With the bug
+fixed its value collapses to +0.001 — and the real signal gets cleaner (0.822 →
+0.916). `single_error` still adds +0.025, unchanged and marginal; its old caveats
+(exactly 0.0 on 4 runs, sign flips within grid) still stand.
+
+> **Rule:** a feature that predicts the target may be measuring a defect in how the
+> target was produced. Fixing the defect is the test — here it destroyed the feature
+> and improved the signal at the same time.
 
 ### What the re-sweep confirmed
 
@@ -176,9 +252,10 @@ Branch `machine_learning`, head **`d075c0b`**. Level with `origin`
 (git.ecdf.ed.ac.uk) as of the 2026-07-28 session; the 2026-07-29 commits are local
 until pushed. Everything below is committed.
 
-2026-07-29 added `d075c0b`: `-windowsize` as a runtime solver argument,
-`scripts/submit_archer2_sp32.slurm` (the repair sweep), and
-`machine_learning/plot_dataset_overview.py`.
+2026-07-29 added `d075c0b` (`-windowsize` as a runtime solver argument,
+`scripts/submit_archer2_sp32.slurm`, `machine_learning/plot_dataset_overview.py`),
+`2b7f27a` (these docs) and `0888c12` (`scripts/merge_sp_repair.py`; `DATASET`
+overridable in `correction_cpu.slurm`, defaulting to `dataset_spdpconv`).
 
 The rewrite landed in `8bd9d5f`; the 2026-07-27 session added `7bc4f65` (track the
 archer2 job scripts, ignore `*.pt`), `3425471` (robust selection metric, CV folds,
@@ -469,62 +546,86 @@ helps most where the model already does best.
    **Do not.** Job 14519841 ran it where it is exactly correct and it was worse on every
    metric — see "The physics loss was tested and rejected" above.
 
-## Immediate next step — the SP scale-32 repair sweep (QUEUED 2026-07-29)
+## Immediate next step — re-establish the baseline on `dataset_spdpconv`
 
-The main re-sweep is **done**; `dataset_dpconv` is extracted, QC-clean (102 pairs, 0
-problems) and indexed at `data/datasets/dataset_dpconv`. What is outstanding is the
-17-run SP repair at scale 32.
+Both sweeps are done and merged. Nothing has been trained on the corrected data, so
+there is currently no quotable number. Fix that before touching the model.
 
-**Queued on ARCHER2, not yet started at the time of writing.** Check it:
+### Building the dataset on ARCHER2
 
-```bash
-squeue -u $USER
-```
-
-It was submitted with:
+`dataset_spdpconv` exists only locally. Do **not** rsync 641 MB — both inputs are
+already on ARCHER2 and the merge script is pure stdlib:
 
 ```bash
-cd /work/e609/e609/smikoyan && checkScript scripts/submit_archer2_sp32.slurm && sbatch scripts/submit_archer2_sp32.slurm
+cd /work/e609/e609/smikoyan && python3 scripts/merge_sp_repair.py --base data/datasets/dataset_dpconv --repair data/datasets/dataset_dpconv_sp32 --out data/datasets/dataset_spdpconv
 ```
 
-Submit from the **repo root**, not `machine_learning/` — the script derives `SRC_DIR`
-and `OUTROOT` from `SLURM_SUBMIT_DIR`. Watch for `run numbering check OK:
-single/scale-32 spans 108..204` in the first lines; the job aborts if that assertion
-fails, which would mean `PRECISIONS`/`RES`/`SCALES` drifted from the main script.
-
-### Retrieving and merging
+Then index it (`dataset.py` pulls in pandas via `plotter`, so it needs the venv):
 
 ```bash
-rsync -avz --progress smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/data/datasets/dataset_dpconv_sp32 ~/projects/data/ml_in_cfd/datasets/
+cd /work/e609/e609/smikoyan && module -q load pytorch/2.9.1a0 && source pyenvs/cfd-ml/bin/activate && python scripts/dataset.py qc data/datasets/dataset_spdpconv/inputs.dat && python scripts/dataset.py index data/datasets/dataset_spdpconv/inputs.dat
 ```
 
-Run numbers match the main sweep (108…204 step 6, verified against the index), so the
-psi files are a straight copy. **Merge into a NEW directory**, not in place — keeping
-`dataset_dpconv` intact is what made the DP problem findable.
+Expect `17 psi files replaced, 17 rows replaced, 0 appended` and `102 matched pair(s),
+0 problem(s)`. Anything else means the ARCHER2 inputs differ from what was merged
+locally — stop and find out why.
 
-**The copy is not the whole merge.** `dataset_dpconv/inputs.dat` still holds the *old*
-`single_iters` and `single_error` rows for those 17 runs; patch them from the new
-sweep's `inputs.dat` or that metadata will describe runs that no longer exist. Then
-rebuild:
+**Warm the cache on the login node** before submitting, or the `amp_stats` pre-pass in
+`main()` parses raw `.dat` text for 65 pairs up to 1024² on a compute node:
 
 ```bash
-cd ~/projects/ml_in_cfd && .venv/bin/python scripts/dataset.py qc <merged>/inputs.dat && .venv/bin/python scripts/dataset.py index <merged>/inputs.dat
+cd /work/e609/e609/smikoyan/machine_learning && CFD_DATASET=dataset_spdpconv python data.py
 ```
 
-**Three checks when it lands:**
+### 1. The baseline re-run
 
-1. **The 12 late stoppers should barely move.** They had already reached the floor, so
-   they are a free control — if they shift, the fix is wrong.
-2. **The 5 early stoppers should land near the control run** (`control/`, Re = 1.0, no
-   early exit, 3M iterations). That is the direct proof that windowsize 40000 reaches a
-   genuine stagnation point rather than a later spurious plateau; everything else is
-   inference from the iteration/error relationship.
-3. **Re-run `diagnose_residuals.py`** and `plot_dataset_overview.py`. The 1024²
-   correlation with SP iterations should collapse from −0.90 toward 0 once every run
-   stops at its true floor. If it does not, the diagnosis is incomplete.
+```bash
+cd /work/e609/e609/smikoyan/machine_learning && sbatch --export=ALL,PADDING=zeros archer2/correction_cpu.slurm
+```
 
-Then re-measure width 32 / width 64 / depth 8 on the merged data, and re-run the
-`single_error` / `single_iters` analysis.
+`PADDING=zeros` is deliberate. Everything else already defaults to job 14519804's
+config (width 64, depth 6, mse, 60 epochs, `--min-side 64`), so the **data is the only
+changed variable** and the result is directly comparable to that run's
+`robust 0.8022 / damped 0.7542`. ~3.25 h. Chasing `replicate` at the same time would
+repeat the width-cut mistake — five changes in one commit, none attributable.
+
+Two free diagnostics in that run:
+
+- **`--amp-shrink` γ** was fitted at 0.70 on 14519804. If the amplitude is genuinely
+  better predicted now it should come out nearer 1.0. If it stays low, something is
+  still wrong with the amplitude head.
+- **mean vs `improvement_robust`** should converge. `improvement_robust` exists
+  because one 1024² outlier (Re = 3.25) dragged the mean; that outlier *was* the
+  bimodality. If they still diverge, look again.
+
+### 2. Re-derive where the error is
+
+```bash
+python analyse_checkpoint.py runs/<jobid>/best.pt --split both
+```
+
+At width 64 the shape:amplitude marginal value was 1.6:1. Amplitude just got much
+easier, so expect a hard swing toward shape — which changes what is worth doing next.
+The per-epoch log cannot tell you this; the `dAmp` column compares per-grid means
+against a per-sample threshold and the two heads compound.
+
+### 3. Cross-validation, five folds
+
+```bash
+for f in 0 1 2 3 4; do sbatch --export=ALL,CV_FOLDS=5,FOLD=$f,PADDING=zeros archer2/correction_cpu.slurm; done
+```
+
+Still the thing that makes any number quotable, and it matters more now: the old seed
+put Re = 3.25 on the 1024² amplitude branch boundary — the hardest available draw.
+That boundary no longer exists, so the previous single-split figures were pessimistic
+in a way that will not reproduce.
+
+### Hold off until the baseline exists
+
+The depth-8/padding separator, `r_sp` as an input channel, and sweep rebalancing are
+all still owed, but they are changes to a model whose baseline cannot currently be
+quoted. `r_sp` in particular needs re-deriving: the Poisson identity's accuracy was
+itself measured against the old reference.
 
 **Hold off on the sweep rebalancing** (denser Re, adding 2048²) until this lands — one
 variable at a time, and 2048² needs `NUMITER` raised to ~1.5e7 anyway, since `1−ρ` falls
@@ -772,10 +873,10 @@ and a convergence-state feature may stop being needed at all.
 
 ## Open threads
 
-**Updated 2026-07-29:** the re-sweep is done, so these are unblocked *except* that
-1024² is still affected by the SP window-mode problem until the repair sweep lands and
-is merged. Anything whose conclusion depends on 1024² should wait; anything at ≤512²
-can proceed now.
+**Updated 2026-07-29 (later):** both sweeps are done and merged into
+`dataset_spdpconv`, so the data is no longer the blocker. These are now gated only on
+re-establishing a baseline — see "Immediate next step". Two entries below are settled
+and struck through.
 
 - **The whole run comparison needs re-measuring** on `dataset_dpconv`: width 32 vs 64,
   depth 6 vs 8, padding zeros vs replicate. The ordering may change, and the amplitude
