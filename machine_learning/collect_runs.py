@@ -72,6 +72,55 @@ DATASETS = {
     ),
 }
 
+# ---------------------------------------------------------------------------
+# Oracle decomposition, from analyse_checkpoint.py. Hand-recorded because producing it
+# needs the checkpoint, the dataset and a forward pass, which is far heavier than
+# parsing logs -- reproduce with:
+#
+#     python analyse_checkpoint.py runs/<jobid>_<tag>/best.pt --split both
+#
+# It answers the question the training log cannot: WHICH HEAD is the binding
+# constraint. Each row substitutes one head with its true value and re-scores, so
+# "true amp" is the shape head alone and "true shape" is the amplitude head alone. The
+# gap from "actual" is that head's marginal value. Reading only one of the two is how
+# I previously concluded the amplitude head was the bottleneck when it was the shape
+# head -- one arm of a comparison is not a ranking.
+# ---------------------------------------------------------------------------
+DECOMPOSITION = [
+    dict(job="14545701", split="val (20)", dataset="dataset_spdpconv",
+         actual=[0.697, 0.742, 1.037, 0.462, 0.937], actual_robust=0.775,
+         true_amp=[0.594, 0.445, 0.627, 0.395, 0.731], true_amp_robust=0.558,
+         true_shape=[0.247, 0.532, 0.753, 0.305, 0.372], true_shape_robust=0.442,
+         marg_amp=0.217, marg_shape=0.333),
+    dict(job="14545701", split="train (65)", dataset="dataset_spdpconv",
+         actual=[0.513, 0.681, 0.495, 0.528, 0.530], actual_robust=0.549,
+         true_amp=[0.515, 0.471, 0.368, 0.486, 0.458], true_amp_robust=0.460,
+         true_shape=[0.142, 0.406, 0.442, 0.356, 0.405], true_shape_robust=0.350,
+         marg_amp=0.090, marg_shape=0.199),
+    dict(job="14519804", split="val (20)", dataset="dataset_converged",
+         actual=[None] * 5, actual_robust=0.802,
+         true_amp=[None] * 5, true_amp_robust=None,
+         true_shape=[None] * 5, true_shape_robust=None,
+         marg_amp=0.214, marg_shape=0.511),
+]
+
+DECOMP_NOTES = [
+    "Shape has been the binding constraint throughout, at about 1.5:1 over amplitude.",
+    "14519804 -> 14545701 (broken data -> fixed data) moved shape's marginal value "
+    "0.511 -> 0.333 while amplitude's stayed flat at 0.214 -> 0.217. The convergence "
+    "fixes improved the SHAPE side; they did not make amplitude matter less in "
+    "relative terms. A predicted 'hard swing toward shape' did not happen -- the ratio "
+    "barely moved.",
+    "256^2 INVERTS the global picture: fixing amplitude there gains 0.410 (1.037 -> "
+    "0.627) against shape's 0.284 (1.037 -> 0.753), so it is the one grid where the "
+    "amplitude head is the limit.",
+    "256^2 is a generalisation failure, not a capacity one: 0.495 on train against "
+    "1.037 on val, a 2.1x gap and the worst of any grid. 512^2 does the opposite and "
+    "scores BETTER on val (0.462) than train (0.528).",
+    "Cross-dataset deltas are indicative only -- 14519804 trained on the unconverged "
+    "dataset_converged.",
+]
+
 UNKNOWN_DATASET = dict(
     trust="Not recorded",
     summary="The log predates the [config] dataset= line.",
@@ -183,6 +232,28 @@ def parse_log(path: str) -> dict:
 
     eps = [ln for ln in lines if ln.startswith("[epoch")]
     if eps:
+        # Plateau statistics over the tail of training. These matter because best.pt is
+        # SELECTED on the validation robust metric and then that same split is reported,
+        # so the headline is biased low by roughly the epoch-to-epoch spread. Job
+        # 14545701 reports 0.7749 from epoch 45 while its last ten epochs sit at 0.8445
+        # +- 0.002 with the lr driven to zero -- the converged number is the honest one,
+        # and the difference is the selection bias, not an improvement.
+        tail = [_f(_kv(ln), "robust") for ln in eps[-10:]]
+        tail = [v for v in tail if v is not None]
+        if len(tail) >= 2:
+            m = sum(tail) / len(tail)
+            rec["plateau_robust"] = round(m, 4)
+            rec["plateau_sd"] = round(
+                (sum((v - m) ** 2 for v in tail) / (len(tail) - 1)) ** 0.5, 4
+            )
+        # Spread over the whole second half says how noisy epoch-to-epoch selection is,
+        # which is what a single split cannot distinguish from a real difference.
+        half = [_f(_kv(ln), "robust") for ln in eps[len(eps) // 2:]]
+        half = [v for v in half if v is not None]
+        if len(half) >= 2:
+            rec["robust_min_2ndhalf"] = round(min(half), 4)
+            rec["robust_max_2ndhalf"] = round(max(half), 4)
+
         kv = _kv(eps[-1])
         rec["final_relL2"] = _f(kv, "val_relL2")
         rec["final_mean"] = _f(kv, "val_improvement")
@@ -239,7 +310,16 @@ def attach_best_json(rec: dict) -> dict:
         rec["best_robust"] = b["improvement_robust"]
     for g, v in (b.get("per_grid") or {}).items():
         rec[f"imp_{g}"] = v.get("imp_med", v.get("imp"))
+        rec[f"amp_{g}"] = v.get("amp")
         rec[f"n_{g}"] = v.get("n")
+
+    # Train-vs-val gap. train_robust comes from the [shrink] line, val from best.json,
+    # and the ratio separates the two failure modes: bad on both is underfitting (more
+    # capacity or a longer schedule), good on train and bad on val is a generalisation
+    # failure, where more capacity makes it worse.
+    tr, va = rec.get("train_robust"), rec.get("best_robust")
+    if isinstance(tr, float) and isinstance(va, float) and tr > 0:
+        rec["train_val_gap"] = round(va / tr, 3)
     return rec
 
 
@@ -271,12 +351,21 @@ COLUMNS = [
     ("best_mean", "Best mean", 11),
     ("best_relL2", "Best relL2", 11),
     ("best_dAmp", "Best dAmp", 11),
+    ("train_robust", "Train robust", 13),
+    ("train_val_gap", "Val/Train gap", 14),
+    ("plateau_robust", "Plateau robust", 15),
+    ("plateau_sd", "Plateau sd", 11),
+    ("robust_min_2ndhalf", "Min (2nd half)", 14),
+    ("robust_max_2ndhalf", "Max (2nd half)", 14),
     ("gamma", "Gamma", 8),
     ("damped_robust", "Damped robust", 14),
+    ("damped_mean", "Damped mean", 12),
     ("final_robust", "Final robust", 13),
     ("final_mean", "Final mean", 11),
     ("final_relL2", "Final relL2", 12),
     ("final_dAmp", "Final dAmp", 11),
+    ("res_ratio_mean", "log10 res/sp mean", 18),
+    ("res_ratio_std", "log10 res/sp std", 17),
     ("notes", "Notes", 60),
 ]
 
@@ -359,13 +448,20 @@ def write_xlsx(recs: list[dict], out: str) -> None:
             cell = ws.cell(r, c, v if v is not None else "")
             cell.font = body
             if key in ("best_robust", "final_robust", "best_mean", "final_mean",
-                       "damped_robust"):
+                       "damped_robust", "damped_mean", "plateau_robust",
+                       "train_robust", "robust_min_2ndhalf", "robust_max_2ndhalf"):
                 cell.number_format = "0.0000"
                 if isinstance(v, (int, float)):
                     cell.font = warn if v >= 1.0 else good
             elif key in ("best_relL2", "final_relL2", "best_dAmp", "final_dAmp",
-                         "gamma"):
+                         "gamma", "plateau_sd", "res_ratio_mean", "res_ratio_std"):
                 cell.number_format = "0.000"
+            elif key == "train_val_gap":
+                cell.number_format = "0.00"
+                # Above ~1.3 the model is generalising materially worse than it fits,
+                # and adding capacity will widen the gap rather than close it.
+                if isinstance(v, (int, float)) and v >= 1.3:
+                    cell.font = warn
             elif key == "trust" and v in ("NOT quotable", "Not recorded"):
                 cell.font = warn
             elif key == "status" and v != "completed":
@@ -378,8 +474,9 @@ def write_xlsx(recs: list[dict], out: str) -> None:
     # ---- Sheet 2: per-grid -------------------------------------------------
     ws2 = wb.create_sheet("Per-grid")
     hdr = (["Job ID", "Dataset", "Dataset trust", "Best ROBUST"]
-           + [f"{g}^2" for g in GRIDS] + ["Val samples per grid"])
-    widths = [11, 19, 16, 12] + [9] * len(GRIDS) + [20]
+           + [f"imp {g}^2" for g in GRIDS]
+           + [f"dAmp {g}^2" for g in GRIDS] + ["Val samples per grid"])
+    widths = [11, 19, 16, 12] + [9] * len(GRIDS) + [10] * len(GRIDS) + [20]
     for c, (label, wdt) in enumerate(zip(hdr, widths), 1):
         cell = ws2.cell(1, c, label)
         cell.fill, cell.font = head_fill, head_font
@@ -405,13 +502,25 @@ def write_xlsx(recs: list[dict], out: str) -> None:
             cell.number_format = "0.000"
             if isinstance(v, (int, float)):
                 cell.font = warn if v > 1.0 else good
+        for i, g in enumerate(GRIDS):
+            v = rec.get(f"amp_{g}")
+            cell = ws2.cell(row, 5 + len(GRIDS) + i, v if v is not None else "")
+            cell.font = body
+            cell.number_format = "0.000"
+            # log10(2) = 0.30 is the budget: above it a PERFECT shape still cannot
+            # bring the improvement ratio below 1.0, so the amplitude head alone caps
+            # what the grid can achieve.
+            if isinstance(v, (int, float)):
+                cell.font = warn if v > 0.301 else good
         ns = {rec.get(f"n_{g}") for g in GRIDS if rec.get(f"n_{g}")}
-        ws2.cell(row, 5 + len(GRIDS),
+        ws2.cell(row, 5 + 2 * len(GRIDS),
                  ", ".join(str(n) for n in sorted(ns)) if ns else "").font = body
         row += 1
-    ws2.cell(row + 1, 1, "Red = the correction makes the field WORSE than not "
+    ws2.cell(row + 1, 1, "imp red = the correction makes the field WORSE than not "
                         "correcting at all (improvement ratio >= 1.0).").font = warn
-    ws2.cell(row + 2, 1, "Each value is a MEDIAN over the val samples at that grid -- "
+    ws2.cell(row + 2, 1, "dAmp red = above the log10(2) = 0.30 budget, where even a "
+                         "perfect shape cannot get the improvement below 1.0.").font = warn
+    ws2.cell(row + 3, 1, "Each value is a MEDIAN over the val samples at that grid -- "
                          "see the sample count column before trusting one.").font = body
     ws2.freeze_panes = "B2"
 
@@ -440,7 +549,60 @@ def write_xlsx(recs: list[dict], out: str) -> None:
         cell.font = warn if c == 2 else body
         cell.alignment = Alignment(wrap_text=True, vertical="top")
 
-    # ---- Sheet 4: how to read ---------------------------------------------
+    # ---- Sheet 4: oracle decomposition ------------------------------------
+    wsd = wb.create_sheet("Decomposition")
+    hdr = (["Job ID", "Split", "Dataset", "Variant"] + [f"{g}^2" for g in GRIDS]
+           + ["ROBUST"])
+    for c, (label, wdt) in enumerate(zip(hdr, [11, 12, 19, 12] + [9] * len(GRIDS) + [10]), 1):
+        cell = wsd.cell(1, c, label)
+        cell.fill, cell.font = head_fill, head_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        wsd.column_dimensions[get_column_letter(c)].width = wdt
+    wsd.row_dimensions[1].height = 28
+
+    r = 2
+    for d in DECOMPOSITION:
+        for label, key, rkey in (("actual", "actual", "actual_robust"),
+                                 ("true amp", "true_amp", "true_amp_robust"),
+                                 ("true shape", "true_shape", "true_shape_robust")):
+            for c, v in enumerate([d["job"], d["split"], d["dataset"], label], 1):
+                wsd.cell(r, c, v).font = body
+            for i, v in enumerate(d[key]):
+                cell = wsd.cell(r, 5 + i, v if v is not None else "")
+                cell.font = body
+                cell.number_format = "0.000"
+                if isinstance(v, (int, float)):
+                    cell.font = warn if v > 1.0 else good
+            cell = wsd.cell(r, 5 + len(GRIDS),
+                            d[rkey] if d[rkey] is not None else "")
+            cell.font = Font(name=FONT, size=10, bold=True)
+            cell.number_format = "0.000"
+            r += 1
+        wsd.cell(r, 4, "marginal value").font = Font(name=FONT, size=10, italic=True)
+        wsd.cell(r, 5, f"amplitude +{d['marg_amp']:.3f}").font = body
+        wsd.cell(r, 7, f"shape +{d['marg_shape']:.3f}").font = body
+        wsd.cell(r, 9, "-> shape is the limit" if d["marg_shape"] > d["marg_amp"]
+                 else "-> amplitude is the limit").font = body
+        r += 2
+
+    wsd.cell(r, 1, "How to read this").font = Font(name=FONT, size=10, bold=True)
+    r += 1
+    for line in ["Each row substitutes ONE head with its true value and re-scores. "
+                 "'true amp' is therefore the shape head working alone, and 'true "
+                 "shape' is the amplitude head alone. The gap from 'actual' is that "
+                 "head's marginal value -- how much a perfect version of it would buy."
+                 ] + DECOMP_NOTES:
+        cell = wsd.cell(r, 1, line)
+        cell.font = body
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+        wsd.merge_cells(start_row=r, start_column=1, end_row=r, end_column=10)
+        wsd.row_dimensions[r].height = 30
+        r += 1
+    cell = wsd.cell(r + 1, 1, "Reproduce: python analyse_checkpoint.py "
+                              "runs/<jobid>_<tag>/best.pt --split both")
+    cell.font = Font(name=FONT, size=10, bold=True)
+
+    # ---- Sheet 5: how to read ---------------------------------------------
     ws4 = wb.create_sheet("How to read")
     for c, (label, wdt) in enumerate(zip(["Column", "What it means"], [22, 116]), 1):
         cell = ws4.cell(1, c, label)
@@ -459,6 +621,30 @@ def write_xlsx(recs: list[dict], out: str) -> None:
                           "in job 14545701 the converged plateau sat at ~0.845 while the "
                           "selected epoch reported 0.775. Prefer Final when the run has "
                           "plateaued, or cross-validate."),
+        ("Plateau robust", "Mean of the robust metric over the last 10 epochs, with "
+                           "'Plateau sd' its spread. This is the HONEST converged "
+                           "number. 'Best ROBUST' is selected on validation and then "
+                           "reported on that same split, so it is biased low: job "
+                           "14545701 reports 0.7749 from epoch 45 while its plateau is "
+                           "0.8445. Quote the plateau, or cross-validate."),
+        ("Min/Max (2nd half)", "Range of the robust metric over the second half of "
+                               "training. This is the noise floor for comparing two "
+                               "configurations on a single split -- a difference "
+                               "smaller than this range is not resolved."),
+        ("Train robust", "The same robust metric on the TRAINING set, from the "
+                         "[shrink] line. Only meaningful next to the val number."),
+        ("Val/Train gap", "Best ROBUST divided by Train robust. Near 1.0 the model is "
+                          "capacity-limited, so more width or depth or a longer "
+                          "schedule should help. Well above 1.0 it is "
+                          "generalisation-limited and MORE CAPACITY WILL MAKE IT "
+                          "WORSE -- what it needs is more data or a better split. "
+                          "14545701 sits at 1.41, which is why 'the model is underfit, "
+                          "add capacity' is stale advice."),
+        ("log10 res/sp", "Mean and std of log10(rms(residual)/rms(psi_sp)) over the "
+                         "training pairs -- how big the correction is relative to the "
+                         "field, and how much that varies. The std fell 1.351 "
+                         "(dataset_converged) -> 0.918 (dataset_spdpconv): the "
+                         "convergence fixes made the target far more consistent."),
         ("relL2", "Error on the NORMALISED correction shape. Scale-free, so it cannot "
                   "tell you whether the reconstructed field improved. 1.0 == predicting "
                   "zeros. Never quote this as the result."),
