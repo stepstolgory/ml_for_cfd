@@ -191,20 +191,48 @@ if git -C "$SLURM_SUBMIT_DIR" rev-parse --short HEAD >/dev/null 2>&1; then
   fi
 fi
 
-# The per-run skip below keys on psi_<nrun>.dat existing, so pointing OUTROOT at
-# a populated directory silently skips the entire sweep. Refuse rather than
-# appear to succeed.
+# The per-run skip below keys on psi_<nrun>.dat existing, so pointing OUTROOT at a
+# populated directory silently skips the entire sweep while appending metadata to the
+# previous one. Refuse rather than appear to succeed.
+#
+# But that same per-run skip is what makes the sweep RESUMABLE, which is how a sweep
+# longer than the walltime gets finished: submit, hit --time, submit again, and only the
+# unfinished runs execute. Metadata stays correct because a skipped run never executes
+# and so never appends a row. So the refusal is gated on RESUME:
+#
+#   sbatch --export=ALL,RESUME=1 scripts/submit_archer2.slurm
+#
+# Resume is opt-in rather than automatic because "continue a half-finished sweep" and
+# "accidentally point at last week's data" look identical from here, and only one of
+# them is what you meant.
+RESUME="${RESUME:-0}"
 if [[ -f "$OUTROOT/inputs.dat" ]]; then
-  echo "ERROR: $OUTROOT/inputs.dat already exists." >&2
-  echo "       Every run would be skipped and the metadata would be appended to a" >&2
-  echo "       previous sweep's file. Point OUTROOT at a new directory." >&2
-  exit 1
+  if [[ "$RESUME" != "1" ]]; then
+    echo "ERROR: $OUTROOT/inputs.dat already exists." >&2
+    echo "       Every completed run would be skipped and new metadata appended to a" >&2
+    echo "       previous sweep's file. Point OUTROOT at a new directory, or pass" >&2
+    echo "       RESUME=1 if you are deliberately continuing this sweep." >&2
+    exit 1
+  fi
+  echo "WARNING: resuming into existing $OUTROOT -- runs with a psi_<nrun>.dat already" >&2
+  echo "         present will be skipped. Confirm the sweep parameters below match the" >&2
+  echo "         ones in $OUTROOT/run_conditions.txt before trusting the result." >&2
 fi
 
 mkdir -p "$OUTROOT"
 export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run here
+# APPEND, never truncate. A resumed job must not overwrite the record of the job that
+# produced most of the data -- provenance drift is the recurring failure of this project
+# (see the "Four silent drifts" section of docs/HANDOFF.md). One block per submission, so
+# a resumed sweep ends up with the full history and any parameter change between
+# submissions is visible rather than silently replaced.
 {
-  echo "# ARCHER2 run conditions"
+  if [[ "$RESUME" == "1" ]]; then
+    echo ""
+    echo "# --- resumed submission ---"
+  else
+    echo "# ARCHER2 run conditions"
+  fi
   echo "date        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "job_id      : ${SLURM_JOB_ID:-n/a}"
   echo "nodes       : ${SLURM_JOB_NUM_NODES:-1}"
@@ -220,7 +248,7 @@ export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run her
   echo "compiler    : $COMPILER (ftn wrapper)"
   echo "git_commit  : $GIT_COMMIT"
   echo "git_dirty   : $GIT_DIRTY"
-} >"$OUTROOT/run_conditions.txt"
+} >>"$OUTROOT/run_conditions.txt"
 
 # --- Sweep ------------------------------------------------------------------
 read -r -a RES_ARR <<<"${RES//,/ }"
