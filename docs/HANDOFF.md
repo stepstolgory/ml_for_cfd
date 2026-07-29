@@ -27,10 +27,16 @@ i.e. predict the precision-induced error field.
 issue (2026-07-29) are both history; the sections below are kept for their reasoning,
 not because anything is outstanding.
 
-**Nothing has been trained on the corrected data yet.** That is the next step, and
-until it happens there is no quotable number for this project — every ARCHER2 run so
-far (14518655, 14519804, 14519841, 14523085) used `dataset_converged`, whose DP
-reference was never converged.
+**The baseline re-run is IN FLIGHT** — `PADDING=zeros` on `dataset_spdpconv`, at epoch
+32 of 60 as of this writing. Record its job ID here when it lands. Until it finishes
+there is still no quotable number for this project: every *completed* ARCHER2 run
+(14518655, 14519804, 14519841, 14523085) used `dataset_converged`, whose DP reference
+was never converged.
+
+Judge it against job 14519804's `robust 0.8022 / damped 0.7542`. `PADDING=zeros` is
+deliberate so that **the data is the only changed variable** — see "1. The baseline
+re-run" for the two free diagnostics to read off it (the fitted γ, and whether the
+plain mean and `improvement_robust` converge).
 
 ### Dataset lineage — train on the last one
 
@@ -216,8 +222,10 @@ stops at error 3.890e-9, reproducing the `3.890e-09` recorded for 256² in
 the dataset; the same case under the new rule reaches 9.999e-12 in 1.53× the iterations,
 for a ratio of **0.0001**. At 1024² the reduction is ~2×10⁴.
 
-**The sweep has not been re-run yet.** That is the immediate next step and everything else
-is downstream of it.
+~~**The sweep has not been re-run yet.** That is the immediate next step and everything
+else is downstream of it.~~ — **done 2026-07-29**; the re-sweep ran, was verified, and
+then exposed the separate SP window-mode problem above. Both are now merged into
+`dataset_spdpconv`.
 
 ### The Poisson structure (verified, and it is why the above was findable)
 
@@ -248,14 +256,15 @@ a discrete Laplacian amplifies low-frequency error by ~`(N/π)²`.
 
 ## Where things stand
 
-Branch `machine_learning`, head **`d075c0b`**. Level with `origin`
+Branch `machine_learning`, head **`7a39050`**. Level with `origin`
 (git.ecdf.ed.ac.uk) as of the 2026-07-28 session; the 2026-07-29 commits are local
 until pushed. Everything below is committed.
 
 2026-07-29 added `d075c0b` (`-windowsize` as a runtime solver argument,
 `scripts/submit_archer2_sp32.slurm`, `machine_learning/plot_dataset_overview.py`),
-`2b7f27a` (these docs) and `0888c12` (`scripts/merge_sp_repair.py`; `DATASET`
-overridable in `correction_cpu.slurm`, defaulting to `dataset_spdpconv`).
+`0888c12` (`scripts/merge_sp_repair.py`; `DATASET` overridable in
+`correction_cpu.slurm`, defaulting to `dataset_spdpconv`) and `2b7f27a` + `7a39050`
+(these docs).
 
 The rewrite landed in `8bd9d5f`; the 2026-07-27 session added `7bc4f65` (track the
 archer2 job scripts, ignore `*.pt`), `3425471` (robust selection metric, CV folds,
@@ -497,10 +506,16 @@ helps most where the model already does best.
 
 ## What is NOT done
 
-1. **Cross-validation.** Every number above comes from one split, and `--cv-folds 5
-   --fold 0..4` now exists precisely because that seed put Re = 3.25 on the 1024²
-   amplitude branch boundary — the hardest draw available. Five folds at width 64 is
-   ~16 h of queue and is what makes 0.754 quotable.
+1. **Cross-validation.** Every number in this file comes from one split. `--cv-folds 5
+   --fold 0..4` exists because the seed-42 draw put Re = 3.25 on the 1024² amplitude
+   branch boundary — at the time, the hardest draw available. Five folds at width 64 is
+   ~16 h of queue.
+
+   Two updates since that was written. The branch boundary **no longer exists** (it was
+   the DP stopping artefact), so the old single-split figures were pessimistic in a way
+   that will not reproduce — do not treat 0.754 as the number CV is validating, since it
+   was measured on `dataset_converged` and is not quotable at all. And CV must run on
+   `dataset_spdpconv`, after the baseline. See "Immediate next step" step 3.
 2. **Route A — near-stagnation SP snapshots.** Deliberately deferred; needs a solver
    change (periodic ψ dump in `F-SER/cfd_ser.f90`, recording the per-snapshot
    convergence `error`) plus a new sweep. The pairing question is *resolved on paper*:
@@ -624,15 +639,16 @@ in a way that will not reproduce.
 
 The depth-8/padding separator, `r_sp` as an input channel, and sweep rebalancing are
 all still owed, but they are changes to a model whose baseline cannot currently be
-quoted. `r_sp` in particular needs re-deriving: the Poisson identity's accuracy was
-itself measured against the old reference.
+quoted. Two specifics:
 
-**Hold off on the sweep rebalancing** (denser Re, adding 2048²) until this lands — one
-variable at a time, and 2048² needs `NUMITER` raised to ~1.5e7 anyway, since `1−ρ` falls
-4× and the same tolerance target needs ~1e7 iterations.
+- **`r_sp` needs re-deriving before it is used.** The Poisson identity's accuracy was
+  itself measured against the old reference, so the numbers in "The Poisson structure"
+  are provisional.
+- **Sweep rebalancing** (denser Re, adding 2048²) waits for the same reason — one
+  variable at a time. 2048² also needs `NUMITER` ~1.5e7, since `1−ρ` falls 4×, and
+  `-windowsize 160000` to keep the SP stopping margin above 1.
 
-**Cross-validation** (`--cv-folds 5 --fold 0..4`, five jobs, ~16 h queue) is still
-outstanding and is what makes any number quotable — but run it on the new data.
+See "Open threads" for the full list.
 
 ### Syncing
 
@@ -875,21 +891,26 @@ and a convergence-state feature may stop being needed at all.
 
 **Updated 2026-07-29 (later):** both sweeps are done and merged into
 `dataset_spdpconv`, so the data is no longer the blocker. These are now gated only on
-re-establishing a baseline — see "Immediate next step". Two entries below are settled
-and struck through.
+re-establishing a baseline — see "Immediate next step".
 
-- **The whole run comparison needs re-measuring** on `dataset_dpconv`: width 32 vs 64,
+- ~~**Regenerate the dataset with a converged DP reference.**~~ Done — `dataset_dpconv`,
+  verified (SP 102/102 identical, DP 102/102 moved, `--min-side` unchanged).
+- ~~**Fix the SP window-mode early stop at 1024².**~~ Done — `-windowsize` is a runtime
+  argument scaling as N², repair sweep run at 40000, merged into `dataset_spdpconv` and
+  proved against a no-early-exit control run.
+- **The whole run comparison needs re-measuring** on `dataset_spdpconv`: width 32 vs 64,
   depth 6 vs 8, padding zeros vs replicate. The ordering may change, and the amplitude
-  head should look very different once it is no longer being asked to predict where the
-  reference stopped.
-- **Cross-validation**, five folds, on the new data. Still the thing that makes any number
-  quotable.
-- **The padding/depth separator** (`PADDING=zeros,DEPTH=8`), now moot until after the
-  re-sweep but still owed — 14523085 moved two variables.
+  head should look very different now the target no longer encodes where either solver
+  stopped. The `PADDING=zeros` baseline currently running is the first of these.
+- **Cross-validation**, five folds, on `dataset_spdpconv`. Still the thing that makes any
+  number quotable.
+- **The padding/depth separator** (`PADDING=zeros,DEPTH=8`) — 14523085 moved two
+  variables and neither is attributable. Owed once the baseline exists.
 - **An ablation with the small grids included** (`--min-side 0`), to quantify the noise
   floor for the write-up. A genuine finding, not just a bug fix.
 - **Sweep rebalancing** — denser Re at large scales, and adding 2048². Deliberately
-  deferred so the DP fix lands as a single variable. 2048² needs `NUMITER` ~1.5e7.
+  deferred so the convergence fixes land as single variables. 2048² needs `NUMITER`
+  ~1.5e7 and `-windowsize 160000`.
 - **`zet` dump.** Rejected for the physics loss and that still stands, but it has a much
   better justification now: DP convergence can only be *verified* directly on the
   irrotational runs, because `∇²ψ = 0` needs no vorticity. For Re ≥ 0 — 16 of 17 Reynolds
@@ -898,9 +919,11 @@ and struck through.
   `psi_*.dat` so nothing downstream breaks.
 - **`r_sp` as an input channel.** The Poisson framing is verified (see the top), so the
   residual is the source term of the equation whose solution is the target. Worth trying
-  once the reference is trustworthy — but note that an *explicit* Poisson solve is not
-  viable at large grids, since inverting a discrete Laplacian amplifies low-frequency
-  error by ~(N/π)².
+  once the baseline exists — but its accuracy was itself measured against the old
+  reference and needs re-deriving, and an *explicit* Poisson solve is not viable at large
+  grids, since inverting a discrete Laplacian amplifies low-frequency error by ~(N/π)².
+- **Reconcile `F-SER` with `F-MPI`.** Only the MPI solver gained `-windowsize`; the two
+  are now out of step on that flag.
 
 ---
 
