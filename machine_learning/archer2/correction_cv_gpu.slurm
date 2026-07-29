@@ -1,0 +1,167 @@
+#!/bin/bash --login
+#
+# 5-fold cross-validation of the SP->DP correction model, all folds in ONE job.
+#
+#     cd /work/e609/e609/$USER/machine_learning_gpu
+#     mkdir -p logs
+#     sbatch archer2/correction_cv_gpu.slurm
+#
+# WHY ONE JOB RATHER THAN FIVE, OR AN ARRAY
+# The GPU QoS allows one RUNNING job per user:
+#
+#     QoS       MaxSubmitJobsPerUser   MaxJobsPerUser   MaxWall
+#     gpu                          4                1   01:00:00
+#     gpu-shd                      2                1   12:00:00
+#     gpu-exc                      2                1   12:00:00
+#
+# MaxJobsPerUser=1 means the folds run sequentially no matter how they are submitted,
+# so five separate jobs buy no wall-clock time -- they only add four queue waits. And
+# MaxSubmitJobsPerUser=2 rejects the submission outright: `sbatch --array=0-4` counts as
+# five queued jobs and fails with QOSMaxSubmitJobPerUserLimit. Looping inside a single
+# job uses one of the two slots and starts each fold the instant the last one ends.
+#
+# WALLTIME AND PARTIAL RESULTS
+# --time is the QoS maximum, 12 h. Whether five folds fit is not yet measured; the GPU
+# epoch time was never recorded. So this script does NOT gamble on it:
+#   * each fold writes its own runs/<jobid>_cv5f<N>/best.json as it finishes, so a job
+#     killed at the wall keeps every completed fold;
+#   * before starting a fold it checks that the measured per-fold time still fits in the
+#     remaining walltime, and stops cleanly naming the folds left to run rather than
+#     being killed part way through one.
+# summarise_cv.py works on however many folds exist, so a partial sweep is still usable
+# -- just note the fold count when quoting the spread.
+#
+# If it turns out five folds do not fit, the options in order of preference are: cut
+# --epochs (job 14545701 plateaued by epoch ~50 and its last ten epochs moved the robust
+# metric by less than 0.005), or resubmit with FOLD_START set to the first fold missing.
+
+#SBATCH --job-name=cfd-cv-gpu
+#SBATCH --account=e609
+#SBATCH --partition=gpu
+#SBATCH --qos=gpu-shd
+#SBATCH --gpus=1
+#SBATCH --time=12:00:00
+#SBATCH --output=logs/%x-%j.out
+# NOTE: do NOT add #SBATCH --ntasks or --cpus-per-task on GPU jobs; Slurm rejects them.
+
+module -q load load-epcc-module epcc-setup-env
+module -q load pytorch/2.9.1-gpu
+# No venv: the module provides torch 2.9.1+rocm6.3, numpy 2.4.4 and matplotlib 3.10.9,
+# which is everything this path needs. See correction_gpu.slurm's header for why pandas
+# must not be reintroduced.
+
+# /home is not mounted on compute nodes; redirect caches that default to $HOME.
+export HOME=${HOME/home/work}
+export TORCH_HOME=${HOME}/.cache/torch
+export MPLCONFIGDIR=${HOME}/.cache/matplotlib
+
+# 1 GPU on gpu-shd is allocated 1/4 of the node: 8 of 32 cores.
+export OMP_NUM_THREADS=8
+
+DATASET=${DATASET:-dataset_spdpconv}
+MIN_SIDE=${MIN_SIDE:-64}
+MIN_SIDE_ARG=""
+if [ "${MIN_SIDE}" -gt 0 ]; then MIN_SIDE_ARG="--min-side ${MIN_SIDE}"; fi
+
+CV_FOLDS=${CV_FOLDS:-5}
+FOLD_START=${FOLD_START:-0}          # resume point if a previous job ran out of time
+WIDTH=${WIDTH:-64}
+DEPTH=${DEPTH:-6}
+EPOCHS=${EPOCHS:-60}
+LR=${LR:-1e-4}
+LOSS=${LOSS:-mse}
+
+# PADDING defaults to zeros, NOT correction_gpu.slurm's replicate: it matches job
+# 14545701, so the CV mean is directly comparable with that baseline's 0.7749. Rerun
+# with PADDING=replicate to settle the padding question with error bars.
+PADDING=${PADDING:-zeros}
+
+# Must match #SBATCH --time above. RESERVE leaves room for the final fold to write its
+# checkpoint and for the shrink calibration that runs after the last epoch.
+WALL_SECONDS=${WALL_SECONDS:-43200}
+RESERVE=${RESERVE:-1200}
+
+cd "${SLURM_SUBMIT_DIR}"
+
+echo "[cv] dataset=${DATASET} folds=${CV_FOLDS} from=${FOLD_START} width=${WIDTH}" \
+     "depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING} loss=${LOSS}"
+echo "[cv] walltime budget ${WALL_SECONDS}s, reserving ${RESERVE}s"
+
+# --- sanity check: is a GPU actually visible? --------------------------------
+# cfd_resnet.py falls back to CPU silently when torch.cuda.is_available() is False. On a
+# GPU allocation that is never what you want, and here it would waste a 12 h slot.
+srun --ntasks=1 python -c "
+import sys, torch
+if not torch.cuda.is_available():
+    sys.exit('FATAL: torch.cuda.is_available() is False -- this job would have trained '
+             'on CPU. Check the pytorch-gpu module loaded and that no pip-installed '
+             'torch is shadowing it.')
+print(f'[gpu] torch {torch.__version__} on {torch.cuda.get_device_name(0)}')
+" || exit 1
+
+fold_seconds=0
+completed=0
+remaining=""
+
+for f in $(seq "${FOLD_START}" $((CV_FOLDS - 1))); do
+    # Skip a fold only if we have measured how long one takes and it will not fit.
+    if [ "${fold_seconds}" -gt 0 ]; then
+        need=$((fold_seconds + RESERVE))
+        left=$((WALL_SECONDS - SECONDS))
+        if [ "${need}" -gt "${left}" ]; then
+            remaining="${remaining}${f} "
+            continue
+        fi
+    fi
+
+    OUT=${SLURM_SUBMIT_DIR}/runs/${SLURM_JOB_ID}_cv${CV_FOLDS}f${f}
+    mkdir -p "${OUT}"
+    echo
+    echo "================================================================"
+    echo "[cv] fold ${f}/$((CV_FOLDS - 1))  elapsed ${SECONDS}s  -> ${OUT}"
+    echo "================================================================"
+
+    started=${SECONDS}
+    srun --ntasks=1 --cpus-per-task=8 --hint=nomultithread \
+         python cfd_resnet.py \
+            --dataset       "${DATASET}" \
+            --precision     f32norm \
+            --size-mode     fcn \
+            ${MIN_SIDE_ARG} \
+            --cv-folds      "${CV_FOLDS}" \
+            --fold          "${f}" \
+            --loss          "${LOSS}" \
+            --width         "${WIDTH}" \
+            --depth         "${DEPTH}" \
+            --padding-mode  "${PADDING}" \
+            --batch-size    16 \
+            --epochs        "${EPOCHS}" \
+            --lr            "${LR}" \
+            --weight-decay  1e-4 \
+            --clip-grad     1.0 \
+            --num-workers   8 \
+            --out-dir       "${OUT}"
+    rc=$?
+
+    took=$((SECONDS - started))
+    if [ ${rc} -ne 0 ]; then
+        echo "[cv] fold ${f} FAILED (exit ${rc}) after ${took}s -- continuing to the next"
+        continue
+    fi
+    completed=$((completed + 1))
+    # Use the slowest fold seen, not the first: folds differ slightly in train size.
+    if [ "${took}" -gt "${fold_seconds}" ]; then fold_seconds=${took}; fi
+    echo "[cv] fold ${f} done in ${took}s (elapsed ${SECONDS}s of ${WALL_SECONDS}s)"
+done
+
+echo
+echo "================================================================"
+echo "[cv] ${completed} of ${CV_FOLDS} folds completed in ${SECONDS}s"
+if [ -n "${remaining}" ]; then
+    first=${remaining%% *}
+    echo "[cv] NOT RUN: folds ${remaining}-- not enough walltime left."
+    echo "[cv] Resume with:  sbatch --export=ALL,FOLD_START=${first} archer2/correction_cv_gpu.slurm"
+    echo "[cv] Or cut --epochs: job 14545701 plateaued by epoch ~50."
+fi
+echo "[cv] Aggregate:  python summarise_cv.py runs/*_cv${CV_FOLDS}f*/best.json"
+echo "================================================================"

@@ -68,7 +68,11 @@
 #SBATCH --partition=gpu
 #SBATCH --qos=gpu-shd
 #SBATCH --gpus=1
-#SBATCH --time=04:00:00
+# 12 h is the gpu-shd QoS maximum, and it is requested deliberately: the GPU epoch time
+# has never been measured, there is no --resume, and a job killed at the wall loses
+# everything after best.pt. Cut this back once a run has reported its s/epoch -- a
+# shorter request backfills sooner and so tends to start earlier.
+#SBATCH --time=12:00:00
 #SBATCH --output=logs/%x-%j.out
 # NOTE: do NOT add #SBATCH --ntasks or --cpus-per-task on GPU jobs; Slurm
 #       rejects them. They go on the srun line instead.
@@ -116,16 +120,19 @@ LR=${LR:-1e-4}
 PADDING=${PADDING:-replicate}
 LOSS=${LOSS:-mse}
 
-# Validation split. Default is the single held-out-Re draw. For cross-validation submit
-# the whole sweep as ONE job array, which is what archer2/submit_cv.sh does:
+# Validation split. Default is the single held-out-Re draw.
 #
-#     sbatch --array=0-4 --export=ALL,CV_FOLDS=5,PADDING=zeros archer2/correction_gpu.slurm
+# For the full cross-validation sweep use archer2/correction_cv_gpu.slurm, which loops
+# the folds inside one job. Do NOT reach for `sbatch --array=0-4` here: the GPU QoS
+# allows MaxSubmitJobsPerUser=2, so a five-task array is rejected outright with
+# QOSMaxSubmitJobPerUserLimit, and MaxJobsPerUser=1 means the folds would run
+# sequentially even if it were accepted. This script stays useful for re-running ONE
+# fold, e.g. --export=ALL,CV_FOLDS=5,FOLD=3.
 #
-# The array index IS the fold, and it deliberately takes precedence over an exported
-# FOLD. --export=ALL hands every task the same environment, so a FOLD left in the
-# submitting shell would otherwise make all five tasks silently train the same fold and
-# report a cross-validation spread of zero. SLURM_ARRAY_TASK_ID is per task and cannot
-# do that. FOLD is still honoured for a non-array re-run of a single fold.
+# SLURM_ARRAY_TASK_ID is still honoured, and deliberately beats an exported FOLD, in
+# case those limits are ever raised: --export=ALL hands every task the same environment,
+# so a FOLD left in the submitting shell would otherwise make every task train the same
+# fold and report a cross-validation spread of zero -- a bug that reads as a result.
 CV_FOLDS=${CV_FOLDS:-0}
 FOLD=${SLURM_ARRAY_TASK_ID:-${FOLD:-0}}
 if [ "${CV_FOLDS}" -gt 1 ]; then

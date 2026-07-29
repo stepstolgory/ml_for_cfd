@@ -27,6 +27,9 @@ requirements.txt
 __pycache__/
 _cache/
 *.json
+# Excel writes a ~$<name> lock file next to any workbook it has open, e.g. beside
+# docs/ml_run_log.xlsx. It is transient and machine-specific.
+~$*
 
 # Job scripts are ignored by default (they are often scratch copies), but the
 # deliberate, reviewed ones under archer2/ and scripts/ are part of the experiment
