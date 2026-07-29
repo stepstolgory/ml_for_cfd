@@ -13,7 +13,8 @@
 #     sbatch archer2/correction_cpu.slurm
 #
 # BEFORE SUBMITTING:
-#   * MIN_SIDE=64 comes from diagnose_residuals.py on dataset_converged. Re-run that
+#   * MIN_SIDE=64 comes from diagnose_residuals.py, and is unchanged across
+#     dataset_converged, dataset_dpconv and dataset_spdpconv. Re-run that
 #     diagnostic and reset MIN_SIDE whenever the sweep settings change -- the cutoff is
 #     a property of how the data was generated, not a fixed fact about the problem.
 #
@@ -73,7 +74,18 @@ export SRUN_CPUS_PER_TASK=${SLURM_CPUS_PER_TASK}
 # produced cfd-correction-14489066.out trained on dataset_converged while config.py
 # said dataset_5e6, and nothing in the job script or its output captured the
 # difference -- the result could not be reproduced from its own log.
-DATASET=dataset_converged
+#
+# dataset_spdpconv (2026-07-29) is the current one. Its predecessors are kept only
+# for comparison and should not be trained on:
+#   dataset_converged  DP reference never converged at >=512^2; at 1024^2 it sits
+#                      3.7x further from truth than the SP->DP gap it defines. Jobs
+#                      14518655/14519804/14519841/14523085 used it, so none of their
+#                      absolute numbers are quotable.
+#   dataset_dpconv     DP fixed (point mode, 1e-11), but 5 of 17 SP runs at 1024^2
+#                      stopped 3-5x early on a window-mode plateau.
+#   dataset_spdpconv   both fixed. Amplitude sigma at 1024^2 is 0.262, inside the
+#                      log10(2)=0.30 budget, against 0.915 before.
+DATASET=${DATASET:-dataset_spdpconv}
 
 # Smallest grid to train on; 0 = no filter. Set from diagnose_residuals.py -- see the
 # note at the top before changing it.
