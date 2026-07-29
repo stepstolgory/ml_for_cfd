@@ -4,12 +4,11 @@ import sys
 import time
 import traceback
 
-sys.path.insert(0, "/home/smikoyan/summer_internship/scripts")
-sys.path.insert(0, "/home/smikoyan/summer_internship/machine_learning")
+import _paths  # noqa: F401  -- repo-relative sys.path, CFD_DATASET override
 
 import numpy as np
 
-PSI = "/home/smikoyan/cfd_data/datasets/dataset_spdpconv/re_2/double/psi_56.dat"
+PSI = str(_paths.dataset_dir("dataset_spdpconv") / "re_2/double/psi_56.dat")
 
 
 # ---------------------------------------------------------------- 1. who wants pandas?

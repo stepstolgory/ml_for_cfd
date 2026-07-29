@@ -18,12 +18,10 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, "/home/smikoyan/summer_internship/machine_learning")
-sys.path.insert(0, "/home/smikoyan/.cache/claude_scratch")
-
+import _paths  # noqa: F401  -- repo-relative sys.path, CFD_DATASET override
 import config
 
-config.set_dataset("dataset_converged")
+_paths.use_dataset("dataset_converged")
 
 from data import load_index, pairs_from_index  # noqa: E402
 from poisson_check import lap, poisson_dirichlet, psi_halo  # noqa: E402

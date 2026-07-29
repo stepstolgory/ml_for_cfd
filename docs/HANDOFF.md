@@ -63,6 +63,30 @@ asking it to learn the extrapolation.
 issue (2026-07-29) are both history; the sections below are kept for their reasoning,
 not because anything is outstanding.
 
+> ### Added 2026-07-29 (late) — four measurements on `dataset_spdpconv`, one of which reorders the roadmap
+>
+> Every diagnostic in `machine_learning/diagnostics/` hardcoded Machine B's absolute
+> paths, so none of them ran on Machine A and none of these could be checked there.
+> They are repo-relative now and take `CFD_DATASET`; the four owed re-runs then gave:
+>
+> 1. **The Poisson solve now beats the ResNet by four orders of magnitude.** `∇²ĉ = −r_sp`
+>    reproduces the correction to **1e-4 at every grid**, against 3.70 at 1024² on the old
+>    data and **0.821** for the trained model. The "explicit Poisson solve is not viable"
+>    verdict in this file is **retracted**. It closes exactly only on the 6 irrotational
+>    pairs, so **the `zet` dump is now the highest-value experiment available** — it is the
+>    one thing that decides whether this carries to Re ≥ 0.
+> 2. **The DP reference is essentially exact.** `‖ψ_dp − ψ_true‖ / ‖c‖` at 1024² went
+>    **3.70 → 5.8e-05**. The correction target is now the *whole* of the SP field's error
+>    (198.34 of 198.35), not 24 % of it.
+> 3. **The amplitude is a smooth unimodal function of Re**, spread 4.5× at 1024², peaking
+>    at Re = 1.25. The two-decade "bimodality" is gone, and so is the argument that no
+>    smooth function of (Re, scale) could express the target.
+> 4. **`--min-side 64` re-confirmed** on the final dataset, and the N²·eps ladder is clean
+>    (5.0 / 20.0 / 95.1 / 458.2 / 1928.4 / 5458.6).
+>
+> Separately, the **CV fold reproducibility worry was a false alarm** — it is `--seed 42`
+> versus `config.SEED = 0`, not numpy. See "What is NOT done" §1.
+
 > ### The cross-validation result supersedes everything below (job 14550702)
 >
 > Five folds, `PADDING=zeros`, on `dataset_spdpconv`:
@@ -258,8 +282,19 @@ fixed its value collapses to +0.001 — and the real signal gets cleaner (0.822 
 | DP vs truth | ‖∇²ψ_dp‖ is 24 000×–276 000× below ‖∇²ψ_sp‖ on the irrotational runs, so ψ_dp is now a sound stand-in for truth |
 | `--min-side` | **unchanged at 64** — the training config does not need to change |
 
-The N²·eps law now holds uniformly at ≈4.2× per doubling (5 → 20 → 95 → 458 → 1928 →
-8114 eps at 32²…1024²), instead of 1024² breaking it with a 360× jump.
+The N²·eps law now holds uniformly, instead of 1024² breaking it with a 360× jump.
+Re-measured on `dataset_spdpconv` (`diagnose_residuals.py`, medians, 2026-07-29 late):
+
+```
+  grid    32      64     128     256     512    1024
+  x eps  5.0    20.0    95.1   458.2  1928.4  5458.6
+  ratio        x4.0    x4.8    x4.8    x4.2    x2.8
+```
+
+`--min-side 64` is unchanged, 85 of 102 pairs kept, 32² still the only MIXED grid.
+(An earlier version of this file put 1024² at 8114 eps; that is the Re = 0.75 run, not
+the median. The last rung of the ladder is 2.8× rather than 4×, i.e. growth flattens
+slightly at the top — the opposite direction from the old anomaly and not a concern.)
 
 **The amplitude correlation flipped from the reference to the input**, which is the
 result that resolves the retraction:
@@ -381,12 +416,50 @@ Confirmed: solving `∇²ĉ = −r_sp` reproduces `c` to a relative error of **0
 is *entirely* the missing `∇²ψ_dp` term, not noise (low-passing the source changes nothing,
 so the error lives in the lowest modes). That is how the DP problem was found.
 
-Two consequences. The physics is right, so `r_sp` is a legitimate and powerful input
-feature — it is the source term of the Poisson problem whose solution is the target, and
-it explains the measured autocorrelation ≈ 1.0 and the 257-pixel receptive field
-requirement. But **an explicit Poisson solve is not a viable model component at the grids
-that matter** until the reference is fixed, and possibly not even then, because inverting
-a discrete Laplacian amplifies low-frequency error by ~`(N/π)²`.
+#### Re-derived on `dataset_spdpconv` (2026-07-29 late) — the degradation was the reference, and it is gone
+
+`CFD_DATASET=dataset_spdpconv python poisson_check.py`, same 6 irrotational pairs:
+
+```
+  grid   ||lap(c)+r_sp||   edge/interior   SOLVE rel err    corr
+    32       3.940e-05        1.894e-01        0.0003      1.0000
+    64       4.244e-05        9.796e-02        0.0003      1.0000
+   128       1.145e-05        5.240e-02        0.0002      1.0000
+   256       1.194e-05        2.676e-02        0.0001      1.0000
+   512       1.315e-05        1.381e-02        0.0001      1.0000
+  1024       3.617e-06        7.005e-03        0.0001      1.0000
+```
+
+Against 0.05 / 0.49 / **3.70** at 256²/512²/1024² before. **The identity now holds to
+1e-4 at every grid**, and `poisson_why.py` shows the source is not noise-limited either:
+at 1024² you can discard 98 % of the modes and still score 0.0012.
+
+**This retracts the "not viable" verdict above.** On the runs where `r_sp` is exactly
+derivable, an explicit Poisson solve scores **0.0001** where the trained ResNet scores
+**0.821** — four orders of magnitude better, in closed form, with no training. The
+`(N/π)²` amplification argument does not bite because `r_sp` is *computed* from ψ_sp
+rather than estimated, so there is no low-frequency error for the inversion to amplify.
+
+**The caveat is the whole of the remaining question.** This holds on the 6 irrotational
+(Re = −1) pairs, where ζ ≡ 0 in both precisions so `∇²c = −r_sp` has no unknown term.
+For Re ≥ 0 — 16 of 17 Reynolds values — the identity carries `(ζ_dp − ζ_sp)`, and the
+dataset stores ψ and never ζ. **So the single highest-value experiment available is now
+the `zet` dump**, which this file has twice listed as deferred. It decides between:
+
+- `‖ζ_dp − ζ_sp‖ ≪ ‖r_sp‖` → the correction is essentially a Poisson solve on the whole
+  dataset, and the ResNet is solving in 0.8 what a DST solves in 1e-4;
+- otherwise → `r_sp` is still the dominant input channel, and the vorticity difference is
+  the part worth learning.
+
+Either answer is worth more than any hyperparameter on the current list. Note this does
+**not** revive the physics *loss* (job 14519841), which was tested where it is exact and
+lost; the claim here is about `r_sp` as an input and about an explicit solve, not about a
+penalty term.
+
+Two consequences that already stood. The physics is right, so `r_sp` is a legitimate and
+powerful input feature — it is the source term of the Poisson problem whose solution is
+the target, and it explains the measured autocorrelation ≈ 1.0 and the 257-pixel
+receptive field requirement.
 
 ---
 
@@ -511,9 +584,29 @@ All of the following was re-run from scratch on **2026-07-27** and reproduced ex
   Both fields are ~12 % wrong; their *difference* is 3 %. So the 360× jump is partly the
   DP reference falling apart, not the SP field alone, and a perfect SP→DP correction at
   1024² moves the field from 254 away to 224 away — a ~12 % accuracy gain while being
-  scored on reproducing a 60.5-magnitude difference. Re-measure this on `dataset_dpconv`;
-  with a converged reference the jump should be smaller and the 3 % should genuinely be
-  SP's own error.
+  scored on reproducing a 60.5-magnitude difference.
+
+  **Re-measured on `dataset_spdpconv` (`dp_quality.py`, 2026-07-29 late) — this is now
+  fixed, and by a wider margin than expected.** Irrotational runs, distance to the true
+  harmonic solution:
+
+  ```
+    grid   ||c|| (sp->dp)   ||dp - true||     ratio   ||sp - true||
+      32       1.9172e-04      6.5689e-08   3.4e-04      1.9178e-04
+     128       4.5821e-02      8.0167e-06   1.7e-04      4.5829e-02
+     512       1.1586e+01      1.0144e-03   8.8e-05      1.1587e+01
+    1024       1.9834e+02      1.1454e-02   5.8e-05      1.9835e+02
+  ```
+
+  The ratio at 1024² went **3.70 → 5.8e-05**, a factor of 64 000. And the reading that
+  mattered inverts: `‖ψ_sp − ψ_true‖ = 198.35` against `‖c‖ = 198.34`, so **the target
+  is now essentially the whole of the SP field's error**, not 24 % of it. A perfect
+  correction takes the field from 198 away from truth to 0.011 away, rather than from
+  254 to 224. The project's headline claim — "promote a converged SP field to DP
+  accuracy" — is only literally true on this dataset.
+
+  Direct check of the same thing: `rms ∇²ψ_dp` is 2.1e-10 at 1024² against
+  `rms ∇²ψ_sp` = 5.8e-5, a ratio of 3.6e-06 where the equation demands zero.
 - **`cfd_resnet.py` main() now runs end to end** — this had never been exercised before,
   only its pieces. A 2-epoch dry run (`--min-side 64 --max-side 128`) completes cleanly
   and writes `best.pt`, `best.json` and `loss_curve.png` to `--out-dir`, so the
@@ -657,18 +750,35 @@ helps most where the model already does best.
    fold 2: Re [0.00, 0.25, 3.00]
    ```
 
-   > **`cv_folds_re` is not reproducible across numpy versions.** Running it locally
-   > under numpy 2.3.5 gives a *different* partition
-   > (`[[0.25,1.0,2.75],[0.5,0.75,1.5],[0.0,2.0,3.25],[1.25,2.25,2.5],[1.75,3.0,3.5]]`)
-   > from the one ARCHER2 produced under numpy 2.4.4, despite `RandomState(config.SEED)`
-   > being seeded identically. The local result is exactly consistent with
-   > `RandomState(0).permutation(15)` on 2.3.5, so the shuffle stream is what moved.
-   > An earlier version of this file documented the *local* folds as if they were the
-   > ones that ran. Always read the folds off `[data] all folds:` in the job log.
-   > (Not yet ruled out: a stale `create_cfd_dataset.py` on ARCHER2. Settle it with
-   > `python -c "import numpy; print(numpy.__version__, numpy.random.RandomState(0).permutation(15))"`
-   > on both machines.) Worth making the partition RNG-independent — a deterministic
-   > round-robin over sorted Re needs no shuffle at all.
+   > **~~`cv_folds_re` is not reproducible across numpy versions.~~ SETTLED 2026-07-29
+   > (late) — it was a seed mismatch in the *reproduction attempt*, not a numpy
+   > change, and the folds are fully reproducible.**
+   >
+   > `cv_folds_re(pairs, n_folds, seed=config.SEED)` carries `config.SEED = 0` as its
+   > **default**, but `cfd_resnet.py:650` calls it with `seed=args.seed`, and
+   > `--seed` defaults to **42** (`cfd_resnet.py:524`). The trainer has therefore
+   > never used `config.SEED`. The local check called the function bare, got seed 0,
+   > and the difference was attributed to numpy.
+   >
+   > Verified on this machine, numpy 2.3.5: `RandomState(42).permutation(15)` walked
+   > round-robin into 5 buckets reproduces the ARCHER2 partition **exactly**, and
+   > `RandomState(0)` reproduces the partition previously recorded here as "the local
+   > one". A brute force over 200 000 seeds returns 42 and nothing else. The
+   > `numpy.random.RandomState` streams are frozen by numpy's own compatibility
+   > policy, which is why this explanation was implausible to begin with.
+   >
+   > `cv_folds_re` has had exactly one implementation since it was introduced in
+   > `3425471`, so **a stale `create_cfd_dataset.py` on ARCHER2 is also ruled out** —
+   > there is no other version it could have been running.
+   >
+   > Two things follow. Reproduce a partition with `--seed 42`, not `config.SEED`.
+   > And do **not** make the partition RNG-independent by striding sorted Re, which
+   > this file previously suggested: fold *k* would then take Re at indices *k*, *k*+5,
+   > *k*+10, so every held-out value keeps both immediate neighbours in training. Given
+   > `corr(widest gap, robust) = +0.87` below, that silently selects the easiest of the
+   > possible partitions and would bias the CV mean optimistic by roughly 0.4. The
+   > shuffle is doing real work. Still read the folds off `[data] all folds:` — the log
+   > line is the record — but they are now recomputable from it.
 
    Re = −1 and Re = 3.7 stay in training every fold: the irrotational sentinel and the
    Jacobi stability limit, neither representative of the interpolation being asked for.
@@ -761,6 +871,19 @@ and numpy and the module already has it, so **no venv is required**.
 > `cfd_resnet.py`, the GPU job dies at import with exactly that ValueError.
 > `machine_learning/diagnostics/tests/test_final.py` guards this — it runs the trainer
 > end to end with pandas and torchvision stubbed to raise `ImportError`.
+>
+> **That claim was half true until 2026-07-29 (late).** The import guard — the seven
+> `import … OK` lines, which is the part the GPU jobs depend on — worked. The
+> "end to end" half below it was written against an API `cfd_resnet.py` does not have
+> (`sample["image"]`, `split_pairs(pairs, held)`, `build_loader(pairs, batch_size=…)`,
+> `make_target(batch["res"])`, `batch["sp"]`) and raised `KeyError` the moment it was
+> reached, *after* the reassuring output. It has been rewritten against the real
+> signatures and now genuinely does a forward/backward and a reconstruct. Run it after
+> any change to the training path:
+>
+> ```bash
+> cd machine_learning/diagnostics/tests && ../../../.venv/bin/python test_final.py
+> ```
 
 ### The GPU QoS shapes how work is submitted
 
@@ -873,11 +996,15 @@ in this file:
   runs have the *largest* relative boundary value — the opposite of the "exact for
   irrotational" claim. Worth testing as an experiment, with a few-pixel ramp rather than
   a hard zero; not the free constraint it was billed as.
-- **`r_sp` as an input channel still needs the Poisson numbers re-derived.** They were
-  measured against the old broken reference, so "The Poisson structure" below is
-  provisional. `diagnostics/poisson_check.py` is the script; re-running it on
-  `dataset_spdpconv` is half a day and needs no solver change (on irrotational runs
-  `r = ∇²ψ_sp` needs no `zet`).
+- ~~**`r_sp` as an input channel still needs the Poisson numbers re-derived.**~~ **Done
+  2026-07-29 late, and it is now the most promising thread in the project.** On
+  `dataset_spdpconv` the explicit Poisson solve reproduces the correction to **1e-4 at
+  every grid** (was 3.70 at 1024²), against **0.821** for the trained ResNet. See "The
+  Poisson structure" below for the table and the caveat. **The gating experiment is the
+  `zet` dump**, because the identity is only closed on the 6 irrotational pairs; for
+  Re ≥ 0 the unmeasured `(ζ_dp − ζ_sp)` term decides whether this generalises. That is a
+  ~4-edit solver change plus one sweep, and it now outranks every model-side item on
+  this list.
 - **Sweep rebalancing** (denser Re, adding 2048²) — 2048² needs `NUMITER` ≈ 2e7 and
   `-windowsize 160000`. Note the resume guard in `scripts/submit_archer2.slurm` now
   needs `RESUME=1`, which is how a >12 h sweep fits in the walltime.
@@ -1060,6 +1187,27 @@ the per-grid σ it must beat is 0.24–0.70 in log₁₀ against a budget of 0.3
    (corr −0.12). The two branches are the DP runs that reached ~800k–1100k iterations
    versus those that stopped at ~300k–400k. See the top of this file.
 
+   **What is there instead, measured on `dataset_spdpconv` (2026-07-29 late).** At 1024²
+   the residual is a smooth, single-peaked function of Re:
+
+   ```
+   Re     0.00  0.25  0.50  0.75  1.00  1.25  1.50  1.75  2.00
+   rel/1e-4  3.6   4.1   6.5   9.7  14.4  16.1  13.9  11.3   8.7
+   Re     2.25  2.50  2.75  3.00  3.25  3.50  3.70   |  -1 (irrot)
+   rel/1e-4  6.9   5.7   4.9   4.4   4.2   4.1   4.0   |  28.3
+   ```
+
+   Total spread **4.5×** across Re (against ~250× before), monotone up to a peak at
+   Re = 1.25 and monotone down after it, with the irrotational sentinel sitting apart as
+   it should. At 512² the "1.7-decade jump between Re = 0.25 and 0.5" is likewise gone
+   (2.566e-4 → 2.591e-4, a 1 % step).
+
+   This is the best news in the dataset for the amplitude head: it has to represent a
+   smooth unimodal curve in Re, which two conditioning planes can express, rather than a
+   near-discontinuity that no smooth function of (Re, scale) could. It is also a real
+   physical result to report — single precision stalls worst at *intermediate* Re, and
+   the peak is resolved rather than being an artefact of where a solver stopped.
+
    The transferable part: a bimodal distribution in a target variable is a claim about
    the *data-generating process*, and the reference side of a paired dataset is part of
    that process. Check both sides before attributing structure to the physics.
@@ -1165,17 +1313,21 @@ See "Next steps".
 - **Sweep rebalancing** — denser Re at large scales, and adding 2048². Deliberately
   deferred so the convergence fixes land as single variables. 2048² needs `NUMITER`
   ~1.5e7 and `-windowsize 160000`.
-- **`zet` dump.** Rejected for the physics loss and that still stands, but it has a much
-  better justification now: DP convergence can only be *verified* directly on the
-  irrotational runs, because `∇²ψ = 0` needs no vorticity. For Re ≥ 0 — 16 of 17 Reynolds
-  values — confirming the reference is converged requires `zet`. Same ~4 edits;
-  `writerawfieldfiles` is already field-agnostic, and `scripts/dataset.py:113` globs
-  `psi_*.dat` so nothing downstream breaks.
-- **`r_sp` as an input channel.** The Poisson framing is verified (see the top), so the
-  residual is the source term of the equation whose solution is the target. Worth trying
-  once the baseline exists — but its accuracy was itself measured against the old
-  reference and needs re-deriving, and an *explicit* Poisson solve is not viable at large
-  grids, since inverting a discrete Laplacian amplifies low-frequency error by ~(N/π)².
+- **`zet` dump — now the top of this list, not the bottom.** Rejected for the physics
+  *loss* and that still stands. Two independent reasons to do it anyway, the second new:
+  (a) DP convergence can only be *verified* directly on the irrotational runs, because
+  `∇²ψ = 0` needs no vorticity, so for Re ≥ 0 — 16 of 17 Reynolds values — confirming the
+  reference is converged requires `zet`; (b) **it is the only thing standing between the
+  Poisson result and the whole dataset.** `∇²c = (ζ_dp − ζ_sp) − r_sp` closes exactly on
+  the 6 irrotational pairs and there an explicit solve beats the ResNet by 4 orders of
+  magnitude; whether that survives to Re ≥ 0 is precisely the size of the term the dump
+  would supply. Same ~4 edits; `writerawfieldfiles` is already field-agnostic, and
+  `scripts/dataset.py:113` globs `psi_*.dat` so nothing downstream breaks.
+- **`r_sp` as an input channel.** Verified on `dataset_spdpconv`: the residual is the
+  source term of the equation whose solution is the target, and inverting it reproduces
+  the target to 1e-4. The `(N/π)²` amplification objection recorded here previously does
+  not apply — `r_sp` is computed from ψ_sp, not estimated, so there is no low-frequency
+  error to amplify. Cheap to try on the irrotational subset without any solver change.
 - **Reconcile `F-SER` with `F-MPI`.** Only the MPI solver gained `-windowsize`; the two
   are now out of step on that flag.
 
@@ -1226,6 +1378,20 @@ All four are fixed in `819ef44` and the previous commit. Three defences are now 
 
 numpy 2.3.5 / pandas 2.3.3 on both. Adjust any `cd` in this file accordingly — the
 rsync command below is written for Machine A.
+
+- **The diagnostics used to run on Machine B only** — every script in
+  `machine_learning/diagnostics/` opened with
+  `sys.path.insert(0, "/home/smikoyan/summer_internship/machine_learning")`, plus dataset
+  paths under `~/cfd_data` and a `~/.cache/claude_scratch` entry that no longer exists.
+  On Machine A they all failed at import, so the directory whose entire purpose is "the
+  evidence is in the repo" could not produce evidence there. **Fixed 2026-07-29 (late):**
+  `diagnostics/_paths.py` derives everything from `__file__`, and the sweep follows
+  `CFD_DATASET`, defaulting per script to the one it originally ran on. So
+  `../../.venv/bin/python poisson_check.py` reproduces the recorded number and
+  `CFD_DATASET=dataset_spdpconv ../../.venv/bin/python poisson_check.py` re-derives it on
+  the current data. `tests/test_deps.py` was worse than broken: its stub packages lived in
+  that vanished scratch directory, so it kept passing while importing the *real* pandas,
+  i.e. reporting the opposite of what it printed. It now builds the shims itself.
 
 - **`data/` is a symlink whose target sits outside the repo, on both machines.**
   **Windows cannot follow it** — the path reports "does not exist" (Machine B) or an

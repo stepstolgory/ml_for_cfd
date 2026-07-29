@@ -22,11 +22,10 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, "/home/smikoyan/summer_internship/machine_learning")
-
+import _paths  # noqa: F401  -- repo-relative sys.path, CFD_DATASET override
 import config
 
-config.set_dataset("dataset_converged")
+_paths.use_dataset("dataset_converged")
 
 from create_cfd_dataset import pick_held_out_re, split_pairs  # noqa: E402
 from data import pairs_from_index  # noqa: E402

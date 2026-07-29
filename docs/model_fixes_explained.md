@@ -792,23 +792,54 @@ smooth, and learnable" is a genuine statement about when ML-based precision corr
 can work at all. The ablation that demonstrates it quantitatively — train with the small
 grids included — is cheap now that `--min-side` is a flag, and is still outstanding.
 
-**The error is bimodal in Reynolds number at fine grids.** At 1024², Re = −1 and
-Re ≥ 3.0 sit at ‖res‖/‖ψ‖ ≈ 1e-3 while Re = 0–2.75 sit at 1e-2–8.7e-2 — nearly two
-decades apart on the same grid. At 512² the amplitude jumps 1.7 decades between Re = 0.25
-and 0.5 and back again by Re = 1.25. This is not noise: it says single precision stalls
-for *mid*-Re flows and converges acceptably at the extremes, which is a physics result
-about where reduced precision is actually dangerous.
+~~**The error is bimodal in Reynolds number at fine grids.**~~ **RETRACTED — this was the
+DP reference, not the flow.** The paragraph as originally written read:
 
-It also has a modelling consequence worth stating plainly. The model cannot fit that
-amplitude even on **training** samples it has memorised access to (512² at Re = 0.5/0.75/1.0
-gives log₁₀ amplitude errors of +0.90/+0.80/+0.83). So (Re, scale) does not *determine*
-the answer — no smooth function of the conditioning inputs can express a near-discontinuity
-— and this, not capacity, is the argument for adding the solver's convergence state as an
-input (Route A in `HANDOFF.md`).
+> At 1024², Re = −1 and Re ≥ 3.0 sit at ‖res‖/‖ψ‖ ≈ 1e-3 while Re = 0–2.75 sit at
+> 1e-2–8.7e-2 — nearly two decades apart on the same grid. At 512² the amplitude jumps
+> 1.7 decades between Re = 0.25 and 0.5 and back again by Re = 1.25. This is not noise:
+> it says single precision stalls for *mid*-Re flows and converges acceptably at the
+> extremes, which is a physics result about where reduced precision is actually dangerous.
+
+The measurement was correct and the object being measured was not the flow. The split
+tracked **DP iteration count** (corr −0.84) rather than anything about single precision
+(corr −0.12): the two "branches" were the reference runs that reached ~800k–1100k
+iterations and those that stopped at ~300k–400k. Re-measured on `dataset_spdpconv`, with
+both solvers converged, the same quantity at 1024² is:
+
+```
+Re        0.00  0.25  0.50  0.75  1.00  1.25  1.50  1.75  2.00
+rel/1e-4   3.6   4.1   6.5   9.7  14.4  16.1  13.9  11.3   8.7
+Re        2.25  2.50  2.75  3.00  3.25  3.50  3.70   |  -1 (irrotational)
+rel/1e-4   6.9   5.7   4.9   4.4   4.2   4.1   4.0   |  28.3
+```
+
+Smooth, single-peaked, total spread **4.5×** instead of ~250×. The 512² "1.7-decade jump"
+is a 1 % step. **What survives is the direction, not the magnitude**: single precision
+does stall worst at intermediate Re, peaking around Re = 1.25, and that is still a real
+statement about where reduced precision costs you. What does not survive is the
+near-discontinuity.
+
+**The modelling consequence drawn from it was also wrong, and instructively so.** The
+original argument ran: the model cannot fit the amplitude even on **training** samples
+(512² at Re = 0.5/0.75/1.0 gives log₁₀ errors of +0.90/+0.80/+0.83), therefore (Re, scale)
+does not *determine* the answer, therefore the solver's convergence state must be added as
+an input (Route A). Every step of that is sound except the conclusion. The inputs did not
+determine the target — because the target partly encoded **where the reference stopped**,
+which nothing computable from ψ_sp could ever reveal. Route A supplies convergence
+information about the *input* run, which is the wrong side of the pair. The real fix was
+in the solver's stopping rule, and once it landed the amplitude became the smooth curve
+above.
 
 > **Rule:** When a model fails on data it has already seen, stop reaching for capacity or
 > regularisation. Either the inputs do not determine the target, or the target is noise.
 > Both are statements about the *dataset*, and both are findings.
+
+> **Rule, learned the hard way here:** "the inputs do not determine the target" has two
+> very different cures — add an input, or fix the data-generating process — and the
+> diagnosis above cannot tell them apart on its own. Ask *which object* the unexplained
+> variance belongs to before deciding. It belonged to the reference solver, and a year of
+> feature engineering on the input side would not have touched it.
 
 **A negative result that saves someone else the work.** A physics-informed loss term was
 tested on the subset where the governing equation holds *exactly* (irrotational, Re = −1,

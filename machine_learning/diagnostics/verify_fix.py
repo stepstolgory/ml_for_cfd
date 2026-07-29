@@ -13,19 +13,22 @@ inverting it gives psi - psi_true directly.
 The number that matters is ||psi_dp - psi_true|| measured against ||psi_dp - psi_sp||,
 the gap the model is trained on. dataset_converged's ratio at 256^2 is 0.05, rising to
 0.49 at 512^2 and 3.70 at 1024^2.
+
+NOT RE-RUNNABLE AS-IS. The two fields below live in a scratch directory that is not in
+the repo and no longer exists, so this raises FileNotFoundError. Regenerate them with
+the two solver invocations recorded in PAIRS, or point PAIRS at an equivalent pair. The
+finding it recorded is superseded anyway: dp_quality.py now measures the same ratio on
+the finished dataset_spdpconv and gets 5.8e-05 at 1024^2.
 """
 
 import sys
 
 import numpy as np
 
-sys.path.insert(0, "/home/smikoyan/summer_internship/machine_learning")
-sys.path.insert(0, "/home/smikoyan/.cache/claude_scratch")
-sys.path.insert(0, "/home/smikoyan/summer_internship/scripts")
-
+import _paths  # noqa: F401  -- repo-relative sys.path, CFD_DATASET override
 import config
 
-config.set_dataset("dataset_converged")
+_paths.use_dataset("dataset_converged")
 
 from data import pairs_from_index  # noqa: E402
 from plotter import load_psi  # noqa: E402

@@ -27,7 +27,13 @@ RESULTS_DIR = os.path.join(PROJECT_ROOT, "results")
 # while this file said dataset_5e6, and nothing in the job script or the log recorded
 # the difference -- so the run could not be reproduced from its own output. Pick the
 # sweep with CFD_DATASET (or set_dataset() from a --dataset flag) and log the result.
-DEFAULT_DATASET = "dataset_converged"
+#
+# Kept current deliberately. This sat at "dataset_converged" for a day after that sweep
+# was retired for an unconverged DP reference, which is the same shape of trap as the
+# incident described above -- anything reaching config without passing --dataset (a bare
+# `python data.py` cache warm, a diagnostic, a notebook) would have silently used a
+# sweep whose absolute numbers are not quotable. Move this whenever the sweep moves.
+DEFAULT_DATASET = "dataset_spdpconv"
 DATASET_NAME = os.environ.get("CFD_DATASET", DEFAULT_DATASET)
 DATASET_DIR = os.path.join(DATA_DIR, "datasets", DATASET_NAME)
 INDEX_CSV = os.path.join(DATASET_DIR, "dataset_index.csv")

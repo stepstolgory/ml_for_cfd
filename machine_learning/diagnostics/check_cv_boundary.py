@@ -8,13 +8,12 @@
 
 import sys
 
-sys.path.insert(0, "/home/smikoyan/summer_internship/scripts")
-sys.path.insert(0, "/home/smikoyan/summer_internship/machine_learning")
 
 import numpy as np
 
+import _paths  # noqa: F401  -- repo-relative sys.path, CFD_DATASET override
 import config
-config.set_dataset("dataset_spdpconv")
+_paths.use_dataset("dataset_spdpconv")
 
 from data import pairs_from_index
 from create_cfd_dataset import cv_folds_re, pick_held_out_re, split_pairs

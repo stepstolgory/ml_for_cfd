@@ -10,13 +10,16 @@ import os
 import sys
 import time
 
-sys.path.insert(0, "/home/smikoyan/summer_internship/scripts")
+# Repo-relative: this file is <repo>/machine_learning/diagnostics/tests/.
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))))
+sys.path.insert(0, os.path.join(REPO, "scripts"))
 
 import numpy as np
 import pandas as pd
 from plotter import load_psi
 
-DATA = "/home/smikoyan/cfd_data/datasets/dataset_spdpconv"
+DATA = os.path.join(REPO, "data/datasets", os.environ.get("CFD_DATASET", "dataset_spdpconv"))
 
 
 def truth(path):

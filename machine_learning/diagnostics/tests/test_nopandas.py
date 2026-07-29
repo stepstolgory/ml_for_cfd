@@ -14,11 +14,14 @@ import os
 import sys
 import time
 
-sys.path.insert(0, "/home/smikoyan/summer_internship/scripts")
+# Repo-relative: this file is <repo>/machine_learning/diagnostics/tests/.
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))))
+sys.path.insert(0, os.path.join(REPO, "scripts"))
 
 import numpy as np
 
-DATA = "/home/smikoyan/cfd_data/datasets/dataset_spdpconv"
+DATA = os.path.join(REPO, "data/datasets", os.environ.get("CFD_DATASET", "dataset_spdpconv"))
 
 
 # ---------------------------------------------------------------- old implementation
@@ -125,8 +128,8 @@ def check_imports():
             del sys.modules[mod]
 
     sys.meta_path.insert(0, BlockPandas())
-    sys.path.insert(0, "/home/smikoyan/summer_internship/machine_learning")
-    os.chdir("/home/smikoyan/summer_internship/machine_learning")
+    sys.path.insert(0, os.path.join(REPO, "machine_learning"))
+    os.chdir(os.path.join(REPO, "machine_learning"))
 
     ok = True
     for name in ("plotter", "ml_plotter", "data", "create_cfd_dataset",

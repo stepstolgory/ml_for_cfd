@@ -1,7 +1,9 @@
 import collections
 import csv
 
-path = "/home/smikoyan/cfd_data/datasets/dataset_converged/dataset_index.csv"
+import _paths  # noqa: F401  -- repo-relative sys.path, CFD_DATASET override
+
+path = str(_paths.dataset_dir("dataset_converged") / "dataset_index.csv")
 lines = [l.split("#", 1)[0] for l in open(path)]
 rows = list(csv.DictReader([l for l in lines if l.strip()]))
 

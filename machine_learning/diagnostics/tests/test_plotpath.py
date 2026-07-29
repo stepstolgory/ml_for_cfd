@@ -12,12 +12,15 @@ import tempfile
 import matplotlib
 matplotlib.use("Agg")
 
-sys.path.insert(0, "/home/smikoyan/summer_internship/scripts")
+# Repo-relative: this file is <repo>/machine_learning/diagnostics/tests/.
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))))
+sys.path.insert(0, os.path.join(REPO, "scripts"))
 
 import numpy as np
 import plotter
 
-PSI = "/home/smikoyan/cfd_data/datasets/dataset_spdpconv/re_2/double/psi_56.dat"
+PSI = os.path.join(REPO, "data/datasets", os.environ.get("CFD_DATASET", "dataset_spdpconv"), "re_2/double/psi_56.dat")
 out = tempfile.mkdtemp(prefix="plotpath_")
 
 print("save_velocity (lazy pd.DataFrame) ...", end=" ")

@@ -29,25 +29,37 @@ cd machine_learning/diagnostics
 ../../.venv/bin/python poisson_check.py
 ```
 
+Each script defaults to the sweep it was **originally** run on, so a bare run reproduces
+the number in the table below. To re-derive it on a newer sweep, set `CFD_DATASET`:
+
+```
+CFD_DATASET=dataset_spdpconv ../../.venv/bin/python poisson_check.py
+```
+
+Paths come from `_paths.py`, which derives them from its own location. Until 2026-07-29
+they were hardcoded to `/home/smikoyan/summer_internship/...`, so every script here ran
+on exactly one of the two machines — which defeats the point of the directory. If you add
+a script, `import _paths` and use `_paths.use_dataset("...")` rather than an absolute path.
+
 ## What each one measured
 
 | Script | Dataset | What it found | Still stands? |
 |---|---|---|---|
-| `dp_quality.py` | converged | The DP reference is not converged: at 1024² it sits **3.70×** further from truth than the SP→DP gap it defines. This is the finding that invalidated `dataset_converged`. | Yes — and it is why that sweep is retired |
-| `verify_fix.py` | dpconv | Confirmed the DP repair (point mode, 1e-11) landed | Yes |
+| `dp_quality.py` | converged → **spdpconv** | The DP reference is not converged: at 1024² it sits **3.70×** further from truth than the SP→DP gap it defines. This is the finding that invalidated `dataset_converged`. **Re-run on `spdpconv` 2026-07-29: ratio 5.8e-05**, a 64 000× improvement, and `‖ψ_sp − ψ_true‖ = 198.35` against `‖c‖ = 198.34` — the target is now the whole SP error. | Yes, both readings |
+| `verify_fix.py` | dpconv | Confirmed the DP repair (point mode, 1e-11) landed | Finding yes, **script not re-runnable** — its two solver outputs were left in `/tmp` and are gone. `dp_quality.py` measures the same ratio on the finished dataset |
 | `bimodal_cause.py` | converged | The amplitude "bimodality" was an artefact of where DP stopped: corr **−0.84** with DP iteration count against **−0.12** with SP. Killed the case for a separate amplitude model. | Yes |
-| `amp_bound.py` | converged | Oracle bound with perfect shape and amplitude from grid size alone: **2.208**, later **0.642** after the fix | Superseded — re-run on `spdpconv` |
+| `amp_bound.py` | converged → **spdpconv** | Oracle bound with perfect shape and amplitude from grid size alone: **2.208**, later **0.642** after the fix | Yes — re-run on `spdpconv` 2026-07-29 and **0.642 reproduced**. Per-grid σ 0.240/0.285/0.298/0.255/0.262, all inside the log₁₀(2) budget. Note 256² is the worst grid (oracle 0.932, widest σ), which is the same anomaly the checkpoint decomposition keeps finding |
 | `single_error_check.py` | converged | `single_error` / `single_iters` as input features: R² **+0.073**, collapsing to **+0.001** once the stopping bug was fixed. The signal was the bug. | Yes — feature idea is settled, do not revisit |
-| `poisson_check.py` | converged | `∇²c = (ζ_dp − ζ_sp) − r_sp`: exact (0.0000) at 32²/64², 0.0003 at 128², degrading to **3.70** at 1024² | **Measured against the broken reference.** The degradation *was* the missing term. Re-deriving on `spdpconv` is task W2.2 and is NOT done |
-| `poisson_why.py` | converged | Why that relation degrades with grid size | Same caveat |
+| `poisson_check.py` | converged → **spdpconv** | `∇²c = (ζ_dp − ζ_sp) − r_sp`: exact (0.0000) at 32²/64², 0.0003 at 128², degrading to **3.70** at 1024² | **W2.2 DONE 2026-07-29.** The degradation was entirely the broken reference: on `spdpconv` the explicit solve scores **1e-4 at every grid**, against 0.821 for the trained ResNet. Retracts the "explicit Poisson solve is not viable" verdict. Closes only on the 6 irrotational pairs — the `zet` dump is what extends it to Re ≥ 0 |
+| `poisson_why.py` | converged → **spdpconv** | Why that relation degrades with grid size | The premise is void on `spdpconv` — it no longer degrades. Still useful for its low-pass table: at 1024² keeping **2 %** of the modes still scores 0.0012, so the source is not noise-limited |
 | `border.py` | converged | Boundary artefact: prediction error carries steps at **1, 8, 16, 32, 64 px** from the edge, **4.5×** the median gradient, absent from the target — one per dilated layer. Motivated `padding_mode=replicate`. | Yes |
 | `blocking.py` | converged | Block artefacts measured directly via mean \|first difference\|. Replaced an earlier wrong claim based on `high_freq_fraction`, which measures energy above half-Nyquist while the blocks sit at k≈0.03. | Yes — and note the retraction |
 | `gridding.py` | converged | Grid-scale artefact structure | Yes |
 | `decompose.py` | converged | First version of the shape-vs-amplitude oracle split; now superseded by `analyse_checkpoint.py` in the parent directory | Superseded |
-| `sweep_cost.py` | spdpconv | Projected 2048² cost: DP **1.31 h/run** median, up to **1.29e7** iterations — above the `NUMITER=8e6` cap then in the sweep script | Yes — this is why the 2048² plan sets 2e7 |
+| `sweep_cost.py` | converged (see note) | Projected 2048² cost: DP **1.31 h/run** median, up to **1.29e7** iterations — above the `NUMITER=8e6` cap then in the sweep script | Conclusion stands, **but the committed script does not produce it**: it defaults to `dataset_converged` and prints only sweep totals, with no 2048² extrapolation step. The projection was done outside the file and never committed. Re-derive before quoting: on `spdpconv` the sweep costs 2.16 h against 0.88 h, with 1024² alone at 1.84 h |
 | `vinfill.py` | — | Confirmed `v_infill` had drifted between the repo and ARCHER2 | Yes |
 | `check_cv_boundary.py` | spdpconv | (a) the 5 CV folds and their held-out Re; (b) **the correction does NOT vanish on the boundary** — 7–9% of interior magnitude at 64², falling to 0.04% at 1024². Disproved a claim in the plan that `c = 0` on `∂Ω` exactly. | Yes — and it downgraded the W2.1 boundary mask from "free constraint" to "worth testing" |
-| `diagnose.py` | spdpconv | (a) `np.loadtxt` matches CPython `float()` where `pd.read_csv(engine="python")` does not; (b) `torch._dynamo` probes for pandas via `find_spec`, which is why a naive absence stub is not a faithful test | Yes |
+| `diagnose.py` | spdpconv | (a) `np.loadtxt` matches CPython `float()` where `pd.read_csv(engine="python")` does not; (b) `torch._dynamo` probes for pandas via `find_spec`, which is why a naive absence stub is not a faithful test | Findings yes. **Segfaults on Machine A** (torch 2.13): its `BlockPandas` meta-path finder trips `SystemError: bad call flags` inside `import torch`, and the process dies. That is a torch-version interaction with the deliberate import sabotage, not a result — run it on Machine B (torch 2.12) or use `tests/test_final.py`, which sabotages via `sys.path` shims instead and works on both |
 
 ## tests/
 
@@ -59,8 +71,8 @@ messages can be rechecked.
 | `test_nopandas.py` | The numpy `load_psi` matches the pandas one, and the training path imports with pandas blocked |
 | `test_parity.py` | Parser parity against CPython `float()`: new **50/50**, old pandas **23/50**, and 4.4× faster |
 | `test_plotpath.py` | The pandas-using plot path (`load_table`, `save_velocity`, `plot_velocity_table`, `plot_diff_table`) is unchanged by the lazy-import move |
-| `test_final.py` | `cfd_resnet.py` and `analyse_checkpoint.py` run end to end with pandas **and** torchvision replaced by stubs that raise `ImportError` |
-| `test_deps.py` | Which external packages each entry point actually loads — the evidence for "matplotlib is the only extra" |
+| `test_final.py` | `cfd_resnet.py` and `analyse_checkpoint.py` run end to end with pandas **and** torchvision replaced by stubs that raise `ImportError`. **Only the import half was real until 2026-07-29:** the end-to-end half was written against an API that does not exist (`sample["image"]`, `split_pairs(pairs, held)`, `build_loader(pairs, batch_size=…)`, `make_target(batch["res"])`, `batch["sp"]`), so it raised `KeyError` immediately after printing the seven `import … OK` lines — and a reader stopping at those would conclude the whole thing passed. Rewritten against the real signatures; it now does a genuine forward/backward and reconstruct |
+| `test_deps.py` | Which external packages each entry point actually loads — the evidence for "matplotlib is the only extra". **Was silently vacuous until 2026-07-29:** its stub packages were pointed at `~/.cache/claude_scratch/brokenlibs`, which is not in the repo and no longer exists, so the run imported the *real* pandas while printing "pandas and torchvision are stubbed to raise ImportError". It builds the shims itself now |
 | `test_guard.sh` | The `RESUME=1` guard in `scripts/submit_archer2.slurm`, all four branches |
 | `test_fold.sh` | `SLURM_ARRAY_TASK_ID` beats an exported `FOLD`, and task 0 does not fall through the `:-` default |
 | `test_cvloop.sh` | The fold loop in `correction_cv_gpu.slurm`: all folds fitting, running out of walltime, resuming from `FOLD_START`, and a crashed fold not poisoning the timing estimate |

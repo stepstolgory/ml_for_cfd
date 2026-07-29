@@ -15,8 +15,7 @@ import sys
 import numpy as np
 import torch
 
-sys.path.insert(0, "/home/smikoyan/summer_internship/machine_learning")
-
+import _paths  # noqa: F401  -- repo-relative sys.path, CFD_DATASET override
 import config
 
 CKPT = sys.argv[1]

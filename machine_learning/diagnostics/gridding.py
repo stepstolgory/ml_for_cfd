@@ -17,12 +17,11 @@ import sys
 import numpy as np
 import torch
 
-sys.path.insert(0, "/home/smikoyan/summer_internship/machine_learning")
-
+import _paths  # noqa: F401  -- repo-relative sys.path, CFD_DATASET override
 import config
 
 CKPT = sys.argv[1] if len(sys.argv) > 1 else (
-    "/home/smikoyan/summer_internship/machine_learning/logs/best.pt"
+    str(_paths.ML_DIR / "logs/best.pt")
 )
 ck = torch.load(CKPT, map_location="cpu", weights_only=False)
 print(f"checkpoint: {CKPT} (epoch {ck['epoch']})")

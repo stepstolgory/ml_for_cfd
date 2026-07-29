@@ -12,6 +12,10 @@ import sys
 import textwrap
 import tempfile
 
+# Repo-relative: this file is <repo>/machine_learning/diagnostics/tests/.
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))))
+
 FAKE = tempfile.mkdtemp(prefix="brokenlibs_")
 
 for name, msg in (
@@ -27,9 +31,9 @@ for name, msg in (
 
 # Prepended, so these shadow the real installs.
 sys.path.insert(0, FAKE)
-sys.path.insert(1, "/home/smikoyan/summer_internship/scripts")
-sys.path.insert(2, "/home/smikoyan/summer_internship/machine_learning")
-os.chdir("/home/smikoyan/summer_internship/machine_learning")
+sys.path.insert(1, os.path.join(REPO, "scripts"))
+sys.path.insert(2, os.path.join(REPO, "machine_learning"))
+os.chdir(os.path.join(REPO, "machine_learning"))
 
 print("=" * 70)
 print("Training path with pandas + torchvision both raising ImportError")
@@ -60,15 +64,18 @@ print("=" * 70)
 print("End-to-end: build the dataset, run a training step, reconstruct a field")
 print("=" * 70)
 
+import argparse
+
 import numpy as np
 import torch
 
 import config
-config.set_dataset("dataset_spdpconv")
+config.set_dataset(os.environ.get("CFD_DATASET", "dataset_spdpconv"))
 
 from data import pairs_from_index
 from create_cfd_dataset import create_dataset, identity, split_pairs, pick_held_out_re
-from cfd_resnet import CorrectionResNet, build_loader, make_input, make_target, reconstruct
+from cfd_resnet import (CorrectionResNet, build_loader, derive_params, make_input,
+                        make_target, reconstruct)
 
 pairs = [p for p in pairs_from_index() if p.both_converged and min(p.grid_nx, p.grid_ny) >= 64]
 print(f"  pairs (min_side 64):        {len(pairs)}")
@@ -76,33 +83,70 @@ print(f"  pairs (min_side 64):        {len(pairs)}")
 # Compose is the bit that used to come from torchvision -- exercise it for real.
 ds = create_dataset(identity, dim=None, pairs=pairs[:4])
 sample = ds[0]
-print(f"  Compose -> ToTensor gives:  {type(sample['image']).__name__} "
-      f"{tuple(sample['image'].shape)}, params {tuple(sample['run_params'].shape)}")
-assert torch.is_tensor(sample["image"]), "Compose did not run ToTensor"
+# CFDCorrectionDataset returns image_sp / image_dp / residual, not "image" -- the
+# latter is CFDClassifierDataset's key, and using it here made this test abort with a
+# KeyError partway through, AFTER the import checks printed OK. So the import guard
+# (the part the GPU jobs depend on) was passing while the end-to-end half never ran.
+print(f"  Compose -> ToTensor gives:  {type(sample['image_sp']).__name__} "
+      f"{tuple(sample['image_sp'].shape)}, params {tuple(sample['run_params'].shape)}")
+for _k in ("image_sp", "image_dp", "residual"):
+    assert torch.is_tensor(sample[_k]), f"Compose did not run ToTensor on {_k}"
 
 held = pick_held_out_re(pairs, 4)
-tr, va = split_pairs(pairs, held)
+tr, va = split_pairs(pairs, held_out_re=held)
 print(f"  split:                      {len(tr)} train / {len(va)} val (held-out Re {held})")
 
-loader = build_loader(tr[:6], batch_size=1, shuffle=False, num_workers=0)
-model = CorrectionResNet(width=8, depth=2, padding_mode="replicate")
+# build_loader takes the parsed args namespace, so mirror the defaults the trainer
+# uses rather than inventing a second set of keyword arguments here.
+args = argparse.Namespace(
+    size_mode="fcn", batch_size=2, num_workers=0, seed=42,
+    use_velocity=True, use_coords=True, use_params=True,
+)
+loader = build_loader(tr[:6], args, shuffle=False)
+
+device, dtype = torch.device("cpu"), torch.float32
+
+# rp_stats and amp_stats are fitted on TRAIN pairs in main(); same construction here.
+rp_train = derive_params(
+    np.array([p.re for p in tr[:6]], dtype=np.float64),
+    np.array([p.scale for p in tr[:6]], dtype=np.float64),
+)
+rp_stats = (
+    torch.tensor(rp_train.mean(0), device=device, dtype=dtype),
+    torch.tensor(rp_train.std(0) + 1e-8, device=device, dtype=dtype),
+)
+amps = []
+for p in tr[:6]:
+    sp_a, _dp_a, res_a = p.load()
+    amps.append(np.log10(np.sqrt((res_a**2).mean()) / np.sqrt((sp_a**2).mean())))
+amp_stats = (
+    torch.tensor(float(np.mean(amps)), device=device, dtype=torch.float64),
+    torch.tensor(float(np.std(amps) + 1e-8), device=device, dtype=torch.float64),
+)
+
+cfg = argparse.Namespace(use_velocity=True, use_coords=True, use_params=True)
+in_channels = 1 + 2 + 2 + 3
+model = CorrectionResNet(in_channels=in_channels, width=8,
+                         dilations=(1, 2), padding_mode="replicate").to(dtype)
 opt = torch.optim.Adam(model.parameters(), lr=1e-4)
 
 batch = next(iter(loader))
-sp = batch["sp"]
-x = make_input(sp)
-tgt, amp = make_target(batch["res"])
-pred_shape, pred_logamp = model(x, batch["params"])
-loss = torch.nn.functional.mse_loss(pred_shape, tgt)
+x = make_input(batch, device, dtype, cfg, rp_stats)
+tgt, amp, rms_sp = make_target(batch, device, dtype, amp_stats)
+pred_shape, pred_logamp = model(x)
+loss = (torch.nn.functional.mse_loss(pred_shape, tgt)
+        + torch.nn.functional.mse_loss(pred_logamp, amp))
 loss.backward()
 opt.step()
-print(f"  forward/backward on {tuple(sp.shape)}: loss {loss.item():.4f}")
+print(f"  forward/backward on {tuple(x.shape)}: loss {loss.item():.4f}")
 
 with torch.no_grad():
-    rec = reconstruct(sp, pred_shape, pred_logamp, shrink=1.0)
-num = torch.linalg.vector_norm(rec - (sp + batch["res"]))
-den = torch.linalg.vector_norm(batch["res"])
-print(f"  reconstruct -> improvement: {(num / den).item():.4f} (untrained, ~1 expected)")
+    res_hat = reconstruct(pred_shape, pred_logamp, rms_sp, amp_stats, shrink=1.0)
+res_true = batch["residual"].to(device=device)
+num = torch.linalg.vector_norm((res_hat - res_true).reshape(res_hat.shape[0], -1), dim=1)
+den = torch.linalg.vector_norm(res_true.reshape(res_true.shape[0], -1), dim=1)
+print(f"  reconstruct -> improvement: {(num / den).mean().item():.4f} "
+      f"(untrained, >=1 expected)")
 
 print()
 print("=" * 70)
