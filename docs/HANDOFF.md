@@ -1398,12 +1398,22 @@ rsync command below is written for Machine A.
   I/O error (Machine A) even though it is fine inside WSL. Anything touching `data/`
   must run inside WSL. A naive recursive `grep` from Windows will hang or silently skip
   it rather than erroring, which is worse.
-- **`F-MPI` does not build with local gfortran, on either machine.**
-  `cfdio_mpi.f90:16` is 132+ characters and `-Werror=line-truncation` makes it fatal;
-  ARCHER2's Cray `ftn` accepts it. To build locally for a test, pass
-  `make -C F-MPI FFLAGS="-g -ffree-line-length-none"`. This is worth fixing properly —
-  it means the solver cannot be build-tested locally, which is part of why four
-  parameters drifted between the repo and the ARCHER2 build unnoticed.
+- ~~**`F-MPI` does not build with local gfortran, on either machine.**~~ **FIXED
+  2026-07-29 (late).** `make -C F-MPI` now works in WSL, and the built solver runs:
+
+  ```bash
+  cd ~/projects/ml_in_cfd && make -C F-MPI && mpirun -n 1 F-MPI/build/cfd.exe 1 2000 -r 1.0 -v 1.0 -tol 1e-8 -convmode window -windowsize 500 -outdir /tmp/fmpi_smoke
+  ```
+
+  The Makefile detects GNU Fortran and adds `-ffree-line-length-none`
+  `-fallow-argument-mismatch` only then, so the ARCHER2 CCE build is byte-identical to
+  before. Eight lines in `cfd_mpi.f90`/`cfdio_mpi.f90` run to 139–183 columns, against a
+  comment at the top of that Makefile asserting the source stayed inside the
+  132-column standard — the source was not rewrapped, because editing solver text to
+  satisfy a build flag is the wrong risk. **This matters more than it used to:** the
+  `zet` dump is now the top experiment (see "The Poisson structure"), and it is a solver
+  change that until today could not be compiled before being rsynced. Four parameters
+  drifted between repo and cluster precisely because nothing here was buildable.
 - **Calling into WSL from the Windows Bash tool** needs MSYS path conversion disabled,
   or `/home/...` gets rewritten to `C:/Program Files/Git/home/...`:
   ```bash
