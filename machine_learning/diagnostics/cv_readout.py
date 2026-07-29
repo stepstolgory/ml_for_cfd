@@ -1,0 +1,227 @@
+"""What the first cross-validation sweep actually says.
+
+    python diagnostics/cv_readout.py                       # newest CV sweep found
+    python diagnostics/cv_readout.py --job 14550702
+
+Reads runs/<job>_cv5f*/{best.json,shrink.json} and the fold's log, so every number
+here is re-derivable rather than transcribed.
+
+This exists because the single split (14545701) reported robust 0.7749 and every
+comparison in this project so far was made between numbers of that kind. The first
+question a cross-validation sweep answers is not "what is the score" but "were those
+comparisons ever resolvable".
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import math
+import os
+import re
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ML = os.path.dirname(HERE)
+GRIDS = ["64", "128", "256", "512", "1024"]
+
+# Re present in the sweep. -1 and 3.7 are always in train (irrotational sentinel and
+# the Jacobi stability limit); the folds partition the interior.
+ALL_RE = [-1.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75,
+          2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.7]
+
+# The single split this sweep is testing.
+SINGLE = dict(job="14545701", robust=0.7749, plateau=0.8470,
+              per_grid=[0.697, 0.742, 1.037, 0.462, 0.937])
+
+
+def mean(v):
+    return sum(v) / len(v)
+
+
+def sd(v):
+    if len(v) < 2:
+        return float("nan")
+    m = mean(v)
+    return math.sqrt(sum((x - m) ** 2 for x in v) / (len(v) - 1))
+
+
+def pearson(x, y):
+    mx, my = mean(x), mean(y)
+    num = sum((a - mx) * (b - my) for a, b in zip(x, y))
+    den = math.sqrt(sum((a - mx) ** 2 for a in x) * sum((b - my) ** 2 for b in y))
+    return num / den if den else float("nan")
+
+
+def load(job: str | None):
+    pattern = os.path.join(ML, "runs", f"{job or '*'}_cv*f*")
+    dirs = sorted(glob.glob(pattern))
+    if not dirs:
+        raise SystemExit(f"No CV run directories matching {pattern}")
+    if job is None:
+        job = os.path.basename(dirs[-1]).split("_")[0]
+        dirs = sorted(d for d in dirs if os.path.basename(d).startswith(job))
+
+    # train_robust and gamma live in the job log, one block per fold.
+    log = os.path.join(ML, "logs", f"cfd-cv-gpu-{job}.out")
+    trains, held = {}, {}
+    if os.path.exists(log):
+        fold = None
+        for ln in open(log, errors="replace"):
+            m = re.search(r"\[cv\] fold (\d+)/", ln)
+            if m:
+                fold = int(m.group(1))
+            m = re.search(r"holding out Re=\[([^\]]*)\]", ln)
+            if m and fold is not None:
+                held[fold] = [float(x) for x in m.group(1).split(",")]
+            m = re.search(r"train robust ([\d.]+)", ln)
+            if m and fold is not None:
+                trains[fold] = float(m.group(1))
+
+    folds = []
+    for d in dirs:
+        f = int(re.search(r"f(\d+)$", os.path.basename(d)).group(1))
+        best = json.load(open(os.path.join(d, "best.json")))
+        rec = dict(fold=f, epoch=best["epoch"], robust=best["improvement_robust"],
+                   mean=best["improvement"], dAmp=best["amp_log10"],
+                   per_grid=[best["per_grid"][g]["imp_med"] for g in GRIDS],
+                   train_robust=trains.get(f), re=held.get(f))
+        sp = os.path.join(d, "shrink.json")
+        if os.path.exists(sp):
+            s = json.load(open(sp))
+            rec["gamma"] = s["gamma"]
+            rec["damped"] = s["val_damped"]["improvement_robust"]
+        folds.append(rec)
+    return job, sorted(folds, key=lambda r: r["fold"])
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--job", default=None)
+    args = ap.parse_args(argv)
+    job, folds = load(args.job)
+
+    rob = [f["robust"] for f in folds]
+    n = len(rob)
+    m, s = mean(rob), sd(rob)
+    se = s / math.sqrt(n)
+    t95 = 2.776  # two-sided 95%, 4 dof
+    lo, hi = m - t95 * se, m + t95 * se
+
+    print(f"Cross-validation sweep {job}, {n} folds\n")
+    print("=" * 76)
+    print("1. IS THE CORRECTION HELPING AT ALL?")
+    print("=" * 76)
+    print(f"  {'fold':>5} {'held-out Re':>22} {'epoch':>6} {'robust':>8} "
+          f"{'gamma':>6} {'damped':>8} {'train':>7} {'val/train':>10}")
+    for f in folds:
+        gap = f["robust"] / f["train_robust"] if f.get("train_robust") else float("nan")
+        print(f"  {f['fold']:>5} {str(f['re'] or '?'):>22} {f['epoch']:>6} "
+              f"{f['robust']:>8.4f} {f.get('gamma', float('nan')):>6.2f} "
+              f"{f.get('damped', float('nan')):>8.4f} "
+              f"{f.get('train_robust', float('nan')):>7.4f} {gap:>10.2f}")
+
+    print(f"\n  undamped : {m:.4f} +- {s:.4f}   95% CI [{lo:.4f}, {hi:.4f}]")
+    damped = [f["damped"] for f in folds if f.get("damped") is not None]
+    if damped:
+        dm, ds = mean(damped), sd(damped)
+        print(f"  damped   : {dm:.4f} +- {ds:.4f}")
+    print(f"  folds >= 1.0 undamped: {sum(r >= 1.0 for r in rob)}/{n}"
+          + (f", damped: {sum(r >= 1.0 for r in damped)}/{n}" if damped else ""))
+    print()
+    print(f"  A correction helps only below 1.0. Undamped the mean is {m:.3f}, ABOVE it,")
+    print(f"  and the interval runs {lo:.2f} to {hi:.2f} -- from 'helps' to 'clearly harmful'.")
+    if damped:
+        print(f"  With the fitted damping it is {dm:.3f}, i.e. marginally useful at best.")
+    z = (SINGLE["robust"] - m) / s
+    print(f"\n  The single split {SINGLE['job']} reported {SINGLE['robust']:.4f}: "
+          f"{abs(z):.2f} sd {'below' if z < 0 else 'above'} this mean.")
+    print("  It was a favourable draw, not a result.")
+
+    gammas = [f["gamma"] for f in folds if f.get("gamma") is not None]
+    if gammas:
+        print(f"\n  NOTE gamma is {min(gammas):.2f}-{max(gammas):.2f} on every fold, "
+              f"never 1.0.")
+        print(f"  The single split fitted 1.00 and that was reported as 'the amplitude "
+              f"head is")
+        print("  well calibrated'. Across folds it consistently OVER-predicts and "
+              "damping helps.")
+
+    print()
+    print("=" * 76)
+    print("2. WHAT A SINGLE SPLIT COULD EVER HAVE RESOLVED")
+    print("=" * 76)
+    print(f"  Fold-to-fold sd is {s:.4f}, so the resolution limit is about {2 * s:.2f}.")
+    for label, delta in (("14519804 vs 14523085 (depth 6 vs 8)", abs(0.8022 - 0.8215)),
+                         ("14519804 vs 14519841 (mse vs both)", abs(0.8022 - 0.9000)),
+                         ("14545701 vs 14519804 (the data fix)", abs(0.7749 - 0.8022)),
+                         ("best-vs-plateau selection bias", 0.0721)):
+        print(f"    {label:<40} {delta:.4f}   "
+              f"{'RESOLVED' if delta > 2 * s else 'NOISE'}")
+
+    print()
+    print("=" * 76)
+    print("3. IS THE MODEL OVERFITTING?")
+    print("=" * 76)
+    gaps = [f["robust"] / f["train_robust"] for f in folds if f.get("train_robust")]
+    if gaps:
+        print(f"  val/train robust: {[round(g, 2) for g in gaps]}")
+        print(f"  mean {mean(gaps):.2f}, range {min(gaps):.2f}-{max(gaps):.2f}")
+        print(f"  Train robust averages {mean([f['train_robust'] for f in folds]):.3f} "
+              f"against {m:.3f} on val.")
+        print("  The model fits what it sees and does not transfer. With 70 training")
+        print("  pairs and 453k parameters that is the expected failure, and it is the")
+        print("  one the single split's 1.41 gap was already hinting at.")
+
+    print()
+    print("=" * 76)
+    print("4. THE PER-GRID STORY FROM THE SINGLE SPLIT DOES NOT SURVIVE")
+    print("=" * 76)
+    print(f"  {'grid':>6} {'single split':>13} {'CV median':>10} {'CV sd':>7} "
+          f"{'hurts in':>9}")
+    for i, g in enumerate(GRIDS):
+        col = [f["per_grid"][i] for f in folds]
+        med = sorted(col)[len(col) // 2]
+        print(f"  {g:>6} {SINGLE['per_grid'][i]:>13.3f} {med:>10.3f} {sd(col):>7.3f} "
+              f"{sum(v > 1.0 for v in col):>7}/{len(col)}")
+    print()
+    print("  Every grid fails in some folds and none fails in most. The variance is")
+    print("  global, so a grid-specific fix was never the right question.")
+
+    print()
+    print("=" * 76)
+    print("5. DOES THE HELD-OUT Re EXPLAIN WHICH FOLDS FAIL?")
+    print("=" * 76)
+    if all(f.get("re") for f in folds):
+        mre = [mean(f["re"]) for f in folds]
+        xre = [max(f["re"]) for f in folds]
+        gapw = []
+        for f in folds:
+            kept = [r for r in ALL_RE if r not in set(f["re"])]
+            gapw.append(max(min(abs(h - k) for k in kept) for h in f["re"]))
+        print(f"  corr(mean held-out Re, robust)          = {pearson(mre, rob):+.3f}")
+        print(f"  corr(max  held-out Re, robust)          = {pearson(xre, rob):+.3f}")
+        print(f"  corr(widest interpolation gap, robust)  = {pearson(gapw, rob):+.3f}")
+        print(f"    widest gap per fold: {[round(g, 2) for g in gapw]}")
+        print()
+        print("  A strong positive correlation with Re would mean the high-Re end is")
+        print("  simply harder and denser sampling there would help. A weak one means")
+        print("  the variance is not about which conditions were held out.")
+
+    print()
+    print("=" * 76)
+    print("6. THE AMPLITUDE HEAD IS NOT WHAT IS FAILING")
+    print("=" * 76)
+    damp = [f["dAmp"] for f in folds]
+    print(f"  dAmp per fold: {[round(d, 3) for d in damp]}")
+    print(f"  mean {mean(damp):.3f}, max {max(damp):.3f}, budget log10(2) = 0.301")
+    print(f"  {sum(d < 0.301 for d in damp)}/{len(damp)} folds inside budget. The "
+          "amplitude is predicted well")
+    print("  enough that it cannot be driving the failures; the instability is in the")
+    print("  shape head. (Damping still helps, which is about the ASYMMETRY of the")
+    print("  metric in amplitude error, not about dAmp being large.)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -27,10 +27,53 @@ i.e. predict the precision-induced error field.
 issue (2026-07-29) are both history; the sections below are kept for their reasoning,
 not because anything is outstanding.
 
+> ### The cross-validation result supersedes everything below (job 14550702)
+>
+> Five folds, `PADDING=zeros`, on `dataset_spdpconv`:
+>
+> ```
+> robust  1.0324 +- 0.2544   95% CI [0.717, 1.348]   3 of 5 folds >= 1.0
+> damped  0.9303 +- 0.2313                            2 of 5 folds >= 1.0
+> ```
+>
+> **The correction does not currently work.** Below 1.0 it helps; the mean is above it,
+> and the interval spans "helps" to "clearly harmful".
+>
+> **The single split's 0.7749 was a favourable draw** — 1.01 sd below the CV mean, not a
+> result. Read the whole of the baseline section below with that in mind.
+>
+> **The fold-to-fold sd of 0.254 sets a resolution limit near 0.51**, and *every*
+> comparison this project has made is far inside it: depth 6 vs 8 (0.019), mse vs both
+> (0.098), the data fix (0.027), the selection bias (0.072). All noise. This does not
+> retract the *reasons* for those changes — the DP reference really was unconverged, and
+> that was established physically, not from the metric — but no run-to-run difference
+> quoted anywhere in this file was ever measurable on one split.
+>
+> **γ was 0.75–0.90 on every fold**, never 1.0. The single split fitted 1.00 and that is
+> reported below as "the amplitude head is well calibrated". It is not: across folds it
+> consistently over-predicts, and damping helps every time.
+>
+> **The model is overfitting**, val/train robust 1.12–2.32, mean 1.64, against train
+> 0.638. 453k parameters on 70 training pairs.
+>
+> **The strongest signal, and the most actionable:** `corr(widest interpolation gap in
+> Re, robust) = +0.87`. The three folds that remove two *adjacent* Re values — leaving a
+> 0.5-wide hole — average 1.19. The two that leave every held-out Re with an immediate
+> neighbour in training (0.25 gap) average 0.79. The model interpolates between
+> neighbouring Reynolds numbers and cannot bridge 0.5. With n = 5 and the gap taking
+> only two values this is a 3-vs-2 comparison (p ≈ 0.06), and it is confounded with mean
+> held-out Re (r = −0.84) — but it is the one hypothesis that suggests a cheap test:
+> **halve the Re spacing**. Full analysis: `machine_learning/diagnostics/cv_readout.py`.
+>
+> **Cost is no longer a constraint.** All five folds ran in **53 minutes** on one GPU
+> (~10 min/fold, ~9.6 s/epoch against 185 s/epoch on CPU — 19× faster). The 12 h
+> walltime request is 13× more than needed.
+
 **The baseline landed: job 14545701.** `PADDING=zeros`, width 64, depth 6, 60 epochs on
-`dataset_spdpconv`. This is the first quotable run in the project — every earlier
-completed run (14518655, 14519804, 14519841, 14523085) used `dataset_converged`, whose
-DP reference was never converged.
+`dataset_spdpconv`. It was the first run on a sound dataset — every earlier completed
+run (14518655, 14519804, 14519841, 14523085) used `dataset_converged`, whose DP
+reference was never converged. **Its numbers are one draw and are not quotable**; the
+box above is what to quote.
 
 ```
 robust 0.7749 (selected, epoch 45)    plateau 0.8470 +- 0.0065 (last 10 epochs)
@@ -556,14 +599,28 @@ helps most where the model already does best.
    file is a median of **four** samples, and the run-to-run differences quoted are
    inside the selection bias measured above (0.016–0.072).
 
-   The folds, measured, are disjoint and exhaustive over the interior Re — 70 train / 15
-   val each, so pooled there are 15 samples per grid instead of 4:
+   The folds are disjoint and exhaustive over the interior Re — 70 train / 15 val each,
+   so pooled there are 15 samples per grid instead of 4. **As actually run in job
+   14550702** (read from its `[data] all folds:` line, not recomputed):
 
    ```
-   fold 0: Re [0.25, 1.00, 2.75]     fold 3: Re [1.25, 2.25, 2.50]
-   fold 1: Re [0.50, 0.75, 1.50]     fold 4: Re [1.75, 3.00, 3.50]
-   fold 2: Re [0.00, 2.00, 3.25]
+   fold 0: Re [1.75, 2.00, 2.25]     fold 3: Re [0.75, 3.25, 3.50]
+   fold 1: Re [0.50, 2.50, 2.75]     fold 4: Re [1.00, 1.25, 1.50]
+   fold 2: Re [0.00, 0.25, 3.00]
    ```
+
+   > **`cv_folds_re` is not reproducible across numpy versions.** Running it locally
+   > under numpy 2.3.5 gives a *different* partition
+   > (`[[0.25,1.0,2.75],[0.5,0.75,1.5],[0.0,2.0,3.25],[1.25,2.25,2.5],[1.75,3.0,3.5]]`)
+   > from the one ARCHER2 produced under numpy 2.4.4, despite `RandomState(config.SEED)`
+   > being seeded identically. The local result is exactly consistent with
+   > `RandomState(0).permutation(15)` on 2.3.5, so the shuffle stream is what moved.
+   > An earlier version of this file documented the *local* folds as if they were the
+   > ones that ran. Always read the folds off `[data] all folds:` in the job log.
+   > (Not yet ruled out: a stale `create_cfd_dataset.py` on ARCHER2. Settle it with
+   > `python -c "import numpy; print(numpy.__version__, numpy.random.RandomState(0).permutation(15))"`
+   > on both machines.) Worth making the partition RNG-independent — a deterministic
+   > round-robin over sorted Re needs no shuffle at all.
 
    Re = −1 and Re = 3.7 stay in training every fold: the irrotational sentinel and the
    Jacobi stability limit, neither representative of the interpolation being asked for.

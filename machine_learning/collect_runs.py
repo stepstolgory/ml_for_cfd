@@ -25,6 +25,7 @@ import glob
 import json
 import os
 import re
+import sys
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -146,18 +147,45 @@ def _f(d: dict, key: str, cast=float):
         return None
 
 
-def parse_log(path: str) -> dict:
-    """Extract everything recoverable from one .out file, tolerating format drift."""
-    text = open(path, errors="replace").read()
-    lines = text.splitlines()
-    name = os.path.basename(path)
+def parse_log(path: str) -> list[dict]:
+    """Extract everything recoverable from one .out file, tolerating format drift.
 
+    Returns a LIST because a cross-validation job trains every fold inside a single
+    Slurm job (the GPU QoS allows one running job per user), so one log holds several
+    independent runs. Treating such a log as one record silently mixes them -- the
+    first version of this parser reported a robust value from one fold beside a
+    train_robust from another, and the resulting val/train gap was meaningless.
+    """
+    text = open(path, errors="replace").read()
+    all_lines = text.splitlines()
+    name = os.path.basename(path)
     job = re.search(r"-(\d+)\.out$", name)
+    job_id = job.group(1) if job else name
+
+    # Split on the per-fold banners written by correction_cv_gpu.slurm. Anything before
+    # the first banner is job-level preamble and belongs to no fold.
+    marks = [(i, int(m.group(1)))
+             for i, ln in enumerate(all_lines)
+             if (m := re.match(r"\[cv\] fold (\d+)/", ln))]
+    if marks:
+        blocks = []
+        for k, (start, fold) in enumerate(marks):
+            end = marks[k + 1][0] if k + 1 < len(marks) else len(all_lines)
+            blocks.append((f"{job_id}_cv5f{fold}", all_lines[start:end]))
+    else:
+        blocks = [(job_id, all_lines)]
+
+    return [_parse_block(bid, blines, name, path, job_id) for bid, blines in blocks]
+
+
+def _parse_block(block_id: str, lines: list[str], name: str, path: str,
+                 job_id: str) -> dict:
+    text = "\n".join(lines)
     rec: dict = {
-        "job_id": job.group(1) if job else name,
+        "job_id": block_id,
         "log": name,
-        "partition": "GPU" if "-gpu-" in name else "CPU",
-        "model": ("Correction ResNet" if name.startswith("cfd-correction")
+        "partition": "GPU" if "-gpu" in name else "CPU",
+        "model": ("Correction ResNet" if name.startswith(("cfd-correction", "cfd-cv"))
                   else "CNN classifier" if name.startswith("cnn-cfd")
                   else "other"),
         "log_mtime": datetime.fromtimestamp(
@@ -296,7 +324,14 @@ def parse_log(path: str) -> dict:
 
 def attach_best_json(rec: dict) -> dict:
     """Fold in best.json / shrink.json, which hold the SELECTED epoch, not the last."""
-    hits = glob.glob(os.path.join(RUNS, rec["job_id"] + "*", "best.json"))
+    # Exact match first. A CV job_id is already "<job>_cv5f<N>", and globbing
+    # "<job>*" would match all five folds and silently pick whichever sorts first.
+    hits = glob.glob(os.path.join(RUNS, rec["job_id"], "best.json"))
+    if not hits:
+        hits = sorted(glob.glob(os.path.join(RUNS, rec["job_id"] + "_*", "best.json")))
+    if len(hits) > 1:
+        print(f"  WARNING: {rec['job_id']} matches {len(hits)} run dirs; using "
+              f"{os.path.dirname(hits[0])}", file=sys.stderr)
     if not hits:
         return rec
     rec["run_dir"] = os.path.basename(os.path.dirname(hits[0]))
@@ -406,11 +441,12 @@ def build_notes(rec: dict) -> str:
 def collect() -> list[dict]:
     recs = []
     for path in sorted(glob.glob(os.path.join(LOGS, "*.out"))):
-        rec = attach_best_json(parse_log(path))
-        meta = DATASETS.get(rec.get("dataset"), UNKNOWN_DATASET)
-        rec["trust"] = meta["trust"]
-        rec["notes"] = build_notes(rec)
-        recs.append(rec)
+        for rec in parse_log(path):          # a CV job yields one record per fold
+            rec = attach_best_json(rec)
+            meta = DATASETS.get(rec.get("dataset"), UNKNOWN_DATASET)
+            rec["trust"] = meta["trust"]
+            rec["notes"] = build_notes(rec)
+            recs.append(rec)
     return sorted(recs, key=lambda r: str(r["job_id"]))
 
 
