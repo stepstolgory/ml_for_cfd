@@ -162,16 +162,32 @@ def parse_log(path: str) -> list[dict]:
     job = re.search(r"-(\d+)\.out$", name)
     job_id = job.group(1) if job else name
 
-    # Split on the per-fold banners written by correction_cv_gpu.slurm. Anything before
-    # the first banner is job-level preamble and belongs to no fold.
-    marks = [(i, int(m.group(1)))
-             for i, ln in enumerate(all_lines)
-             if (m := re.match(r"\[cv\] fold (\d+)/", ln))]
+    # Split on the per-fold banners written by correction_cv_gpu.slurm and
+    # capacity_sweep_gpu.slurm. Anything before the first banner is job-level preamble
+    # and belongs to no fold.
+    #
+    # The block id must be the RUN DIRECTORY name, because attach_best_json looks the
+    # directory up by it. This used to be built as f"{job_id}_cv5f{fold}" with the 5
+    # hardcoded, so the 15-fold sweep produced ids like 14551869_cv5f7 against real
+    # directories named 14551869_cv15f7 -- every fold silently lost its best.json, and
+    # the label implied the wrong sweep. The cv banner prints the directory it is about
+    # to write, so use that and only fall back to reconstructing the name.
+    marks = []
+    for i, ln in enumerate(all_lines):
+        if m := re.match(r"\[cv\] fold (\d+)/(\d+).*?->\s*(\S+)", ln):
+            marks.append((i, os.path.basename(m.group(3).rstrip("/"))))
+        elif m := re.match(r"\[cv\] fold (\d+)/(\d+)", ln):
+            marks.append((i, f"{job_id}_cv{int(m.group(2)) + 1}f{m.group(1)}"))
+        # capacity_sweep_gpu.slurm: one (width, fold) run per banner. Without this the
+        # whole sweep parses as ONE record and reports one fold's metrics for all of it
+        # -- the exact failure the docstring above says this parser exists to prevent.
+        elif m := re.match(r"\[cap\] width (\d+)\s+fold (\d+)\s+elapsed", ln):
+            marks.append((i, f"{job_id}_w{m.group(1)}_cv5f{m.group(2)}"))
     if marks:
         blocks = []
-        for k, (start, fold) in enumerate(marks):
+        for k, (start, bid) in enumerate(marks):
             end = marks[k + 1][0] if k + 1 < len(marks) else len(all_lines)
-            blocks.append((f"{job_id}_cv5f{fold}", all_lines[start:end]))
+            blocks.append((bid, all_lines[start:end]))
     else:
         blocks = [(job_id, all_lines)]
 

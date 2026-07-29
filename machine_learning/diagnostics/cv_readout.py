@@ -34,6 +34,13 @@ ALL_RE = [-1.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75,
 SINGLE = dict(job="14545701", robust=0.7749, plateau=0.8470,
               per_grid=[0.697, 0.742, 1.037, 0.462, 0.937])
 
+# Two-sided 95% Student t by degrees of freedom.
+T95 = {4: 2.776, 9: 2.262, 14: 2.145, 19: 2.093}
+
+# Filled from the job log by load(): the split and the parameter count actually used.
+NTRAIN = None
+NPARAMS = None
+
 
 def mean(v):
     return sum(v) / len(v)
@@ -62,30 +69,43 @@ def load(job: str | None):
         job = os.path.basename(dirs[-1]).split("_")[0]
         dirs = sorted(d for d in dirs if os.path.basename(d).startswith(job))
 
-    # train_robust and gamma live in the job log, one block per fold.
+    # train_robust, gamma and the per-epoch curve live in the job log, one block per fold.
+    global NTRAIN, NPARAMS
     log = os.path.join(ML, "logs", f"cfd-cv-gpu-{job}.out")
-    trains, held = {}, {}
+    trains, held, curves = {}, {}, {}
     if os.path.exists(log):
         fold = None
         for ln in open(log, errors="replace"):
             m = re.search(r"\[cv\] fold (\d+)/", ln)
             if m:
                 fold = int(m.group(1))
+                curves[fold] = []
             m = re.search(r"holding out Re=\[([^\]]*)\]", ln)
             if m and fold is not None:
                 held[fold] = [float(x) for x in m.group(1).split(",")]
             m = re.search(r"train robust ([\d.]+)", ln)
             if m and fold is not None:
                 trains[fold] = float(m.group(1))
+            m = re.search(r"\[epoch\s+\d+/\d+\].*\brobust=([\d.eE+-]+)", ln)
+            if m and fold is not None:
+                curves[fold].append(float(m.group(1)))
+            m = re.search(r"split -> (\d+) train", ln)
+            if m:
+                NTRAIN = int(m.group(1))
+            m = re.search(r"params=(\S+?) ", ln)
+            if m:
+                NPARAMS = m.group(1)
 
     folds = []
     for d in dirs:
         f = int(re.search(r"f(\d+)$", os.path.basename(d)).group(1))
         best = json.load(open(os.path.join(d, "best.json")))
+        curve = curves.get(f, [])
         rec = dict(fold=f, epoch=best["epoch"], robust=best["improvement_robust"],
                    mean=best["improvement"], dAmp=best["amp_log10"],
                    per_grid=[best["per_grid"][g]["imp_med"] for g in GRIDS],
-                   train_robust=trains.get(f), re=held.get(f))
+                   train_robust=trains.get(f), re=held.get(f),
+                   plateau=(mean(curve[-10:]) if len(curve) >= 10 else None))
         sp = os.path.join(d, "shrink.json")
         if os.path.exists(sp):
             s = json.load(open(sp))
@@ -105,7 +125,9 @@ def main(argv=None):
     n = len(rob)
     m, s = mean(rob), sd(rob)
     se = s / math.sqrt(n)
-    t95 = 2.776  # two-sided 95%, 4 dof
+    # Two-sided 95% t, by degrees of freedom. This was hardcoded to 2.776 (4 dof, i.e.
+    # 5 folds) and silently produced a 26% too wide interval on the 15-fold sweep.
+    t95 = T95.get(n - 1, 1.96)
     lo, hi = m - t95 * se, m + t95 * se
 
     print(f"Cross-validation sweep {job}, {n} folds\n")
@@ -128,24 +150,61 @@ def main(argv=None):
         print(f"  damped   : {dm:.4f} +- {ds:.4f}")
     print(f"  folds >= 1.0 undamped: {sum(r >= 1.0 for r in rob)}/{n}"
           + (f", damped: {sum(r >= 1.0 for r in damped)}/{n}" if damped else ""))
+
+    # `robust` is selected on validation and reported on the same split, so it is biased
+    # in the flattering direction (docs/model_fixes_explained.md 3.13). The last-10-epoch
+    # plateau is the unselected number and is what should be quoted.
+    plats = [f["plateau"] for f in folds if f.get("plateau") is not None]
+    if len(plats) == n:
+        pm, ps = mean(plats), sd(plats)
+        pse = ps / math.sqrt(n)
+        plo, phi = pm - t95 * pse, pm + t95 * pse
+        bias = mean([f["robust"] - f["plateau"] for f in folds])
+        print(f"  plateau  : {pm:.4f} +- {ps:.4f}   95% CI [{plo:.4f}, {phi:.4f}]"
+              f"   >=1.0: {sum(p >= 1.0 for p in plats)}/{n}")
+        print(f"  selection bias (best - plateau): {bias:+.4f} mean, "
+              f"{min(f['robust'] - f['plateau'] for f in folds):+.4f} to "
+              f"{max(f['robust'] - f['plateau'] for f in folds):+.4f}")
+        print(f"  The plateau is the honest number: {'it also sits' if phi < 1.0 else 'its interval reaches'}"
+              f" {'entirely below 1.0.' if phi < 1.0 else 'past 1.0.'}")
     print()
-    print(f"  A correction helps only below 1.0. Undamped the mean is {m:.3f}, ABOVE it,")
-    print(f"  and the interval runs {lo:.2f} to {hi:.2f} -- from 'helps' to 'clearly harmful'.")
+    # Read the verdict off the interval rather than asserting it. The sentence here
+    # used to be written for the 5-fold sweep (mean 1.0324) and said "ABOVE it ...
+    # clearly harmful" no matter what the numbers were -- so on the 15-fold sweep it
+    # reported 0.796 as being above 1.0.
+    print(f"  A correction helps only below 1.0. Undamped the mean is {m:.3f}, "
+          f"{'ABOVE' if m >= 1.0 else 'below'} it,")
+    if hi < 1.0:
+        print(f"  and the whole interval {lo:.2f} to {hi:.2f} sits below 1.0 -- the "
+              f"correction helps.")
+    elif lo >= 1.0:
+        print(f"  and the whole interval {lo:.2f} to {hi:.2f} sits above 1.0 -- the "
+              f"correction hurts.")
+    else:
+        print(f"  and the interval runs {lo:.2f} to {hi:.2f} -- it spans 1.0, so the "
+              f"sign is not established.")
     if damped:
-        print(f"  With the fitted damping it is {dm:.3f}, i.e. marginally useful at best.")
+        print(f"  With the fitted damping it is {dm:.3f}.")
     z = (SINGLE["robust"] - m) / s
     print(f"\n  The single split {SINGLE['job']} reported {SINGLE['robust']:.4f}: "
           f"{abs(z):.2f} sd {'below' if z < 0 else 'above'} this mean.")
-    print("  It was a favourable draw, not a result.")
+    print("  " + ("It was a favourable draw, not a result."
+                  if abs(z) >= 0.75 else
+                  "That is close to this mean, so on this question it was representative."))
 
     gammas = [f["gamma"] for f in folds if f.get("gamma") is not None]
     if gammas:
-        print(f"\n  NOTE gamma is {min(gammas):.2f}-{max(gammas):.2f} on every fold, "
-              f"never 1.0.")
-        print(f"  The single split fitted 1.00 and that was reported as 'the amplitude "
-              f"head is")
-        print("  well calibrated'. Across folds it consistently OVER-predicts and "
-              "damping helps.")
+        under = sum(g < 1.0 for g in gammas)
+        over = sum(g > 1.0 for g in gammas)
+        print(f"\n  gamma spans {min(gammas):.2f}-{max(gammas):.2f}: {under}/{len(gammas)} "
+              f"below 1.0, {over}/{len(gammas)} above, "
+              f"{len(gammas) - under - over}/{len(gammas)} exactly 1.0.")
+        if over == 0:
+            print("  The amplitude head over-predicts on every fold and damping always helps.")
+        else:
+            print(f"  So it over-predicts on most folds but not all -- on {over} the fitted")
+            print("  gamma is above 1.0, i.e. the correction wanted amplifying, not damping.")
+            print("  'Consistently over-predicts' is too strong; 'usually' is right.")
 
     print()
     print("=" * 76)
@@ -169,9 +228,11 @@ def main(argv=None):
         print(f"  mean {mean(gaps):.2f}, range {min(gaps):.2f}-{max(gaps):.2f}")
         print(f"  Train robust averages {mean([f['train_robust'] for f in folds]):.3f} "
               f"against {m:.3f} on val.")
-        print("  The model fits what it sees and does not transfer. With 70 training")
-        print("  pairs and 453k parameters that is the expected failure, and it is the")
-        print("  one the single split's 1.41 gap was already hinting at.")
+        # Read the split off the log rather than quoting the 5-fold's 70: leave-one-Re-out
+        # trains on 80, and the ratio is the whole point of the sentence.
+        split = f"{NTRAIN} training" if NTRAIN else "the training"
+        print(f"  The model fits what it sees and transfers imperfectly. With {split}")
+        print(f"  pairs and {NPARAMS or '453k'} parameters that gap is the expected failure.")
 
     print()
     print("=" * 76)
@@ -199,10 +260,24 @@ def main(argv=None):
         for f in folds:
             kept = [r for r in ALL_RE if r not in set(f["re"])]
             gapw.append(max(min(abs(h - k) for k in kept) for h in f["re"]))
-        print(f"  corr(mean held-out Re, robust)          = {pearson(mre, rob):+.3f}")
-        print(f"  corr(max  held-out Re, robust)          = {pearson(xre, rob):+.3f}")
-        print(f"  corr(widest interpolation gap, robust)  = {pearson(gapw, rob):+.3f}")
+        # |r| this large or larger arises by chance 5% of the time under the null.
+        crit = 1.96 / math.sqrt(max(n - 1, 1))
+        for label, x in (("mean held-out Re", mre), ("max  held-out Re", xre),
+                         ("widest interpolation gap", gapw)):
+            r = pearson(x, rob)
+            if max(x) - min(x) < 1e-9:
+                verdict = "predictor is CONSTANT -- not testable in this sweep"
+            else:
+                verdict = "significant" if abs(r) > crit else f"noise (|r| < {crit:.2f})"
+            print(f"  corr({label:<24}, robust) = {r:+.3f}   {verdict}")
         print(f"    widest gap per fold: {[round(g, 2) for g in gapw]}")
+        if max(gapw) - min(gapw) < 0.06:
+            print("    NOTE the gap is near-constant here (leave-one-out keeps both")
+            print("    neighbours of every held-out Re), so this sweep cannot test the")
+            print("    gap hypothesis internally -- only against the 5-fold sweep, where")
+            print("    the gap did vary. Note also that Re=-1 is counted as a neighbour")
+            print("    of Re=0 above, which it is not: it is the irrotational sentinel,")
+            print("    so Re=0 is really one-sided.")
         print()
         print("  A strong positive correlation with Re would mean the high-Re end is")
         print("  simply harder and denser sampling there would help. A weak one means")

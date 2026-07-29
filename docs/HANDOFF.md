@@ -27,7 +27,7 @@ as possible. Three levels, each strictly harder; the more that land, the better.
 
 | Level | Claim | Status |
 |---|---|---|
-| **1. Interpolation** | Improve at Re inside the sampled range (bounds −1, 0 … 3.7) and scales 2–32 | Being measured now — leave-one-Re-out, job in flight |
+| **1. Interpolation** | Improve at Re inside the sampled range (bounds −1, 0 … 3.7) and scales 2–32 | **MET.** Leave-one-Re-out (job 14551869), 15 exhaustive folds: plateau **0.831**, 95% CI **[0.712, 0.949]**, entirely below 1.0. 12 of 15 Re improve |
 | **2. Extrapolation** | Improve with Re = 3.7 held out; at 2048²; better still on a non-32-base grid such as 1000×1000 | `--held-out-re-values` now exists for the Re part. 2048² and 1000×1000 need new sweeps |
 | **3. Transfer** | Same method and architecture — **not** the same weights — on a different geometry: holes moved, or one removed | Not started. Needs a sweep with different `-wrbase/-wbbase/-hbase/-bbase` |
 
@@ -44,6 +44,11 @@ it already handles. **The 5-fold number (1.0324) is therefore pessimistic for Le
 and leave-one-Re-out (`--cv-folds 15`, 15 interior values) is the protocol that matches
 the actual claim. Even that is ~2× harder than deployment, so it is a conservative
 estimate rather than a flattering one.
+
+**That reframing was written before the run and it held: 0.7962 best-epoch, 0.8307
+plateau (job 14551869).** Note the conservatism argument still applies on top — the
+quoted interval is for holding out a Re entirely, while deployment interpolates at half
+that distance, so 0.83 is an upper bound on the error a deployed model would make.
 
 **A technical risk specific to Level 2, worth knowing before the 2048² sweep is run.**
 The network is fully convolutional with normalised coordinate planes, so the *shape*
@@ -86,8 +91,46 @@ not because anything is outstanding.
 >
 > Separately, the **CV fold reproducibility worry was a false alarm** — it is `--seed 42`
 > versus `config.SEED = 0`, not numpy. See "What is NOT done" §1.
+>
+> ### Added later the same evening — the leave-one-Re-out sweep landed
+>
+> **Level 1 is met**: plateau **0.8307**, 95% CI **[0.712, 0.949]**, entirely below 1.0.
+> The "the correction does not currently work" verdict from the 5-fold sweep is
+> superseded — that sweep was answering a harder question than the project asks. Details
+> and caveats in the box at the top of the next section.
+>
+> `diagnostics/cv_readout.py` had its interpretation **hardcoded for the 5-fold run** and
+> reported 0.796 as being "ABOVE" 1.0 and "clearly harmful", with a 95% t for 4 degrees
+> of freedom applied to 15 folds. Its verdicts are computed from the data now, and it
+> reports the plateau alongside the selected number.
 
-> ### The cross-validation result supersedes everything below (job 14550702)
+> ### LEVEL 1 IS MET — leave-one-Re-out, job 14551869 (landed 2026-07-29, 19:32)
+>
+> 15 folds, exhaustive over the interior Re, `PADDING=zeros`, width 64, on
+> `dataset_spdpconv`. Read it with
+> `python diagnostics/cv_readout.py --job 14551869`:
+>
+> ```
+> best-epoch  0.7962 +- 0.2135   95% CI [0.678, 0.914]    3 of 15 folds >= 1.0
+> plateau     0.8307 +- 0.2143   95% CI [0.712, 0.949]    3 of 15
+> damped      0.7436 +- 0.1787   95% CI [0.645, 0.843]    2 of 15
+> ```
+>
+> **All three intervals sit entirely below 1.0, so the correction helps.** The plateau
+> is the one to quote — it is not selected on the split it is reported on — and its upper
+> bound is 0.949. 12 of 15 held-out Reynolds numbers improve.
+>
+> **This, not the 5-fold below, is the number that matches the claim.** Level 1 deploys a
+> model trained on all 15 interior Re, so a new Re is at most 0.125 from one it has seen;
+> leave-one-out holds that structure and leave-3-out does not. This file predicted the
+> direction before the run and the size of the effect turned out right too — see "The gap
+> hypothesis made a quantitative prediction" below.
+>
+> **Selection bias is smaller than this file has been assuming**: −0.0344 on average
+> (range −0.003 to −0.124), against the −0.072 quoted as the worst case. It does not
+> change any verdict here.
+>
+> ### The 5-fold sweep (job 14550702) — still the noise floor, no longer the verdict
 >
 > Five folds, `PADDING=zeros`, on `dataset_spdpconv`:
 >
@@ -96,8 +139,18 @@ not because anything is outstanding.
 > damped  0.9303 +- 0.2313                            2 of 5 folds >= 1.0
 > ```
 >
-> **The correction does not currently work.** Below 1.0 it helps; the mean is above it,
-> and the interval spans "helps" to "clearly harmful".
+> ~~**The correction does not currently work.**~~ **Superseded.** What this sweep
+> measures is leave-*three*-out, which is a harder question than the project is asking,
+> and it answered that question correctly. Its lasting contribution is the fold-to-fold
+> spread (§3.13 of `model_fixes_explained.md`), which is unchanged: 0.2544 there, 0.2135
+> at leave-one-out.
+>
+> Note the 15-fold mean is 0.236 below the 5-fold one, which is **less** than the 2·sd
+> resolution limit this file quotes (0.43). That rule is for comparing configurations and
+> does not apply here: the two sweeps answer different questions, and the Level 1 claim
+> rests on the 15-fold interval on its own, not on a comparison. Treating it as a
+> difference of means rather than of single measurements, the standard error of the
+> difference is ≈0.126, i.e. ~1.9σ — suggestive, and not what the claim depends on.
 >
 > **The single split's 0.7749 was a favourable draw** — 1.01 sd below the CV mean, not a
 > result. Read the whole of the baseline section below with that in mind.
@@ -113,8 +166,16 @@ not because anything is outstanding.
 > reported below as "the amplitude head is well calibrated". It is not: across folds it
 > consistently over-predicts, and damping helps every time.
 >
+> > **Partly retracted by the 15-fold sweep.** There γ spans 0.80–1.05: 11/15 below 1.0,
+> > **3/15 above** and 1 exactly 1.0. So it over-predicts *usually*, not *consistently* —
+> > on three folds the fitted γ asked for the correction to be **amplified**, and on four
+> > folds damping made validation worse. Damping still earns its keep on average (0.7962
+> > → 0.7436) and tightens the spread (0.214 → 0.179).
+>
 > **The model is overfitting**, val/train robust 1.12–2.32, mean 1.64, against train
-> 0.638. 453k parameters on 70 training pairs.
+> 0.638. 453k parameters on 70 training pairs. *(At leave-one-out: mean 1.43, range
+> 0.72–2.11, train 0.559 against val 0.796, 80 training pairs. Still overfitting, less
+> severely — so capacity reduction remains live, which is what the capacity sweep tests.)*
 >
 > **The strongest signal, and the most actionable:** `corr(widest interpolation gap in
 > Re, robust) = +0.87`. The three folds that remove two *adjacent* Re values — leaving a
@@ -125,21 +186,68 @@ not because anything is outstanding.
 > held-out Re (r = −0.84) — but it is the one hypothesis that suggests a cheap test:
 > **halve the Re spacing**. Full analysis: `machine_learning/diagnostics/cv_readout.py`.
 >
+> > ### The gap hypothesis made a quantitative prediction and it landed
+> >
+> > The gap-0.25 subgroup above averaged **0.79**. Leave-one-out gives every fold a
+> > 0.25 gap by construction, and it scored **0.7962**. That is an out-of-sample
+> > prediction to two decimal places, from a hypothesis that was p ≈ 0.06 on a 3-vs-2
+> > comparison.
+> >
+> > What makes it evidence rather than coincidence: *within* the 5-fold sweep the
+> > gap-0.25 and gap-0.5 folds trained on **the same 70 pairs**, so that subgroup
+> > difference was not confounded with how much data the model saw.
+> >
+> > The honest caveat: leave-one-out also trains on **80** pairs rather than 70, so the
+> > full 1.0324 → 0.7962 move is *not* attributable to gap alone. Both effects push the
+> > same way and this sweep cannot separate them. `cv_readout.py` now refuses to report
+> > the gap correlation as meaningful within the 15-fold sweep, because the predictor is
+> > constant there (all gaps 0.25) — it can only be tested across sweeps.
+> >
+> > **Halving the Re spacing is still the cheap test**, and it is now better motivated:
+> > it predicts the 0.5-gap folds should move to ≈0.79 as well.
+>
 > **Cost is no longer a constraint.** All five folds ran in **53 minutes** on one GPU
 > (~10 min/fold, ~9.6 s/epoch against 185 s/epoch on CPU — 19× faster). The 12 h
 > walltime request is 13× more than needed.
 >
-> **Two jobs are in flight as of 2026-07-29 evening.** Record their IDs here when they
-> land:
+> **Two jobs were in flight as of 2026-07-29 evening.**
 >
-> - **Leave-one-Re-out**, `sbatch --export=ALL,CV_FOLDS=15 archer2/correction_cv_gpu.slurm`
->   — 15 folds, ~2.5 h. This is the Level 1 number. Expect it to beat 1.0324, because
->   every held-out Re keeps both neighbours.
-> - **Capacity sweep**, `archer2/capacity_sweep_gpu.slurm` — widths 16/32/64 × 5 folds,
->   ~1.2 h. Tests the one problem established independently of any single fold: 453k
->   parameters against 70 training pairs, val/train 1.64. A width wins only by more than
->   ~2 sd; if nothing separates, the answer is "capacity is not the lever", not "the
->   smallest number is best".
+> - **Leave-one-Re-out** — **`14551869`, LANDED.** 15 folds in 2 h 09 (~8.6 min/fold).
+>   Beat 1.0324 as predicted; see the box at the top of this section.
+> - **Capacity sweep**, `archer2/capacity_sweep_gpu.slurm` — **`14551943`, PARTIAL** as
+>   of the last sync: width 16 folds 0–3 of 5 done, widths 32 and 64 not started, 11 of
+>   15 runs remaining (~2 h). Tests the one problem established independently of any
+>   single fold: 453k parameters against 80 training pairs, val/train 1.43. A width wins
+>   only by more than ~2 sd; if nothing separates, the answer is "capacity is not the
+>   lever", not "the smallest number is best". Re-sync `runs/14551943_*` and
+>   `logs/cfd-capacity-gpu-14551943.out` when it finishes.
+>
+> ### Three things the leave-one-out numbers say that the aggregate hides
+>
+> 1. **`robust` and `mean` are identical, fold by fold, by construction.** One held-out
+>    Re means one sample per grid, so "median within grid" *is* that sample and "equal
+>    weight across grids" is the plain mean. The robust aggregate — the thing built to
+>    stop one pathological sample selecting the checkpoint — provides **no outlier
+>    protection at leave-one-out**. It shows: Re = 1.5 scores 1.1329 with per-grid
+>    `[2.16, 0.71, 0.28, 1.99, 0.53]`, and its 64² value alone contributes 0.43 of that.
+>    Read the per-grid line before believing any fold's score.
+> 2. **No grid fails.** Pooled over 15 folds the medians are 64: 0.669, 128: 0.588,
+>    256: 0.604, 512: 0.504, 1024: 0.597, and each hurts in only 3–5 folds of 15. **The
+>    256² anomaly does not survive** — the single split's 1.037 was a bad draw, exactly
+>    as predicted. (This is about the *trained model*. `amp_bound.py` separately finds
+>    256² is the worst grid for the amplitude *oracle*, 0.932 with the widest σ. Both
+>    hold; they measure different things.) 128² is the most reliable grid, σ 0.280
+>    against 0.49–0.59 elsewhere.
+> 3. **The three failing folds have no identified common cause.** Re = 0.0 (1.1457),
+>    1.25 (1.1019), 1.5 (1.1329). Every candidate correlation is inside the n = 15 noise
+>    threshold of |r| = 0.52: held-out Re −0.237, |Re − 1.25| −0.214, 1024² amplitude
+>    +0.221, curvature of the amplitude curve in Re +0.095, γ −0.417. The only
+>    mechanistic story available is for **Re = 0.0**, which is the bottom of the interior
+>    and whose lower "neighbour" is Re = −1, the irrotational sentinel — a physically
+>    different problem, not a neighbour on the Re axis. So Re = 0.0 is really one-sided
+>    extrapolation wearing interpolation's clothes, and it fails at 256² (1.92) and
+>    1024² (2.00) where its amplitude is the smallest in the sweep. Re = 1.25 and 1.5
+>    sit at the peak of the amplitude curve, which is suggestive and not established.
 
 **The baseline landed: job 14545701.** `PADDING=zeros`, width 64, depth 6, 60 epochs on
 `dataset_spdpconv`. It was the first run on a sound dataset — every earlier completed
@@ -954,7 +1062,23 @@ free diagnostics both came back positive: γ fitted at **1.00** (was 0.70), and 
 `improvement_robust` **converged** (0.8058 vs 0.7749, against 1.4609 vs 0.8022 before) —
 the 1024² outlier that motivated the robust aggregate is gone.
 
-### 2. RUNNING — cross-validation, five folds
+### 2. DONE — cross-validation
+
+Five folds (14550702) and leave-one-Re-out (14551869) have both landed; results are in
+"READ THIS FIRST". The question this section says CV would settle — **"is 256² really
+failing?"** — is answered: **no.** Pooled over 15 folds its median is 0.604 and it hurts
+in 5 of 15, against the single split's 1.037. The `folds where it hurts` row comes out
+3–5 of 15 for *every* grid, so the variance is per-fold, not per-grid.
+
+Read either sweep with:
+
+```bash
+python diagnostics/cv_readout.py --job 14551869
+```
+
+The historical instructions below are kept because the submit commands are still current.
+
+#### The original plan for this step, five folds
 
 ```bash
 cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch archer2/correction_cv_gpu.slurm

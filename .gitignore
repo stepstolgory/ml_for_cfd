@@ -27,6 +27,12 @@ requirements.txt
 __pycache__/
 _cache/
 *.json
+# ...except the per-run metric dumps. These are the SAME category as the .out logs
+# below -- the experiment record -- and both cv_readout.py and summarise_cv.py read
+# them rather than the logs, so without these the headline cross-validation result
+# cannot be rechecked from a fresh clone. All 25 runs together are 81 KB.
+!machine_learning/runs/*/best.json
+!machine_learning/runs/*/shrink.json
 # Excel writes a ~$<name> lock file next to any workbook it has open, e.g. beside
 # docs/ml_run_log.xlsx. It is transient and machine-specific.
 ~$*
