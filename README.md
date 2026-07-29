@@ -36,6 +36,7 @@ summer_internship/
 │   ├── calc_diffs.py       #   reduced−double difference fields
 │   ├── calc_vel.py         #   derive velocity from a streamfunction field
 │   ├── dataset.py          #   pair / index / diff / QC the dataset  (main tool)
+│   ├── merge_sp_repair.py  #   splice a repaired-precision sweep into a base sweep
 │   ├── plot_fields.py      #   plot a single velocity or diff field
 │   ├── plot_precision.py   #   runtime / iteration comparison across precisions
 │   ├── plot_error_scaling.py  # error-vs-scale / error-vs-Re statistics
@@ -43,16 +44,34 @@ summer_internship/
 │   ├── collect_data.sh     #   local (mpirun/WSL) data-collection sweep
 │   └── submit_archer2.slurm   # ARCHER2 (srun/Slurm) data-collection sweep
 │
+├── machine_learning/       # The correction model — see "Machine learning" below
+│   ├── cfd_resnet.py       #   the SP→DP correction ResNet (training entry point)
+│   ├── config.py           #   dataset/cache paths, resolved relative to this file
+│   ├── data.py             #   pair loading + .npy field cache
+│   ├── create_cfd_dataset.py  # Datasets, samplers, splits, CV folds
+│   ├── ml_plotter.py       #   loss curves + the correction breakdown figure
+│   ├── analyse_checkpoint.py  # shape-vs-amplitude oracle decomposition
+│   ├── diagnose_residuals.py  # is the residual learnable? sets --min-side
+│   ├── collect_runs.py     #   build docs/ml_run_log.xlsx from the logs
+│   ├── summarise_cv.py     #   pool cross-validation folds
+│   ├── archer2/            #   Slurm job scripts (GPU is the current path)
+│   ├── diagnostics/        #   every one-off analysis, indexed in its README
+│   ├── logs/               #   *.out training logs — TRACKED, the experiment record
+│   └── runs/               #   per-job checkpoints and figures (git-ignored)
+│
 ├── tests/                  # Smoke tests (see "Tests" below)
 │   ├── smoke_test.sh        smoke_test_ser.sh        smoke_test_py.sh
 │
 ├── data/                   # Generated data — git-ignored, kept locally only
-│   ├── datasets/           #   one directory per sweep (dataset, dataset_tol_5, …)
+│   ├── datasets/           #   one directory per sweep (dataset_spdpconv, …)
 │   ├── archives/           #   *.tar backups of the datasets
 │   └── scratch/            #   throwaway solver outputs
 ├── results/                # Figures produced by the plotting scripts
 │   └── figs/
-└── docs/                   # Reference material (research.pdf, …)
+└── docs/
+    ├── HANDOFF.md          #   project state, findings, and what to do next
+    ├── model_fixes_explained.md  # why each model change was made
+    └── ml_run_log.xlsx     #   every training run and its metrics
 ```
 
 > **Note on data.** All generated data (`data/`), archives (`*.tar`), figures
@@ -218,19 +237,74 @@ By default the field/precision plotters show the figure interactively; pass
 
 ---
 
+## Machine learning — `machine_learning/`
+
+The dataset above is the input to a **SP→DP correction model**: given the
+single-precision streamfunction ψ_sp, predict the residual `res = ψ_dp − ψ_sp`, so
+that `ψ_sp + prediction` is closer to the double-precision answer than ψ_sp was.
+
+`cfd_resnet.py` is a fully convolutional dilated ResNet with **two heads**: a field
+head predicting the correction's *shape* at unit RMS, and a scalar head predicting
+its *log amplitude* relative to the input. They are split because the residual spans
+orders of magnitude across grid sizes, and because at inference `rms(ψ_sp)` is known
+while `rms(res)` is exactly what is unknown — so the reconstruction
+`res = rms(ψ_sp) · 10^amp · shape` needs the amplitude predicted separately.
+
+```bash
+cd machine_learning
+
+# is the residual learnable at each grid size? sets --min-side
+python diagnose_residuals.py --dataset dataset_spdpconv
+
+# train (locally; see archer2/ for the cluster job scripts)
+python cfd_resnet.py --dataset dataset_spdpconv --precision f32norm --size-mode fcn \
+    --min-side 64 --held-out-re 4 --width 64 --depth 6 --epochs 60 --out-dir runs/local
+
+# which head is the bottleneck? (the training log cannot tell you)
+python analyse_checkpoint.py runs/local/best.pt --split both
+
+# rebuild docs/ml_run_log.xlsx from every log on disk
+python collect_runs.py
+```
+
+**The metric to watch is `val_improvement`, not `val_relL2`.** It is the ratio
+`‖(ψ_sp + correction) − ψ_dp‖ / ‖ψ_sp − ψ_dp‖`: below 1.0 the correction genuinely
+helps, at or above 1.0 it is making the field worse. `relL2` is computed on the
+normalised shape and cannot express this.
+
+**Not every sweep is trustworthy.** Three of the four datasets generated so far have
+a convergence defect that invalidates the absolute numbers of anything trained on
+them — the Datasets sheet of `docs/ml_run_log.xlsx` records which, and why. Train on
+`dataset_spdpconv`.
+
+`docs/HANDOFF.md` is the working document: current results, what each finding rests
+on, and what to do next. `machine_learning/diagnostics/` holds every one-off analysis
+that produced a number quoted anywhere, so the claims can be re-derived rather than
+taken on trust.
+
+---
+
 ## Requirements
 
 * **Fortran:** `gfortran` and an MPI implementation (`mpif90`, `mpirun`).
   Half precision additionally needs the Cray `ftn` wrapper (ARCHER2).
-* **Python 3:** `numpy`, `pandas`, `matplotlib`. A virtual environment is
-  recommended:
+* **Python 3:** `numpy`, `pandas`, `matplotlib`, plus `torch` for the ML side.
+  A virtual environment is recommended:
 
   ```bash
   python3 -m venv .venv
-  .venv/bin/python -m pip install numpy pandas matplotlib
+  .venv/bin/python -m pip install numpy pandas matplotlib torch openpyxl
   ```
 
   Then run the tools with `.venv/bin/python scripts/<tool>.py …`.
+
+> **The ML training path deliberately does not use pandas or torchvision**, and it
+> must stay that way. On ARCHER2 the GPU module supplies numpy 2.x while
+> cray-python supplies a pandas built against the numpy 1.x ABI, and importing
+> both aborts the job at load with `numpy.dtype size changed`. `scripts/plotter.py`
+> keeps pandas behind lazy, function-local imports for this reason; the
+> `scripts/dataset.py` and plotting tools still use it freely. See
+> `docs/HANDOFF.md`, "Training on the ARCHER2 GPUs".
 
 > On this project the toolchain lives in WSL (Ubuntu); build and run everything
 > from a WSL shell (`gfortran`, `mpif90`, `mpirun`, `make` are on the WSL PATH).
@@ -261,6 +335,22 @@ Each writes into its own `tests/*_smoke/` working directory (git-ignored).
 3. **QC** it: `python scripts/dataset.py qc <outroot>/inputs.dat`.
 4. **Pair + diff**: `python scripts/dataset.py diff <outroot>/inputs.dat`.
 5. **Visualise**: `scripts/plot.sh` / `plot_precision.py` / `plot_error_scaling.py`.
+6. **Check learnability**: `python machine_learning/diagnose_residuals.py` — at coarse
+   grids the residual can be pure float32 rounding noise, where the best achievable
+   score is exactly "predict zeros". This sets `--min-side`.
+7. **Train**: `python machine_learning/cfd_resnet.py …` (see "Machine learning" above).
 
 The resulting `dataset_index.csv` + `diffs/` are the matched reduced-/double-
 precision pairs used for the machine-learning correction task.
+
+---
+
+## Where to start reading
+
+| If you want to… | Read |
+|---|---|
+| understand the physics and the data | this file, then `scripts/dataset.py --help` |
+| know the current state of the ML work | `docs/HANDOFF.md` — start at "READ THIS FIRST" |
+| look up a past run's numbers | `docs/ml_run_log.xlsx` |
+| know why a model change was made | `docs/model_fixes_explained.md` |
+| re-derive a number quoted anywhere | `machine_learning/diagnostics/README.md` |

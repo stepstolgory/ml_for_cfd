@@ -20,23 +20,68 @@ i.e. predict the precision-induced error field.
   is *not* steady state; ours is, which makes supervised learning better posed here than
   it was for them (their §5/Fig. 6 report pure supervised learning failed for them).
 
-## READ THIS FIRST — status as of 2026-07-29
+## READ THIS FIRST — status as of 2026-07-29 (evening)
 
 **Both convergence problems are FIXED, verified, and merged. Use
 `dataset_spdpconv`.** The DP reference issue (2026-07-28) and the SP window-mode
 issue (2026-07-29) are both history; the sections below are kept for their reasoning,
 not because anything is outstanding.
 
-**The baseline re-run is IN FLIGHT** — `PADDING=zeros` on `dataset_spdpconv`, at epoch
-32 of 60 as of this writing. Record its job ID here when it lands. Until it finishes
-there is still no quotable number for this project: every *completed* ARCHER2 run
-(14518655, 14519804, 14519841, 14523085) used `dataset_converged`, whose DP reference
-was never converged.
+**The baseline landed: job 14545701.** `PADDING=zeros`, width 64, depth 6, 60 epochs on
+`dataset_spdpconv`. This is the first quotable run in the project — every earlier
+completed run (14518655, 14519804, 14519841, 14523085) used `dataset_converged`, whose
+DP reference was never converged.
 
-Judge it against job 14519804's `robust 0.8022 / damped 0.7542`. `PADDING=zeros` is
-deliberate so that **the data is the only changed variable** — see "1. The baseline
-re-run" for the two free diagnostics to read off it (the fitted γ, and whether the
-plain mean and `improvement_robust` converge).
+```
+robust 0.7749 (selected, epoch 45)    plateau 0.8470 +- 0.0065 (last 10 epochs)
+mean   0.8058                          dAmp 0.190          gamma 1.00
+per grid   64: 0.70   128: 0.74   256: 1.04   512: 0.46   1024: 0.94
+```
+
+**γ = 1.00 is the headline.** It was 0.70 on the broken data, meaning the amplitude head
+systematically over-predicted and needed hand-tuned shrinking. No damping now improves
+anything, and `dAmp` fell 0.316 → 0.190. The convergence fixes solved the amplitude
+problem at the data level, not the model level.
+
+**Three things the summary number hides.** All three are new and all three change what
+is worth doing next:
+
+1. **The correction HURTS at 256² (1.04) and is marginal at 1024² (0.94).** A robust
+   aggregate of 0.77 is an average over grids that disagree about whether the model
+   helps at all.
+2. **The model is now generalisation-limited, not capacity-limited.** Val/Train robust
+   is **1.411**, against 1.047 for 14519804, 1.073 for 14519841, 1.144 for 14523085 — a
+   clean progression. The note in `archer2/correction_cpu.slurm` saying "453k params,
+   still UNDERFIT, more capacity is a live option" was *correct when written* and is now
+   **stale**: at 1.41 more width or depth will make 256² and 1024² worse. This reverses
+   the standing advice.
+3. **The selected number is optimistic by 0.072.** `best.pt` is chosen on validation and
+   then reported on that same split. Every run shows it: −0.016, −0.040, −0.023, −0.041,
+   −0.072. Quote the plateau, or cross-validate.
+
+**The shape-vs-amplitude prediction in this file was wrong.** It said to expect "a hard
+swing toward shape". Measured on 14545701: shape **+0.333**, amplitude **+0.217** —
+**1.53 : 1**, against 1.6 : 1 before. The ratio barely moved. What actually happened is
+that shape's marginal value fell (0.511 → 0.333) while amplitude's stayed flat
+(0.214 → 0.217), i.e. the data fix improved the *shape* side. Note also that 256²
+**inverts** the global picture: there amplitude is the binding constraint (fixing it
+gains 0.410 against shape's 0.284), and its `dAmp` has sat at 0.32 in *every run on
+every dataset*, unmoved by width, depth, padding, loss or the convergence fixes.
+
+**Training has moved to the GPU partition** — see "Training on the ARCHER2 GPUs" below.
+`archer2/correction_cpu.slurm` is deprecated and kept only for provenance.
+
+**Cross-validation is running** as a single job (`archer2/correction_cv_gpu.slurm`); the
+GPU QoS forbids the five-job form. It is what turns any of the above into a claim: every
+per-grid figure quoted here is a median of **four** samples.
+
+### Where to look things up now, instead of asking
+
+| Artefact | What it holds |
+|---|---|
+| `docs/ml_run_log.xlsx` | Every run, every metric, five sheets. Regenerate with `python machine_learning/collect_runs.py`. |
+| `machine_learning/diagnostics/README.md` | Every one-off analysis that produced a number quoted anywhere, indexed by what it measured, which dataset, and whether it still stands. |
+| `machine_learning/summarise_cv.py` | Pools CV folds into a mean, a spread, and a per-grid "folds where it hurts" count. |
 
 ### Dataset lineage — train on the last one
 
@@ -506,16 +551,34 @@ helps most where the model already does best.
 
 ## What is NOT done
 
-1. **Cross-validation.** Every number in this file comes from one split. `--cv-folds 5
-   --fold 0..4` exists because the seed-42 draw put Re = 3.25 on the 1024² amplitude
-   branch boundary — at the time, the hardest draw available. Five folds at width 64 is
-   ~16 h of queue.
+1. **Cross-validation — now RUNNING**, as one job on the GPU partition
+   (`archer2/correction_cv_gpu.slurm`). Until it lands, every per-grid number in this
+   file is a median of **four** samples, and the run-to-run differences quoted are
+   inside the selection bias measured above (0.016–0.072).
 
-   Two updates since that was written. The branch boundary **no longer exists** (it was
-   the DP stopping artefact), so the old single-split figures were pessimistic in a way
-   that will not reproduce — do not treat 0.754 as the number CV is validating, since it
-   was measured on `dataset_converged` and is not quotable at all. And CV must run on
-   `dataset_spdpconv`, after the baseline. See "Immediate next step" step 3.
+   The folds, measured, are disjoint and exhaustive over the interior Re — 70 train / 15
+   val each, so pooled there are 15 samples per grid instead of 4:
+
+   ```
+   fold 0: Re [0.25, 1.00, 2.75]     fold 3: Re [1.25, 2.25, 2.50]
+   fold 1: Re [0.50, 0.75, 1.50]     fold 4: Re [1.75, 3.00, 3.50]
+   fold 2: Re [0.00, 2.00, 3.25]
+   ```
+
+   Re = −1 and Re = 3.7 stay in training every fold: the irrotational sentinel and the
+   Jacobi stability limit, neither representative of the interpolation being asked for.
+   The split is over **Reynolds numbers, not samples** — holding out a Re holds out all
+   five of its grids, because a random split would put the same flow at a different
+   resolution on both sides and measure the easier question.
+
+   Note the original motivation is void: the seed-42 draw put Re = 3.25 on the 1024²
+   amplitude branch boundary, but that boundary **no longer exists** (it was the DP
+   stopping artefact). And do not treat 0.754 as the number CV is validating — it was
+   measured on `dataset_converged` and is not quotable at all.
+
+   One limit worth stating: any two folds share 55 of their 70 training pairs, so the
+   five estimates are correlated and the across-fold spread understates the true
+   variance. Better than one split, but not a rigorous confidence interval.
 2. **Route A — near-stagnation SP snapshots.** Deliberately deferred; needs a solver
    change (periodic ψ dump in `F-SER/cfd_ser.f90`, recording the per-snapshot
    convergence `error`) plus a new sweep. The pairing question is *resolved on paper*:
@@ -561,10 +624,74 @@ helps most where the model already does best.
    **Do not.** Job 14519841 ran it where it is exactly correct and it was worse on every
    metric — see "The physics loss was tested and rejected" above.
 
-## Immediate next step — re-establish the baseline on `dataset_spdpconv`
+## Training on the ARCHER2 GPUs (2026-07-29)
 
-Both sweeps are done and merged. Nothing has been trained on the corrected data, so
-there is currently no quotable number. Fix that before touching the model.
+GPU training was blocked for weeks and is now working. The failure was always the same
+import-time abort, recorded in `logs/cfd-correction-gpu-14488987.out`:
+
+```
+ValueError: numpy.dtype size changed, may indicate binary incompatibility.
+Expected 96 from C header, got 88 from PyObject
+```
+
+**No venv arrangement could have fixed it.** The pandas at fault is cray-python's, at
+`/opt/cray/pe/python/3.11.7/lib/python3.11/site-packages/pandas`, built against the
+numpy 1.x ABI, while the `pytorch/2.9.1-gpu` module supplies numpy 2.4.4. Both halves
+are system-provided and both stay on `sys.path`. The only clean fix was to stop
+importing pandas on that path at all.
+
+The surface turned out to be **one function**: `scripts/plotter.load_psi`, reached via
+`data.py`. It is now `np.loadtxt` — 4.4× faster, and the correctly rounded one (it
+matches CPython's `float()` on 50/50 sampled fields where `pd.read_csv(engine="python")`
+matched on 23/50, so where old and new outputs differ the *old* value was the 1 ulp
+error). The remaining DataFrame code in `plotter.py`/`ml_plotter.py` imports pandas
+lazily. `torchvision` went too — it supplied `transforms.Compose` and nothing else — not
+because it was failing here, but because it pins to an exact torch version.
+
+Measured on a GPU node: **torch 2.9.1+rocm6.3, numpy 2.4.4, matplotlib 3.10.9,
+`cuda True`, Python 3.11.7**. matplotlib is the only thing the path needs beyond torch
+and numpy and the module already has it, so **no venv is required**.
+
+> If a future change reintroduces a pandas import anywhere reachable from
+> `cfd_resnet.py`, the GPU job dies at import with exactly that ValueError.
+> `machine_learning/diagnostics/tests/test_final.py` guards this — it runs the trainer
+> end to end with pandas and torchvision stubbed to raise `ImportError`.
+
+### The GPU QoS shapes how work is submitted
+
+| QoS | MaxSubmitJobsPerUser | MaxJobsPerUser | MaxWall |
+|---|---|---|---|
+| `gpu` | 4 | 1 | 01:00:00 |
+| `gpu-shd` | 2 | 1 | 12:00:00 |
+| `gpu-exc` | 2 | 1 | 12:00:00 |
+
+**`MaxJobsPerUser = 1`** is the binding one: only one GPU job runs at a time, so
+multi-job sweeps buy no wall-clock time — they only add queue waits. And
+`MaxSubmitJobsPerUser = 2` rejects `sbatch --array=0-4` outright with
+`QOSMaxSubmitJobPerUserLimit`, because Slurm counts array tasks individually. Hence
+`archer2/correction_cv_gpu.slurm`, which loops the folds inside one 12 h job, writes
+each fold's `best.json` as it goes, and stops cleanly (naming the folds left, and the
+`FOLD_START` resume command) rather than being killed mid-fold.
+
+`--time` is set to the 12 h maximum deliberately: the GPU epoch time has never been
+measured, there is no `--resume`, and a wall kill loses everything after `best.pt`. Cut
+it back once a run reports its s/epoch — shorter requests backfill sooner.
+
+### Layout on ARCHER2
+
+The GPU work lives in `machine_learning_gpu/`, a **sister** directory to
+`machine_learning/`, so `config.py`'s `PROJECT_ROOT = dirname(ML_DIR)` still resolves to
+`$WORK` and the shared `data/datasets/` is found without re-uploading 641 MB.
+
+One consequence: `data.py:15` and `ml_plotter.py:19` insert `../scripts` on `sys.path`,
+which from a sister directory is the **shared** `$WORK/scripts`. `plotter.py` therefore
+cannot be isolated per-experiment, and a local copy cannot shadow it (the `insert(0, …)`
+puts `$WORK/scripts` ahead of the script's own directory).
+
+## Next steps
+
+The baseline is done (14545701) and its decomposition is read. Cross-validation is
+running. What follows is ordered by what the measurements above actually support.
 
 ### Building the dataset on ARCHER2
 
@@ -592,61 +719,63 @@ locally — stop and find out why.
 cd /work/e609/e609/smikoyan/machine_learning && CFD_DATASET=dataset_spdpconv python data.py
 ```
 
-### 1. The baseline re-run
+### 1. DONE — the baseline (14545701) and its decomposition
+
+Both complete; results in "READ THIS FIRST" above and in `docs/ml_run_log.xlsx`. The two
+free diagnostics both came back positive: γ fitted at **1.00** (was 0.70), and mean vs
+`improvement_robust` **converged** (0.8058 vs 0.7749, against 1.4609 vs 0.8022 before) —
+the 1024² outlier that motivated the robust aggregate is gone.
+
+### 2. RUNNING — cross-validation, five folds
 
 ```bash
-cd /work/e609/e609/smikoyan/machine_learning && sbatch --export=ALL,PADDING=zeros archer2/correction_cpu.slurm
+cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch archer2/correction_cv_gpu.slurm
 ```
 
-`PADDING=zeros` is deliberate. Everything else already defaults to job 14519804's
-config (width 64, depth 6, mse, 60 epochs, `--min-side 64`), so the **data is the only
-changed variable** and the result is directly comparable to that run's
-`robust 0.8022 / damped 0.7542`. ~3.25 h. Chasing `replicate` at the same time would
-repeat the width-cut mistake — five changes in one commit, none attributable.
-
-Two free diagnostics in that run:
-
-- **`--amp-shrink` γ** was fitted at 0.70 on 14519804. If the amplitude is genuinely
-  better predicted now it should come out nearer 1.0. If it stays low, something is
-  still wrong with the amplitude head.
-- **mean vs `improvement_robust`** should converge. `improvement_robust` exists
-  because one 1024² outlier (Re = 3.25) dragged the mean; that outlier *was* the
-  bimodality. If they still diverge, look again.
-
-### 2. Re-derive where the error is
+One job, not five — see the QoS table above. `PADDING=zeros` by default so the CV mean
+is comparable with 14545701. Read it with:
 
 ```bash
-python analyse_checkpoint.py runs/<jobid>/best.pt --split both
+python summarise_cv.py runs/*_cv5f*/best.json
 ```
 
-At width 64 the shape:amplitude marginal value was 1.6:1. Amplitude just got much
-easier, so expect a hard swing toward shape — which changes what is worth doing next.
-The per-epoch log cannot tell you this; the `dAmp` column compares per-grid means
-against a per-sample threshold and the two heads compound.
+The specific question it settles: **is 256² really failing?** 14545701 puts it at 1.04
+on four samples. Pooled over five folds each grid has 15, and `summarise_cv.py` prints a
+`folds where it hurts` row — 4/5 or 5/5 means a real failure worth fixing, 1/5 means a
+bad draw. It also gives the across-fold spread, which is the number that decides whether
+any two configurations actually differ.
 
-### 3. Cross-validation, five folds
+### 3. NEXT — what the measurements now support
 
-```bash
-for f in 0 1 2 3 4; do sbatch --export=ALL,CV_FOLDS=5,FOLD=$f,PADDING=zeros archer2/correction_cpu.slurm; done
-```
+Ordered by what 14545701 actually showed, which is different from the previous ordering
+in this file:
 
-Still the thing that makes any number quotable, and it matters more now: the old seed
-put Re = 3.25 on the 1024² amplitude branch boundary — the hardest available draw.
-That boundary no longer exists, so the previous single-split figures were pessimistic
-in a way that will not reproduce.
-
-### Hold off until the baseline exists
-
-The depth-8/padding separator, `r_sp` as an input channel, and sweep rebalancing are
-all still owed, but they are changes to a model whose baseline cannot currently be
-quoted. Two specifics:
-
-- **`r_sp` needs re-deriving before it is used.** The Poisson identity's accuracy was
-  itself measured against the old reference, so the numbers in "The Poisson structure"
-  are provisional.
-- **Sweep rebalancing** (denser Re, adding 2048²) waits for the same reason — one
-  variable at a time. 2048² also needs `NUMITER` ~1.5e7, since `1−ρ` falls 4×, and
-  `-windowsize 160000` to keep the SP stopping margin above 1.
+- **Do NOT add capacity.** Val/Train is 1.41. The depth-8 separator (`DEPTH=8` with
+  `PADDING` held fixed) is still owed as a *clean* experiment, since 14523085 moved two
+  variables at once, but expect it to be neutral or worse rather than better.
+- **The padding question**, now cheap: rerun the CV sweep with `PADDING=replicate` and
+  compare against the `zeros` sweep with error bars. Two 12 h jobs, one variable.
+- **The 256² amplitude offset** is the most interesting unexplained thing in the
+  project. `dAmp` = 0.32 there in every run on every dataset, unmoved by every change so
+  far, and it is the only grid outside the log₁₀(2) = 0.30 budget. It is also a
+  *generalisation* failure specifically (0.495 train vs 1.037 val, a 2.1× gap, the worst
+  of any grid) — so it is not underfitting.
+- **Boundary mask (was W2.1) — downgraded, and the premise was wrong.** This file and
+  the plan both claimed `c = 0` on `∂Ω` exactly. Measured
+  (`diagnostics/check_cv_boundary.py`): the boundary correction is **7–9 % of interior
+  magnitude at 64²**, falling to 0.04 % at 1024². A hard mask is a good approximation at
+  the large grids and a measurably wrong one at the small ones, and the irrotational
+  runs have the *largest* relative boundary value — the opposite of the "exact for
+  irrotational" claim. Worth testing as an experiment, with a few-pixel ramp rather than
+  a hard zero; not the free constraint it was billed as.
+- **`r_sp` as an input channel still needs the Poisson numbers re-derived.** They were
+  measured against the old broken reference, so "The Poisson structure" below is
+  provisional. `diagnostics/poisson_check.py` is the script; re-running it on
+  `dataset_spdpconv` is half a day and needs no solver change (on irrotational runs
+  `r = ∇²ψ_sp` needs no `zet`).
+- **Sweep rebalancing** (denser Re, adding 2048²) — 2048² needs `NUMITER` ≈ 2e7 and
+  `-windowsize 160000`. Note the resume guard in `scripts/submit_archer2.slurm` now
+  needs `RESUME=1`, which is how a >12 h sweep fits in the walltime.
 
 See "Open threads" for the full list.
 
@@ -672,10 +801,27 @@ local solver runs are gitignored, so they do not show in `git status`, but they 
 30 MB and rsync does not care. With every exclusion in place the payload is 49 files,
 428 KB.
 
+**For GPU work, sync into `machine_learning_gpu/` instead** — a sister directory to
+`machine_learning/`, so `config.py` still resolves the shared `$WORK/data/datasets`.
+Only the training closure is needed there (7 modules plus the slurm scripts); the
+tutorial and classifier files are deliberately left out, since they import torchvision,
+pandas and tqdm — exactly the packages whose absence the GPU path depends on:
+
+```bash
+rsync -avz --include='archer2/' --include='archer2/correction_gpu.slurm' --include='archer2/correction_cv_gpu.slurm' --include='cfd_resnet.py' --include='config.py' --include='create_cfd_dataset.py' --include='data.py' --include='ml_plotter.py' --include='analyse_checkpoint.py' --include='diagnose_residuals.py' --include='summarise_cv.py' --include='collect_runs.py' --exclude='*' machine_learning/ smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/machine_learning_gpu/
+```
+
+`scripts/plotter.py` must go to the **shared** `$WORK/scripts/` — `../scripts` from a
+sister directory resolves there, and a local copy cannot shadow it:
+
+```bash
+rsync -avz scripts/plotter.py smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/scripts/
+```
+
 Then, for a training run:
 
 ```bash
-cd /work/e609/e609/smikoyan/machine_learning && mkdir -p logs && checkScript archer2/correction_cpu.slurm && sbatch archer2/correction_cpu.slurm
+cd /work/e609/e609/smikoyan/machine_learning_gpu && mkdir -p logs && sbatch archer2/correction_gpu.slurm
 ```
 
 Before `sbatch`, confirm on the login node that the **dataset is already there** — the
@@ -889,9 +1035,12 @@ and a convergence-state feature may stop being needed at all.
 
 ## Open threads
 
-**Updated 2026-07-29 (later):** both sweeps are done and merged into
-`dataset_spdpconv`, so the data is no longer the blocker. These are now gated only on
-re-establishing a baseline — see "Immediate next step".
+**Updated 2026-07-29 (evening):** both sweeps are done and merged into
+`dataset_spdpconv`, and the baseline (14545701) is read — so neither the data nor a
+missing reference point is a blocker any more. What gates most of the list now is
+cross-validation: with 4 validation samples per grid and a selection bias of up to
+0.072, a single split cannot resolve the differences these threads are asking about.
+See "Next steps".
 
 - ~~**Regenerate the dataset with a converged DP reference.**~~ Done — `dataset_dpconv`,
   verified (SP 102/102 identical, DP 102/102 moved, `--min-side` unchanged).
@@ -1036,8 +1185,18 @@ rsync command below is written for Machine A.
    learned); draw it after every regenerated sweep. PNGs are gitignored, so run the
    script rather than looking for committed images:
    `python plot_dataset_overview.py --dataset dataset_dpconv --compare dataset_converged`
-6. `machine_learning/archer2/correction_cpu.slurm` — header explains `MIN_SIDE`, the
-   measured per-epoch costs, why `WIDTH` defaults to 64, and why not to set `LOSS=both`.
+6. `machine_learning/archer2/correction_gpu.slurm` — the current training path. Its
+   header explains why no venv is needed, why pandas must not come back, and the hard
+   GPU check. `correction_cpu.slurm` is **deprecated** but still holds the measured
+   per-epoch CPU costs, why `WIDTH` defaults to 64, and why not to set `LOSS=both`.
+7. `docs/ml_run_log.xlsx` — every run and every metric, five sheets (Runs, Per-grid,
+   Datasets, Decomposition, How to read). Rebuild it with
+   `python machine_learning/collect_runs.py` rather than editing cells. The Datasets
+   sheet is the one place recording which sweeps are quotable.
+8. `machine_learning/diagnostics/README.md` — every one-off analysis that produced a
+   number quoted in this file, with which dataset it ran against and whether the finding
+   still stands. Read it before re-running any of them: nine predate the convergence
+   fixes and will now give different answers.
 
 ### Flags added 2026-07-27
 
