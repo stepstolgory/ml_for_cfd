@@ -34,6 +34,11 @@
 #
 #     PADDING=replicate bash archer2/submit_cv.sh
 
+# Submitted as a job ARRAY, not a loop of separate sbatch calls: the folds differ only
+# in one integer, so this is one submission with one job id to watch or scancel, and the
+# scheduler rather than a shell loop decides how many run at once. correction_gpu.slurm
+# reads the fold from SLURM_ARRAY_TASK_ID.
+
 set -euo pipefail
 
 FOLDS=${FOLDS:-5}
@@ -50,16 +55,18 @@ fi
 
 mkdir -p logs
 
-echo "Submitting ${FOLDS} folds: width=${WIDTH} depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING}"
-echo
+echo "Submitting a ${FOLDS}-fold array: width=${WIDTH} depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING}"
 
-for f in $(seq 0 $((FOLDS - 1))); do
-    jid=$(sbatch --parsable \
-        --export=ALL,CV_FOLDS=${FOLDS},FOLD=${f},PADDING=${PADDING},WIDTH=${WIDTH},DEPTH=${DEPTH},EPOCHS=${EPOCHS} \
-        "$SLURM")
-    echo "  fold ${f} -> job ${jid}   (runs/${jid}_cv${FOLDS}f${f})"
-done
+# FOLD is deliberately NOT exported -- the array index supplies it, and an exported FOLD
+# would override it identically in every task.
+jid=$(sbatch --parsable \
+    --array=0-$((FOLDS - 1)) \
+    --export=ALL,CV_FOLDS=${FOLDS},PADDING=${PADDING},WIDTH=${WIDTH},DEPTH=${DEPTH},EPOCHS=${EPOCHS} \
+    "$SLURM")
 
+echo "  array job ${jid}  -> tasks 0..$((FOLDS - 1))"
 echo
-echo "Watch:     squeue -u \$USER"
-echo "Aggregate: python summarise_cv.py runs/*_cv${FOLDS}f*/best.json"
+echo "Watch:      squeue -u \$USER -j ${jid}"
+echo "Cancel all: scancel ${jid}"
+echo "One fold:   scancel ${jid}_2"
+echo "Aggregate:  python summarise_cv.py runs/*_cv${FOLDS}f*/best.json"

@@ -72,6 +72,11 @@
 #SBATCH --output=logs/%x-%j.out
 # NOTE: do NOT add #SBATCH --ntasks or --cpus-per-task on GPU jobs; Slurm
 #       rejects them. They go on the srun line instead.
+# NOTE: keep %j here rather than the %A_%a that is conventional for arrays. %j is the
+#       per-task job id, so it is already unique per array task AND it equals
+#       $SLURM_JOB_ID, which is what names the run directory below. Switching to
+#       %A_%a breaks that correspondence and stops collect_runs.py pairing a log with
+#       its best.json (it matches the trailing digits of the filename).
 
 # Prerequisites first (from `module spider pytorch/2.9.1-gpu`), then the module
 # itself. This runs on a GPU node -- the only place pytorch-gpu will load.
@@ -111,10 +116,18 @@ LR=${LR:-1e-4}
 PADDING=${PADDING:-replicate}
 LOSS=${LOSS:-mse}
 
-# Validation split. Default is the single held-out-Re draw; for cross-validation set
-# CV_FOLDS=5 and submit FOLD=0..4 as five jobs.
+# Validation split. Default is the single held-out-Re draw. For cross-validation submit
+# the whole sweep as ONE job array, which is what archer2/submit_cv.sh does:
+#
+#     sbatch --array=0-4 --export=ALL,CV_FOLDS=5,PADDING=zeros archer2/correction_gpu.slurm
+#
+# The array index IS the fold, and it deliberately takes precedence over an exported
+# FOLD. --export=ALL hands every task the same environment, so a FOLD left in the
+# submitting shell would otherwise make all five tasks silently train the same fold and
+# report a cross-validation spread of zero. SLURM_ARRAY_TASK_ID is per task and cannot
+# do that. FOLD is still honoured for a non-array re-run of a single fold.
 CV_FOLDS=${CV_FOLDS:-0}
-FOLD=${FOLD:-0}
+FOLD=${SLURM_ARRAY_TASK_ID:-${FOLD:-0}}
 if [ "${CV_FOLDS}" -gt 1 ]; then
     SPLIT_ARG="--cv-folds ${CV_FOLDS} --fold ${FOLD}"
     TAG="cv${CV_FOLDS}f${FOLD}"
