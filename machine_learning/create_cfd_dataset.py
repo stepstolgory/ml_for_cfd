@@ -4,7 +4,6 @@ import argparse
 import torch
 import numpy as np
 from torch.utils.data import Dataset, Sampler, Subset
-from torchvision import transforms
 from typing import Callable, Iterable
 import warnings
 import config
@@ -145,6 +144,26 @@ class SizeGroupedBatchSampler(Sampler):
             full, remainder = divmod(len(idxs), limit)
             total += full + (1 if remainder and not self.drop_last else 0)
         return total
+
+
+class Compose(object):
+    """Chain sample transforms, left to right.
+
+    A local stand-in for torchvision.transforms.Compose, which is all this module
+    ever used torchvision for. Dropping the dependency matters on ARCHER2: the
+    torchvision wheel is pinned to an exact torch version, so pip installing it into
+    a venv layered over the pytorch module either refuses to resolve or drags in a
+    second copy of torch that shadows the module's GPU-enabled build. This class is
+    the whole of what was being imported for.
+    """
+
+    def __init__(self, transforms):
+        self.transforms = list(transforms)
+
+    def __call__(self, sample):
+        for t in self.transforms:
+            sample = t(sample)
+        return sample
 
 
 class ToTensor(object):
@@ -313,7 +332,7 @@ def argument_parser(argv=None):
 
 def create_dataset(func, dim, pairs=None):
     return CFDCorrectionDataset(
-        pairs=pairs, transform=transforms.Compose([partial(func, dim=dim), ToTensor()])
+        pairs=pairs, transform=Compose([partial(func, dim=dim), ToTensor()])
     )
 
 

@@ -2,14 +2,22 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import TYPE_CHECKING
 
 import numpy as np
-import pandas as pd
 import matplotlib.pyplot as plt
 
 # NOTE: seaborn is imported lazily inside the functions that use it (the SVC /
 # phase-plot helpers) so that importing this module for plot_loss_curves alone
 # -- e.g. from cfd_resnet.py on ARCHER2 -- does not require seaborn to be present.
+#
+# pandas gets the same treatment, for a harder reason: on ARCHER2 the pandas wheel and
+# the pytorch module's numpy disagree on the compiled numpy ABI, so a module-level
+# import aborts the training job before it starts. Only visualise_score_distribution
+# constructs a DataFrame; the phase-plot helpers just call methods on one they were
+# handed, and plot_loss_curves / plot_correction_breakdown never touch pandas at all.
+if TYPE_CHECKING:  # annotations only; `from __future__ import annotations` defers them
+    import pandas as pd
 
 # scripts/ already owns the field-drawing conventions for this project (imshow with
 # origin="lower", aspect="equal", the [y, x] indexing, colourbar placement). Same
@@ -63,6 +71,7 @@ def visualise_phaseB_data(data: pd.DataFrame):
 
 def visualise_score_distribution(scores, labels):
     import seaborn as sns
+    import pandas as pd  # lazy: see the note at the top of this module
 
     df = pd.DataFrame(
         {

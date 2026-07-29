@@ -1,47 +1,67 @@
 #!/bin/bash --login
 #
-# SP->DP correction ResNet (cfd_resnet.py) on the FULL CFD dataset, single MI210.
-# Same GPU layout as train_gpu.slurm (1 GPU on gpu-shd = 1/4 of a node), but it
-# sources a GPU-side venv because cfd_resnet.py needs scikit-learn / pandas /
-# seaborn on top of the bare pytorch-gpu module (see ONE-TIME SETUP below).
-# cfd_resnet.py has no DDP wiring, so this is a single-process, single-GPU job.
+# SP->DP correction ResNet (cfd_resnet.py) on a single MI210 GPU.
+# Mirrors archer2/correction_cpu.slurm flag for flag -- keep the two in step, so a
+# CPU and a GPU run of the same settings are comparable. cfd_resnet.py has no DDP
+# wiring, so this is a single-process, single-GPU job.
 #
-# Submit from the machine_learning directory (config.py resolves data/_cache
-# paths relative to itself):
-#     cd /work/e609/e609/smikoyan/machine_learning
+# Submit from the machine_learning directory (config.py resolves the dataset and
+# _cache paths relative to itself, so the working dir must be that folder):
+#     cd /work/e609/e609/$USER/machine_learning
 #     mkdir -p logs
-#     checkScript archer2/correction_gpu.slurm
-#     sbatch      archer2/correction_gpu.slurm
+#     sbatch archer2/correction_gpu.slurm
 #
-# ONE-TIME SETUP -- extend-venv-activate ships WITH the pytorch module, which
-# only loads on a GPU node (module spider); GPU nodes have NO internet. So:
-# pre-download wheels on a login node, then build+install offline in a GPU
-# session. cfd_resnet.py's only extra dep (after the lazy-import diet) is pandas.
+# ---------------------------------------------------------------------------
+# DEPENDENCIES -- read this if the job dies at import
+# ---------------------------------------------------------------------------
+# The correction path needs torch + numpy + matplotlib. Nothing else.
 #
-#   # (a) LOGIN node -- download wheels (internet + cray-python live here):
-#   module load cray-python
-#   pip download --dest /work/e609/e609/smikoyan/wheels pandas
+# It used to also pull in pandas and torchvision, and those were the cause of the
+# repeated "numpy version mismatch" aborts on this partition. Both are compiled
+# against something the module already provides -- pandas against a specific numpy
+# C ABI, torchvision against an exact torch version -- so installing either into a
+# venv layered over the module's torch/numpy gives you two incompatible halves.
+# pip cannot fix that by resolving harder; the constraint is binary compatibility.
 #
-#   # (b) interactive GPU node -- pytorch module (=> extend-venv-activate) loads here:
-#   srun --gpus=1 --time=00:20:00 --partition=gpu --qos=gpu-shd --account=e609 --pty /bin/bash
-#   module load load-epcc-module epcc-setup-env
-#   module load pytorch/2.9.1-gpu
-#   python -m venv --system-site-packages /work/e609/e609/smikoyan/pyenvs/cfd-ml-gpu
-#   extend-venv-activate /work/e609/e609/smikoyan/pyenvs/cfd-ml-gpu   # now on PATH
-#   source /work/e609/e609/smikoyan/pyenvs/cfd-ml-gpu/bin/activate
-#   pip install --no-index --find-links=/work/e609/e609/smikoyan/wheels pandas
-#   python -c "import torch, pandas; print(torch.__version__, torch.cuda.is_available())"
-#   exit
-#   # Do NOT pip install torch -- it comes from the pytorch-gpu module at runtime.
+# Both are now gone from this path:
+#   * pandas   was reached through scripts/plotter.load_psi. That is pure numpy now
+#              (np.loadtxt, which is correctly rounded where the old pandas parser
+#              was 1 ulp out). The DataFrame code that remains in plotter.py and
+#              ml_plotter.py imports pandas lazily, inside the functions using it.
+#   * torchvision supplied transforms.Compose and nothing else -- now a local class
+#              in create_cfd_dataset.py.
+# Verified by running this trainer end to end with both replaced by stubs that raise
+# ImportError on import.
+#
+# NO VENV IS NEEDED. Measured on a GPU node, 2026-07-29, pytorch/2.9.1-gpu:
+#
+#   Python 3.11.7
+#   torch 2.9.1+rocm6.3   numpy 2.4.4   torch.cuda.is_available() True
+#   matplotlib 3.10.9                      <- the only extra this path needs
+#   import pandas       -> ValueError: numpy.dtype size changed, may indicate binary
+#                          incompatibility. Expected 96 from C header, got 88 from
+#                          PyObject
+#   import torchvision  -> OK
+#
+# So the module already provides everything: torch, numpy and matplotlib. tqdm comes
+# in with torch. There is nothing left to install, and the venv line below is gone.
+#
+# The pandas failure above is worth understanding before anyone tries to "fix" it by
+# installing something. That pandas is cray-python's, at
+# /opt/cray/pe/python/3.11.7/lib/python3.11/site-packages/pandas, built against the
+# numpy 1.x ABI -- while the pytorch module supplies numpy 2.4.4. Both halves are
+# system-provided and still on sys.path together, so no venv arrangement fixes it
+# cleanly; the only clean fix was to stop importing pandas on this path at all.
+# If a future change reintroduces a pandas import anywhere reachable from
+# cfd_resnet.py, this job dies at import with exactly that ValueError.
 #
 # EPCC build reference (authoritative; use it if the above drifts):
 #   https://github.com/hpc-uk/build-instructions/blob/main/pyenvs/pytorch/build_pytorch_2.9.1_archer2_gpu.md
 #
-# CAVEATS (same as the CPU script):
-#   * NO CHECKPOINTING -- if the job hits --time it loses everything. Size
-#     --epochs to finish, or port save_checkpoint/maybe_resume from train_resnet.py.
-#   * --norm-factor 5e-7 is tuned to the small-grid residual scale; a compromise
-#     on the full set (val_relL2 is scale-free, so it stays comparable).
+# Watch val_improvement, not val_relL2: it is the ratio
+#   ||(psi_sp + correction) - psi_dp|| / ||psi_sp - psi_dp||
+# so below 1.0 the correction genuinely helps and at/above 1.0 it is making the field
+# worse. relL2 is computed on the normalised correction shape and cannot show this.
 
 #SBATCH --job-name=cfd-correction-gpu
 #SBATCH --account=e609
@@ -57,7 +77,7 @@
 # itself. This runs on a GPU node -- the only place pytorch-gpu will load.
 module -q load load-epcc-module epcc-setup-env
 module -q load pytorch/2.9.1-gpu
-source /work/e609/e609/smikoyan/pyenvs/cfd-ml-gpu/bin/activate
+# No venv: the module already provides torch, numpy and matplotlib. See the header.
 
 # /home is not mounted on compute nodes; redirect caches that default to $HOME.
 export HOME=${HOME/home/work}
@@ -67,22 +87,82 @@ export MPLCONFIGDIR=${HOME}/.cache/matplotlib
 # 1 GPU on gpu-shd is allocated 1/4 of the node: 8 of 32 cores.
 export OMP_NUM_THREADS=8
 
-OUT=${SLURM_SUBMIT_DIR}/runs/${SLURM_JOB_ID}
+# Which sweep to train on. Passed explicitly so the log records it -- see the note in
+# correction_cpu.slurm about a run whose dataset could not be recovered from its log.
+# dataset_spdpconv (2026-07-29) is the current one; its predecessors have an
+# unconverged DP reference (dataset_converged) or early-stopping SP runs at 1024^2
+# (dataset_dpconv) and must not be trained on.
+DATASET=${DATASET:-dataset_spdpconv}
+
+# Smallest grid to train on; 0 = no filter. Set from diagnose_residuals.py, which is
+# unchanged at 64 across dataset_converged, dataset_dpconv and dataset_spdpconv.
+# Re-run that diagnostic and reset this whenever the sweep settings change.
+MIN_SIDE=${MIN_SIDE:-64}
+MIN_SIDE_ARG=""
+if [ "${MIN_SIDE}" -gt 0 ]; then MIN_SIDE_ARG="--min-side ${MIN_SIDE}"; fi
+
+# Defaults match correction_cpu.slurm so the two are directly comparable. Override at
+# submit time rather than editing this file:
+#     sbatch --export=ALL,WIDTH=96,EPOCHS=90 archer2/correction_gpu.slurm
+WIDTH=${WIDTH:-64}
+DEPTH=${DEPTH:-6}
+EPOCHS=${EPOCHS:-60}
+LR=${LR:-1e-4}
+PADDING=${PADDING:-replicate}
+LOSS=${LOSS:-mse}
+
+# Validation split. Default is the single held-out-Re draw; for cross-validation set
+# CV_FOLDS=5 and submit FOLD=0..4 as five jobs.
+CV_FOLDS=${CV_FOLDS:-0}
+FOLD=${FOLD:-0}
+if [ "${CV_FOLDS}" -gt 1 ]; then
+    SPLIT_ARG="--cv-folds ${CV_FOLDS} --fold ${FOLD}"
+    TAG="cv${CV_FOLDS}f${FOLD}"
+else
+    SPLIT_ARG="--held-out-re 4"
+    TAG="w${WIDTH}d${DEPTH}"
+fi
+
+# Per-job output directory (best.pt, best.json, shrink.json, loss_curve.png land here).
+OUT=${SLURM_SUBMIT_DIR}/runs/${SLURM_JOB_ID}_${TAG}
 mkdir -p "${OUT}"
 
+echo "[slurm] width=${WIDTH} depth=${DEPTH} epochs=${EPOCHS} lr=${LR} loss=${LOSS}" \
+     "padding=${PADDING} ${SPLIT_ARG} out=${OUT}"
+
+cd "${SLURM_SUBMIT_DIR}"
+
 # --- sanity check: is a GPU actually visible? --------------------------------
+# cfd_resnet.py picks its device with torch.cuda.is_available() and falls back to CPU
+# silently. On a GPU allocation that fallback is never what you want -- it burns GPU
+# node-hours at CPU speed and the log looks normal -- so fail the job here instead.
+# (The ROCm build of PyTorch reports AMD devices through the `cuda` API.)
 srun --ntasks=1 rocm-smi
+srun --ntasks=1 python -c "
+import sys, torch
+if not torch.cuda.is_available():
+    sys.exit('FATAL: torch.cuda.is_available() is False -- this job would have '
+             'trained on CPU. Check the pytorch-gpu module loaded and that no '
+             'pip-installed torch is shadowing it.')
+print(f'[gpu] torch {torch.__version__} on {torch.cuda.get_device_name(0)}')
+" || exit 1
 
 # --- train -------------------------------------------------------------------
-cd "${SLURM_SUBMIT_DIR}"
 srun --ntasks=1 --cpus-per-task=8 --hint=nomultithread \
      python cfd_resnet.py \
-        --precision   f32norm \
-        --norm-factor 5e-7 \
-        --size-mode   fcn \
-        --use-params \
-        --depth       6 \
-        --epochs      60 \
-        --lr          1e-3 \
-        --val-frac    0.2 \
-        --out-dir     "${OUT}"
+        --dataset       "${DATASET}" \
+        --precision     f32norm \
+        --size-mode     fcn \
+        ${MIN_SIDE_ARG} \
+        ${SPLIT_ARG} \
+        --loss          "${LOSS}" \
+        --width         "${WIDTH}" \
+        --depth         "${DEPTH}" \
+        --padding-mode  "${PADDING}" \
+        --batch-size    16 \
+        --epochs        "${EPOCHS}" \
+        --lr            "${LR}" \
+        --weight-decay  1e-4 \
+        --clip-grad     1.0 \
+        --num-workers   8 \
+        --out-dir       "${OUT}"

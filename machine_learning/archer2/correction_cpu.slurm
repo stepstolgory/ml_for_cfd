@@ -34,11 +34,21 @@
 #   * The job checkpoints to $OUT/best.pt on the best validation improvement ratio, so
 #     hitting --time no longer loses the run -- but there is still no --resume, so a
 #     truncated run must be restarted from scratch. Size --epochs to finish.
-#   * The venv needs pandas and matplotlib on top of the module's torch/numpy.
-#     NOT seaborn and NOT scikit-learn: ml_plotter imports seaborn lazily inside the
-#     SVC helpers precisely so this path does not need it (ml_plotter.py:7), and
-#     scikit-learn is only pulled in by group_train_test_split, which the correction
-#     path does not use. pandas comes in via scripts/plotter.load_psi.
+#   * The venv needs ONLY matplotlib on top of the module's torch/numpy.
+#     NOT pandas, NOT torchvision, NOT seaborn, NOT scikit-learn:
+#       - pandas was reached via scripts/plotter.load_psi, which is now pure numpy
+#         (and, as it happens, correctly rounded where the pandas parser was 1 ulp
+#         out); the remaining DataFrame code in plotter/ml_plotter imports pandas
+#         lazily inside the functions that need it.
+#       - torchvision supplied transforms.Compose and nothing else. That is now a
+#         local class in create_cfd_dataset.py.
+#       - seaborn is imported lazily inside the SVC helpers (ml_plotter.py).
+#       - scikit-learn is only pulled in by group_train_test_split, unused here.
+#     This is not cosmetic. pandas and torchvision are compiled against a specific
+#     numpy ABI and a specific torch version respectively, so layering them over a
+#     module-provided torch/numpy is what was aborting the GPU jobs at import time.
+#     Verified by running this trainer end to end with both packages replaced by
+#     stubs that raise ImportError.
 #
 # Watch val_improvement, not val_relL2: it is the ratio
 #   ||(psi_sp + correction) - psi_dp|| / ||psi_sp - psi_dp||
