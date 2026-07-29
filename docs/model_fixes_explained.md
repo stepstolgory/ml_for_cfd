@@ -30,8 +30,30 @@ this is what survived contact.
 | The receptive field was far too small (29 px for a global mode) | **Held** — dilation to 257 is load-bearing | §3.5 |
 | Normalising the target by `rms(res)` makes the model unusable at inference | **Held** — the two-head split is load-bearing | §3.3 |
 | InstanceNorm was deleting the amplitude being predicted | **Held** | §3.6 |
-| 445k parameters was too many; cut width 64 → 32 | **WRONG.** Reverting it is the single largest improvement so far (robust 1.0582 → 0.8022). The model was *underfit* the entire time | §3.9 |
+| 445k parameters was too many; cut width 64 → 32 | **WRONG**, then **partly re-instated.** Reverting it looked like the largest improvement so far (robust 1.0582 → 0.8022) — but see the 2026-07-29 row below: that difference is 1 sd of the measurement noise, so it was never established, and at width 64 the model is now demonstrably *over*fit (val/train 1.64) | §3.9, §3.13 |
 | Their padding is periodic, so ours "must be zeros" | **WRONG.** Ruling one option out did not select another; zeros is also wrong here and leaves a measurable artefact | §5 |
+
+### Correction added 2026-07-29 — the comparisons themselves were unmeasurable
+
+Cross-validation (job 14550702, five folds) put the fold-to-fold standard deviation of
+the headline metric at **0.254**, so nothing below roughly **0.5** is resolved by a
+single split. Every comparison this document draws a conclusion from is inside that:
+
+| Comparison | Δ | Verdict |
+|---|---|---|
+| width 32 → 64 (§3.9, the "largest improvement so far") | 0.256 | ~1 sd — the *most* likely to be real of any of these, still not established |
+| depth 6 → 8 | 0.019 | noise |
+| mse → mse+physics | 0.098 | noise |
+| broken data → fixed data | 0.027 | noise |
+| best-epoch vs converged plateau | 0.072 | noise, and systematic — see §3.13 |
+
+This does **not** retract the *reasons* for those changes. The DP reference really was
+unconverged; that was established physically — the reference had moved further than the
+correction being learned — and not from this metric. What it retracts is every claim
+that one configuration *beat* another. The mechanism-level arguments in §3.1–3.12 stand
+on their own evidence; the score comparisons attached to them do not.
+
+The general lesson is §3.13, and it is the most transferable thing in this document.
 
 Two things about *how* those errors happened, which are more transferable than the
 errors themselves:
@@ -45,6 +67,12 @@ A third lesson was learned after this document was first written and is now §3.
 **a compound metric has to be decomposed before you optimise it.** Doing that is what
 caught the width error, and skipping it is what caused a second wrong call — see the
 note at the head of §3.12.
+
+A fourth, learned last and costing the most, is §3.13: **measure the noise floor of your
+metric before comparing anything with it.** One 53-minute cross-validation sweep showed
+that the differences all three lessons above were argued from — and every configuration
+choice in this document — sat below the measurement error. It should have been the first
+experiment run, not the twelfth.
 
 ---
 
@@ -496,6 +524,57 @@ the combined score is worse than either oracle.
 
 ---
 
+### 3.13 Measure your noise floor before you compare anything
+
+*Added 2026-07-29, after cross-validation showed that every comparison in this document
+was smaller than the measurement error.*
+
+This project spent weeks choosing between configurations on differences of 0.02 to 0.10
+in the headline metric. Then one cross-validation sweep — five folds, **53 minutes** on
+one GPU — showed the fold-to-fold standard deviation was **0.254**. Nothing below about
+0.5 had ever been resolvable. The comparisons were not close calls; they were readings
+taken with an instrument two orders of magnitude too coarse.
+
+The failure is easy to miss because a single split produces a number with four decimal
+places and no error bar attached. Nothing about `robust 0.8022` announces that rerunning
+it with a different held-out set would give 1.37.
+
+Two distinct effects, worth separating because they need different remedies:
+
+**Resampling variance.** Which conditions land in validation changes the score by ±0.25
+here. The remedy is to resample — k-fold over a *grouping* variable, not over samples —
+and to compare only differences larger than about 2 sd.
+
+**Selection bias.** Choosing the best epoch on validation and then reporting that same
+split biases the result low, systematically. Measured across five runs here: −0.016,
+−0.023, −0.040, −0.041, −0.072, every one in the same direction. The remedy is to report
+the converged plateau, or to select on one split and report on another.
+
+The costs are wildly asymmetric, which is the practical argument. Measuring the noise
+floor cost under an hour. Not measuring it cost several rounds of experiments whose
+conclusions have now been withdrawn — including one, the width cut, that was withdrawn,
+acted on, credited as the largest improvement in the project, and has now been withdrawn
+again from the other side.
+
+> **Rule:** Before comparing two configurations, measure the spread of your metric under
+> resampling. Quote it alongside every number. If you cannot afford to measure it, you
+> cannot afford to believe the comparison either — and it is usually far cheaper than
+> the experiments you are running with it.
+
+> **Rule:** A number selected on validation and reported on that same validation set is
+> not an estimate of anything. Either report the converged value, or hold out a third
+> split. The bias is small, consistent, and in the flattering direction, which is the
+> worst combination for noticing it.
+
+> **Corollary, and the reason this sits next to §3.12:** decomposing a metric (§3.12)
+> tells you *what* to fix; the noise floor tells you *whether you could tell if you had*.
+> Both are needed. The decomposition that reclassified 256² as a generalisation failure
+> was run on a single split, and cross-validation did not reproduce it — that grid was
+> the single split's worst and the CV median's best-behaved. Decomposition on an
+> unresolved measurement inherits the noise.
+
+---
+
 ## 4. Why the small grids are unlearnable — the numerical argument
 
 Worth understanding properly rather than taking on faith.
@@ -697,6 +776,11 @@ For any field-to-field (or image-to-image) regression:
 19. If it mixes several predicted quantities, have I decomposed it by oracle substitution
     to find out which one to work on — *both* arms, not one?
 20. Do I have an ablation isolating the change that mattered?
+21. **Do I know the spread of this metric under resampling?** Is the difference I am
+    about to act on bigger than it? (§3.13 — the one that would have saved the most
+    time here, and the cheapest to have run first.)
+22. Was the number I am quoting *selected* on the split I am quoting it from? If so it
+    is biased in the flattering direction and is not an estimate.
 
 ---
 

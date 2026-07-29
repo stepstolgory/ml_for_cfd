@@ -20,6 +20,42 @@ i.e. predict the precision-induced error field.
   is *not* steady state; ours is, which makes supervised learning better posed here than
   it was for them (their §5/Fig. 6 report pure supervised learning failed for them).
 
+### What the model is for, and how success is judged (from the supervisor, 2026-07-29)
+
+Take a **converged** single-precision field and promote it as close to double precision
+as possible. Three levels, each strictly harder; the more that land, the better.
+
+| Level | Claim | Status |
+|---|---|---|
+| **1. Interpolation** | Improve at Re inside the sampled range (bounds −1, 0 … 3.7) and scales 2–32 | Being measured now — leave-one-Re-out, job in flight |
+| **2. Extrapolation** | Improve with Re = 3.7 held out; at 2048²; better still on a non-32-base grid such as 1000×1000 | `--held-out-re-values` now exists for the Re part. 2048² and 1000×1000 need new sweeps |
+| **3. Transfer** | Same method and architecture — **not** the same weights — on a different geometry: holes moved, or one removed | Not started. Needs a sweep with different `-wrbase/-wbbase/-hbase/-bbase` |
+
+**Any improvement over single precision counts.** The supervisor's framing is that a
+correction which reliably lowers the error is a "free" upgrade to the simulation output,
+so the bar is the improvement ratio below 1.0 — not some particular margin below it.
+That makes the *reliability* of the improvement the thing to establish, which is why the
+fold-to-fold spread matters more here than the central value.
+
+**This reframes the 5-fold CV result.** Five-fold removes 3 of the 15 interior Re at a
+time, and when those land adjacent it leaves a 0.5-wide hole. Level 1 deployment trains
+on all 15, so a new Re is at most 0.125 from one the model has seen — half the distance
+it already handles. **The 5-fold number (1.0324) is therefore pessimistic for Level 1**,
+and leave-one-Re-out (`--cv-folds 15`, 15 interior values) is the protocol that matches
+the actual claim. Even that is ~2× harder than deployment, so it is a conservative
+estimate rather than a flattering one.
+
+**A technical risk specific to Level 2, worth knowing before the 2048² sweep is run.**
+The network is fully convolutional with normalised coordinate planes, so the *shape*
+head transfers to any resolution by construction. But the model conditions on
+`log2_scale`, and the trained range is scales 1–32, i.e. log2 0–5. 2048² is scale 64 →
+log2 **6**, outside it: the amplitude head would be extrapolating on a conditioning
+feature it has never seen, and the true amplitude grows ~4× per doubling. 1000×1000 is
+the *safer* extrapolation test despite sounding harder — scale 31.25 → log2 4.97, inside
+the range. The measured N²·ε ladder (5/20/95/458/1928/5459 eps across the five grids)
+is a candidate structural prior: impose that scaling on the amplitude head rather than
+asking it to learn the extrapolation.
+
 ## READ THIS FIRST — status as of 2026-07-29 (evening)
 
 **Both convergence problems are FIXED, verified, and merged. Use
@@ -68,6 +104,18 @@ not because anything is outstanding.
 > **Cost is no longer a constraint.** All five folds ran in **53 minutes** on one GPU
 > (~10 min/fold, ~9.6 s/epoch against 185 s/epoch on CPU — 19× faster). The 12 h
 > walltime request is 13× more than needed.
+>
+> **Two jobs are in flight as of 2026-07-29 evening.** Record their IDs here when they
+> land:
+>
+> - **Leave-one-Re-out**, `sbatch --export=ALL,CV_FOLDS=15 archer2/correction_cv_gpu.slurm`
+>   — 15 folds, ~2.5 h. This is the Level 1 number. Expect it to beat 1.0324, because
+>   every held-out Re keeps both neighbours.
+> - **Capacity sweep**, `archer2/capacity_sweep_gpu.slurm` — widths 16/32/64 × 5 folds,
+>   ~1.2 h. Tests the one problem established independently of any single fold: 453k
+>   parameters against 70 training pairs, val/train 1.64. A width wins only by more than
+>   ~2 sd; if nothing separates, the answer is "capacity is not the lever", not "the
+>   smallest number is best".
 
 **The baseline landed: job 14545701.** `PADDING=zeros`, width 64, depth 6, 60 epochs on
 `dataset_spdpconv`. It was the first run on a sound dataset — every earlier completed
