@@ -1263,6 +1263,16 @@ rsync command below is written for Machine A.
 | `--cv-folds` / `--fold` | 0 / 0 | K disjoint, exhaustive folds over interior Re; overrides `--held-out-re` |
 | `--amp-shrink` | `None` | damping γ. `None` fits it on train after training; `1.0` disables |
 
+### Flag added 2026-07-29 (evening)
+
+| flag | default | what it does |
+|---|---|---|
+| `--held-out-re-values RE [RE …]` | `None` | Validate on these exact Reynolds numbers. Overrides `--cv-folds` and `--held-out-re`, and is the **only** way to hold out an endpoint — the other two draw from the interior on purpose, so neither can measure extrapolation past the sampled range. Refuses a value that is not in the sweep, listing what is. Slurm: `--export=ALL,HELD_RE=3.7`. |
+
+This is what the Level 2 goal needs. `--held-out-re 4` and `--cv-folds` both answer
+"can it interpolate between conditions it has seen"; only this one answers "does it hold
+up past the edge", which is a different and harder question.
+
 Environment overrides in the slurm script: `WIDTH DEPTH EPOCHS LR LOSS PADDING CV_FOLDS
 FOLD MIN_SIDE`, e.g. `sbatch --export=ALL,DEPTH=8 archer2/correction_cpu.slurm`.
 

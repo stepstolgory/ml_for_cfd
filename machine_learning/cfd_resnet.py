@@ -558,7 +558,20 @@ def parse_args():
         "--held-out-re",
         type=int,
         default=4,
-        help="Number of Reynolds numbers reserved for validation (0 = random split).",
+        help="Number of Reynolds numbers reserved for validation (0 = random split). "
+        "Drawn from the INTERIOR only, so it can never hold out the endpoints.",
+    )
+    p.add_argument(
+        "--held-out-re-values",
+        type=float,
+        nargs="+",
+        default=None,
+        metavar="RE",
+        help="Hold out these exact Reynolds numbers instead of drawing a count. "
+        "Overrides --cv-folds and --held-out-re. This is the only way to validate on "
+        "an ENDPOINT (e.g. --held-out-re-values 3.7), which the other two deliberately "
+        "exclude -- so it is how extrapolation past the sampled range gets measured "
+        "rather than interpolation within it.",
     )
     p.add_argument(
         "--cv-folds",
@@ -612,7 +625,28 @@ def main():
     if not pairs:
         raise SystemExit("[data] no runs left after filtering")
 
-    if args.cv_folds > 1:
+    if args.held_out_re_values:
+        # Named Re, checked against what is present. pick_held_out_re and cv_folds_re
+        # both DROP the endpoints on purpose -- Re = -1 is the irrotational sentinel and
+        # the largest Re sits at the Jacobi stability limit -- so neither can ever put
+        # them in validation. That is right for measuring interpolation and wrong for
+        # measuring extrapolation, which is what this flag is for.
+        available = sorted({float(p.re) for p in pairs})
+        held = [float(r) for r in args.held_out_re_values]
+        missing = [r for r in held if not any(abs(r - a) < 1e-9 for a in available)]
+        if missing:
+            raise SystemExit(
+                f"[data] --held-out-re-values {missing} not present. "
+                f"Available: {available}"
+            )
+        train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
+        edges = [r for r in held if r in (available[0], available[-1])]
+        print(f"[data] holding out NAMED Re={held} for validation"
+              + (f" (EXTRAPOLATION: {edges} is at the edge of the sampled range)"
+                 if edges else ""))
+        if not train_pairs:
+            raise SystemExit("[data] holding those out leaves no training pairs")
+    elif args.cv_folds > 1:
         folds = cv_folds_re(pairs, args.cv_folds, seed=args.seed)
         held = folds[args.fold % args.cv_folds]
         train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
@@ -620,6 +654,9 @@ def main():
             f"[data] CV fold {args.fold % args.cv_folds} of {args.cv_folds}: "
             f"holding out Re={held}"
         )
+        # Logged because cv_folds_re is NOT reproducible across numpy versions: the same
+        # seed gives a different partition under numpy 2.3.5 and 2.4.4. This line is the
+        # only record of which folds an actual run used -- read it, do not recompute it.
         print(f"[data] all folds: {folds}")
     elif args.held_out_re > 0:
         held = pick_held_out_re(pairs, args.held_out_re, seed=args.seed)

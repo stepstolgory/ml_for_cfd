@@ -135,7 +135,17 @@ LOSS=${LOSS:-mse}
 # fold and report a cross-validation spread of zero -- a bug that reads as a result.
 CV_FOLDS=${CV_FOLDS:-0}
 FOLD=${SLURM_ARRAY_TASK_ID:-${FOLD:-0}}
-if [ "${CV_FOLDS}" -gt 1 ]; then
+
+# HELD_RE names exact Reynolds numbers and beats both of the others. It is the only way
+# to validate on an ENDPOINT -- pick_held_out_re and cv_folds_re both drop Re = -1 and
+# the largest Re on purpose, so neither can ever measure extrapolation past the sampled
+# range. For the Level 2 test:
+#     sbatch --export=ALL,HELD_RE=3.7 archer2/correction_gpu.slurm
+HELD_RE=${HELD_RE:-}
+if [ -n "${HELD_RE}" ]; then
+    SPLIT_ARG="--held-out-re-values ${HELD_RE}"
+    TAG="held$(echo "${HELD_RE}" | tr -d ' .-')"
+elif [ "${CV_FOLDS}" -gt 1 ]; then
     SPLIT_ARG="--cv-folds ${CV_FOLDS} --fold ${FOLD}"
     TAG="cv${CV_FOLDS}f${FOLD}"
 else
