@@ -169,7 +169,65 @@ contains
 
     end subroutine writedatafiles
 
-    subroutine writerawfieldfiles(psi, m, n, nrun, outdir, comm)
+    subroutine writesnapindex(nrun, isnap, iter, error, outdir)
+
+        !  One line per convergence snapshot: which iteration it was taken at and what
+        !  the normalised error was there.  Rank 0 only; appends, so the file accumulates
+        !  across the run and is complete when the run ends.
+        !
+        !  This exists because a snapshot field on its own is unusable -- the ML side has
+        !  to know how converged each input was, and that is not recoverable from the
+        !  field alone.  Written as its own file rather than appended to inputs.dat
+        !  because inputs.dat is one row per run with a fixed schema, and several tools
+        !  parse it positionally.
+
+        integer :: nrun, isnap, iter
+        real(np) :: error
+        character(len=*) :: outdir
+        character(len=512) :: fname
+        integer, parameter :: iounit = 11
+        logical :: exists
+
+        if (len_trim(outdir) > 0) then
+            write(fname, '(a,a,i0,a)') trim(outdir), '/snapshots_', nrun, '.txt'
+        else
+            write(fname, '(a,i0,a)') 'snapshots_', nrun, '.txt'
+        end if
+
+        inquire(file=fname, exist=exists)
+
+        open(unit=iounit, file=fname, position='append', action='write')
+
+        if (.not. exists) then
+            write(iounit, '(a)') '# snapshot index for one run'
+            write(iounit, '(a)') '# isnap iter error'
+        end if
+
+        write(iounit, '(i0,1x,i0,1x,e16.9)') isnap, iter, error
+
+        close(iounit)
+
+    end subroutine writesnapindex
+
+
+    subroutine writerawfieldfiles(psi, m, n, nrun, outdir, comm, fieldname, nametag)
+
+        !  Writes any [0:m+1, 0:n+1] slab-decomposed field to
+        !      <outdir>/<fieldname>_<nrun><nametag>.dat
+        !
+        !  `fieldname` and `nametag` were added 2026-07-30 for the zeta dump and the
+        !  convergence snapshots. The routine was already generic in its array argument
+        !  but hardcoded the name 'psi_<nrun>.dat', so it could only ever write one field.
+        !
+        !  NAMING IS LOAD-BEARING, do not "tidy" it. scripts/dataset.py:112 globs
+        !  **/psi_*.dat recursively and then keeps only names matching psi_(\d+)\.dat$.
+        !  So:
+        !    psi_7.dat        -> paired as run 7, as before
+        !    zet_7.dat        -> never matched by the glob at all
+        !    psi_7_s03.dat    -> matched by the glob, REJECTED by the regex, skipped
+        !  A snapshot named psi_7.dat in a subdirectory would instead be picked up as a
+        !  duplicate of run 7 and silently shadow it. Keep the nametag non-empty for
+        !  anything that is not the converged field.
 
         integer :: m, n, nrun, comm    ! n is the local slab height (ln)
         integer, parameter :: iounit = 10, tag = 1
@@ -179,7 +237,7 @@ contains
         integer, dimension(MPI_STATUS_SIZE) :: status
         integer :: size, rank, ierr, irank, i, j
 
-        character(len=*) :: outdir
+        character(len=*) :: outdir, fieldname, nametag
         character(len=512) :: psi_file_name
 
         call mpi_comm_size(comm, size, ierr)
@@ -189,9 +247,11 @@ contains
 
         if (rank == 0) then
             if (len_trim(outdir) > 0) then
-                write(psi_file_name, '(a,a,i0,a)') trim(outdir), '/psi_', nrun, '.dat'
+                write(psi_file_name, '(a,a,a,a,i0,a,a)') trim(outdir), '/', &
+                        trim(fieldname), '_', nrun, trim(nametag), '.dat'
             else
-                write(psi_file_name, '(a,i0,a)') 'psi_', nrun, '.dat'
+                write(psi_file_name, '(a,a,i0,a,a)') trim(fieldname), '_', nrun, &
+                        trim(nametag), '.dat'
             end if
 
             open(unit=iounit, file=psi_file_name, form='formatted')

@@ -121,6 +121,28 @@ program cfd
 
     logical :: irrotational = .true., checkerr = .false., converged = .false.
 
+    !  Convergence snapshots (-nsnap), added 2026-07-30.
+    !
+    !  Dumps the field at nsnap points on its way to convergence, so the ML side gets
+    !  samples of the correction operator at a range of residual magnitudes instead of
+    !  only the converged one. The solver is deterministic, so these are exact and
+    !  reproducible, not noisy replicas.
+    !
+    !  Spaced by ERROR, not by a fraction of the iteration count. The run stops when it
+    !  converges, so the total iteration count is not known while the loop is running and
+    !  a fraction of it cannot be computed online; a fraction of numiter (the cap) would
+    !  put every snapshot after convergence. The thresholds are therefore built once, at
+    !  the first iteration, log-spaced from the initial error down to the tolerance, and a
+    !  snapshot is taken the first time the error drops below each one.
+    !
+    !  Requires -tol > 0 (checkerr): with no error to threshold on there is nothing to
+    !  space the snapshots along.
+    integer :: nsnap = 0               ! -nsnap; 0 disables
+    integer :: isnap = 1               ! next threshold to cross
+    logical :: snapready = .false.
+    real(np), allocatable :: snapthresh(:)
+    character(len=32) :: snaptag
+
     !  Some auxiliary parameters and variables
 
     integer :: m, n, ln, b, h, wr, wb
@@ -149,7 +171,7 @@ program cfd
 
     if (command_argument_count() .lt. 2) then
         write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-v infill speed] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-convmode point|window] [-windowsize N] [-outdir output directory]'
+        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-convmode point|window] [-windowsize N] [-nsnap N] [-outdir output directory]'
         stop
     end if
 
@@ -242,6 +264,12 @@ program cfd
                         read(tmparg, *) windowsize
                         i = i + 1
                     end if
+                case ("-nsnap")
+                    if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) nsnap
+                        i = i + 1
+                    end if
                 case ("-outdir")
                     if (i .lt. nargs) then
                         call get_command_argument(i+1, outdir)
@@ -254,6 +282,15 @@ program cfd
         end do
 
         if (tolerance .gt. 0.0) checkerr = .true.
+
+        !  Snapshots need an error to space themselves along; refuse rather than
+        !  silently writing nothing, since a sweep that quietly produced no snapshots
+        !  would look like a successful run.
+        if (nsnap .gt. 0 .and. .not. checkerr) then
+            write(*,*) 'ERROR: -nsnap requires -tol > 0 (snapshots are spaced by ', &
+                    'convergence error, so there must be an error to threshold on)'
+            call mpi_abort(comm, 1, ierr)
+        end if
 
         !  Resolve the convergence mode (mpi_abort so all ranks die together
         !  on bad input rather than deadlocking on the broadcasts below)
@@ -327,6 +364,10 @@ program cfd
     call mpi_bcast(checkerr,  1, MPI_LOGICAL, 0, comm, ierr)
     call mpi_bcast(windowconv,  1, MPI_LOGICAL, 0, comm, ierr)
     call mpi_bcast(windowsize,  1, MPI_INTEGER, 0, comm, ierr)
+    ! Every rank must agree on nsnap: writerawfieldfiles is collective (rank 0 gathers
+    ! each slab in turn), so a rank that thought snapshots were off would never post its
+    ! send and the whole job would hang.
+    call mpi_bcast(nsnap,  1, MPI_INTEGER, 0, comm, ierr)
 
     ! Allocated after the broadcast so every rank sizes its buffer identically.
     ! Only window mode reads it, but allocating unconditionally keeps the array
@@ -549,6 +590,66 @@ program cfd
 
         end if
 
+        !  Convergence snapshots.  Placed here, after the copy-back and the halo swap,
+        !  so psi and zet are the current fields with consistent halos -- the same state
+        !  the converged write at the end of the run sees.
+        !
+        !  All ranks hold the same `error` (it is allreduced above), so they all decide
+        !  to snapshot on the same iteration and enter the collective write together.
+
+        if (nsnap .gt. 0 .and. checkerr) then
+
+            !  Build the threshold ladder once, from the error actually observed at the
+            !  first iteration down to the tolerance the run will stop at.  Log-spaced,
+            !  so the snapshots are evenly spread in orders of magnitude of residual
+            !  rather than bunched where the solver happens to spend its iterations.
+
+            if (.not. snapready) then
+                allocate(snapthresh(nsnap))
+                do i = 1, nsnap
+                    snapthresh(i) = exp(log(error) + (log(tolerance) - log(error)) &
+                            * real(i, np) / real(nsnap + 1, np))
+                end do
+                snapready = .true.
+                if (rank == 0) then
+                    write(*,*) 'SNAPSHOTS: ', nsnap, ' thresholds from ', &
+                            snapthresh(1), ' down to ', snapthresh(nsnap)
+                end if
+            end if
+
+            !  A single iteration can cross several thresholds at once early on, when
+            !  the error is falling fast, so this is a loop rather than an if.
+
+            do while (isnap .le. nsnap)
+
+                if (error .ge. snapthresh(isnap)) exit
+
+                write(snaptag, '(a,i2.2)') '_s', isnap
+
+                call writerawfieldfiles(psi, m, ln, nrun, outdir, comm, 'psi', &
+                        trim(snaptag))
+
+                if (.not. irrotational) then
+                    call writerawfieldfiles(zet, m, ln, nrun, outdir, comm, 'zet', &
+                            trim(snaptag))
+                end if
+
+                !  Record which iteration and which error each snapshot was taken at.
+                !  Without this the snapshots are unusable: the ML side has to know how
+                !  converged each input was, and it cannot recover that from the field.
+
+                if (rank == 0) then
+                    call writesnapindex(nrun, isnap, iter, real(error, np), outdir)
+                    write(*,*) 'snapshot ', isnap, ' at iteration ', iter, &
+                            ', error = ', error
+                end if
+
+                isnap = isnap + 1
+
+            end do
+
+        end if
+
         !  End iterative Jacobi loop
 
         if (mod(iter,printfreq) == 0) then
@@ -596,7 +697,18 @@ program cfd
 
     !  Output results
     call writedatafiles(psi, m, ln, wrbase, hbase, wbbase, bbase, re_in, v_infill, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir, comm)
-    call writerawfieldfiles(psi, m, ln, nrun, outdir, comm)
+    call writerawfieldfiles(psi, m, ln, nrun, outdir, comm, 'psi', '')
+
+    !  Dump the converged vorticity alongside psi.  This is what makes the PDE residual
+    !  r_sp = lap(psi_sp) - zet_sp computable for Re >= 0: the Poisson identity for the
+    !  correction, lap(c) = (zet_dp - zet_sp) - r_sp, carries a vorticity difference that
+    !  the dataset previously could not form because it stored psi and never zet.  On the
+    !  irrotational runs zet is identically zero, so nothing is written and nothing is
+    !  lost -- the identity is already closed there.
+
+    if (.not. irrotational) then
+        call writerawfieldfiles(zet, m, ln, nrun, outdir, comm, 'zet', '')
+    end if
     !  Output gnuplot file
 
     if (rank == 0) then
