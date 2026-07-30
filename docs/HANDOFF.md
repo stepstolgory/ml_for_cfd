@@ -103,6 +103,38 @@ This project has been bitten four times by recorded values not matching produced
   because §3.14 of `model_fixes_explained.md` shows the same data and architecture giving
   1.0324 or 0.7962 depending only on the fold structure.
 
+### Running commands: the Windows→WSL bridge eats shell syntax
+
+The repo lives in WSL; the tooling drives it from Windows via `wsl -d Ubuntu bash -c '…'`.
+**That bridge strips `$`-expansions before bash ever sees them.** The failure is silent and
+looks like a bug in the command:
+
+```
+for f in a b; do head "$f"; done     ->  head: cannot open '' for reading
+awk '{s+=$2}'                        ->  awk: syntax error at source line 1
+git commit -m "line1<newline>line2"  ->  pathspec 'line2' did not match any file
+```
+
+**So: write it to a file and run the file.** Do not attempt it inline first and then fall
+back — that wastes a round trip every time, which is exactly what this note exists to stop.
+
+| Needs | Do |
+|---|---|
+| a shell variable, a loop, `$@`, `$1` | write a `.sh`/`.py` and run it |
+| `awk` with field refs (`$1`, `$2`) | same — or use python |
+| a heredoc | same; heredocs do not survive the bridge |
+| a multi-line commit message | write it to a file, `git commit -F <file>` |
+| one command, all values literal | inline is fine: `bash -c 'head -3 /abs/path/file'` |
+
+Use `bash -c`, not `bash -lc`. Write scripts with the `Write` tool straight to a
+`\\wsl.localhost\Ubuntu\…` path, or into the scratchpad and `cp` them across.
+
+One more trap in the same family: **git's index lock collides with an open editor.**
+Neovim's git plugin polls `git status` continuously, so `git add`/`git commit` intermittently
+fail with `Unable to create '.git/index.lock'` while a file is open in nvim. The lock is
+transient, not stale — retry once rather than deleting it, and check `pgrep -a git` before
+ever removing it by hand.
+
 ---
 
 ## READ THIS FIRST — status as of 2026-07-29 (evening)
