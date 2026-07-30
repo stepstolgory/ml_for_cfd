@@ -206,15 +206,53 @@ laplacian(c) = (zet_dp - zet_sp) - r_sp,     c ~= 0 on the boundary
 
 On the 6 irrotational pairs `ζ ≡ 0` in both precisions, the identity is exact, and solving
 `∇²ĉ = −r_sp` directly reproduces the correction to **1e-4 at every grid** against **0.821**
-for the trained ResNet — four orders of magnitude, in closed form, with no training. It is
-also robust: discard 98 % of the modes at 1024² and it still scores 0.0012.
+for the trained ResNet — four orders of magnitude, in closed form, with no training.
 
-For Re ≥ 0 — 16 of 17 Reynolds values — the identity carries `(ζ_dp − ζ_sp)`, and until the
-2026-07-30 solver change the dataset stored ψ and never ζ. **That is why the ζ dump gates
-everything**: it decides between "the correction is a Poisson solve across the whole
-dataset, and the ResNet is an expensive approximation to a direct method" and "`r_sp` is the
-dominant input channel and the vorticity difference is the part worth learning". Either
-answer is worth more than any hyperparameter on the list below.
+### MEASURED 2026-07-30 at Re ≥ 0 — the direct method does not generalise, and the ResNet is safe
+
+`CFD_DATASET=dataset_snap4 python poisson_check.py`, all 17 Reynolds values. Two results,
+and the second retracts a claim this file used to lead with.
+
+**The physics is confirmed.** `ident` is **1e-5 to 1e-7** at every Re and every grid, so the
+identity holds for rotational runs too — which also validates the ζ dump, the sign
+convention (`∇²ψ = +ζ`) and the halo reconstruction. Given the *full* source, the solve
+reproduces the correction to **1e-3 to 1e-4 everywhere** (`solve full`).
+
+**The method is not available at inference.** Inverting `r_sp` alone — all you can compute
+from the SP run — scores **0.27 to 7.98**, mostly *above 1.0*, i.e. worse than predicting
+nothing, with `corr` frequently near zero and sometimes negative. Dead as a standalone
+method for Re ≥ 0.
+
+**Why, and it is the amplification argument this file previously retracted.** The neglected
+term is tiny in norm and enormous after inversion, because `∇⁻²` weights mode *k* by `1/λ_k`
+and low-mode content is amplified by up to `(N/π)²`:
+
+```
+grid    dzet/r_sp   solve r_sp   implied amplification   (N/pi)^2
+  32²      0.116       3.649              31               104
+ 128²      0.047       6.862             146              1662
+ 512²      0.020       7.980             399             26591
+1024²      0.003       6.756            2252            106364
+```
+
+Always inside the ceiling, always growing with N. **A small norm ratio is not a small
+contribution once you invert.** The earlier note here — "the `(N/π)²` objection does not
+apply, `r_sp` is computed rather than estimated" — was right about `r_sp` and wrong about
+the term being *dropped*. The irrotational 1e-4 result is a special case: `ζ ≡ 0` leaves
+nothing to neglect and nothing to amplify.
+
+**What it settles.** The ResNet is **not** an expensive approximation to a direct method —
+the direct method does not exist at inference. That removes the main threat to the
+project's premise. It also says what the network is really doing: supplying the low-mode
+content `r_sp` cannot, which is another way of saying it implicitly predicts `ζ_dp − ζ_sp`.
+
+**Bonus — an independent detector for the windowsize bug.** At 1024² five rows have
+`dzet/r_sp` of 0.966 / 2.032 / 1.198 / 1.719 / 0.072 against 0.001–0.013 everywhere else.
+Those are Re = 0.5, 1.0, 1.5, 2.5, 3.7 — **the five early stoppers, 5 for 5, no false
+positives**, found by a completely different measurement. Note the trap: those five have
+the *lowest* `solve r_sp` at 1024² and look like the best rows in the table. They are not;
+their ψ_sp and ζ_sp are both unfinished, so both terms are dominated by incomplete
+iteration rather than precision.
 
 This does **not** revive the physics *loss* on its old terms — see the re-test conditions
 under "What to do next".
@@ -251,20 +289,56 @@ dataset on ARCHER2".
 Ordered by what the measurements support. Anything with an expected effect under ~0.4
 **cannot be resolved by running it** unless the comparison is paired.
 
-### 1. Run a sweep with `-nsnap 4` — this gates three separate threads
+### In flight as of 2026-07-30 evening — record the job IDs here when they land
 
-The solver change and the whole ingestion path are done and tested; there is simply no
-data. It unblocks the Poisson question for Re ≥ 0, the physics-loss re-test, and the
-snapshot augmentation, all three.
+| what | where | why | on landing |
+|---|---|---|---|
+| `-nsnap 4` sweep with the **windowsize fix** | standard (CPU) | replaces `dataset_snap4`, whose 1024² SP runs early-stopped | §1 below |
+| **width 256**, 5 folds | GPU, running | does capacity plateau above 128? | §3 |
+| **`--laplacian`**, 15 folds, width 128 | GPU, queued | first real test of a physics input channel | §4 |
+
+The CPU sweep does not contend with the GPU QoS, so all three progress together. The two
+GPU jobs fill `MaxSubmitJobsPerUser = 2`, so nothing else can be submitted until one ends.
+
+**Read the first minute of every job.** The `[cv]`/`[config]` banners record every knob,
+and a *missing field* — not merely a wrong value — means the code that ran is not the code
+you have. That is how the first `LAPLACIAN=1` attempt was caught after five wasted GPU
+hours. For the CPU sweep the equivalent is `windowsize=` and `SNAPSHOTS:`.
+
+### 1. Re-run the sweep with `-nsnap 4` — this gates three separate threads
+
+The solver change and the whole ingestion path are done and tested. It unblocks the
+physics-loss re-test, the snapshot augmentation, and the `r_sp` input channel.
+
+**`dataset_snap4` must be replaced, not extended** — see the box in "Where things stand".
+Use a fresh `OUTROOT`:
 
 ```bash
-cd /work/e609/e609/smikoyan && sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_snap4 scripts/submit_archer2.slurm
+cd /work/e609/e609/smikoyan && sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_snap4ws scripts/submit_archer2.slurm
 ```
 
 **A fresh `OUTROOT` is required.** `RESUME=1` will not backfill — the skip test is on the
 converged `psi_<nrun>.dat`, so every finished run is skipped and you would get an
 `inputs.dat` spanning two solver versions. Expect ~2.5 GB (from 641 MB) and roughly 3 h
 against the 12 h wall.
+
+Check within the first minutes, then again at the end:
+
+```bash
+grep -m6 -E 'windowsize=|SNAPSHOTS' /work/e609/e609/smikoyan/cfd_dataset_<JOBID>.out
+```
+
+```bash
+awk -F, '$11==32 && $1>102 {printf "%-5s Re=%-6s iters=%-9s err=%s\n", $1,$8,$10,$14}' /work/e609/e609/smikoyan/data/datasets/dataset_snap4ws/inputs.dat
+```
+
+Want `windowsize=10000` at scales 1–16 and `40000` at scale 32; and at the end **no run
+sitting at 250k–430k iterations**. Re = 0.5, 1.0, 1.5, 2.5 and 3.7 were the five early
+stoppers; if they now land near the other twelve (~1.2M) the fix worked. Then:
+
+```bash
+cd /work/e609/e609/smikoyan && module -q load pytorch/2.9.1a0 && source pyenvs/cfd-ml/bin/activate && python scripts/dataset.py qc data/datasets/dataset_snap4ws/inputs.dat && python scripts/dataset.py index data/datasets/dataset_snap4ws/inputs.dat
+```
 
 Confirm `SNAPSHOTS: 4 thresholds from … down to …` appears early in the output — that line
 only prints when `-nsnap` reached the solver, so it is the fastest check that the rsync
@@ -322,6 +396,84 @@ is ~0.43 and a difference of 0.205 would **not** have resolved. Paired σ is 0.1
 > Check within the first minute that `[cv] … laplacian=1` and `[config] … in_ch=9
 > laplacian=True`. A missing *field* means a stale script; `in_ch=8` means the flag did
 > not reach the model.
+>
+> When it lands, pair it against the clean width-128 baseline on the same folds:
+>
+> ```bash
+> cd /work/e609/e609/smikoyan/machine_learning_gpu && python diagnostics/paired_cv.py --baseline 14562431 --candidate <NEWJOBID>
+> ```
+>
+> Expect any gain to concentrate on the **irrotational** pairs: on `dataset_spdpconv` the
+> `--laplacian` plane is `ζ_sp + r_sp` for Re ≥ 0 and only exactly `r_sp` at Re = −1.
+> Once `dataset_snap4ws` is indexed the true `r_sp` channel becomes available everywhere.
+
+### 2b. AVENUE TO EXPLORE — retarget the network at `ζ_dp − ζ_sp`
+
+*Proposed 2026-07-30, straight out of the Poisson measurement above. Not started.*
+
+The measurement says two things at once: given the full source the Poisson solve is
+**exact to 1e-3**, and the part of that source computable at inference is **useless on its
+own**. Both point the same way — stop asking the network for `c` and ask it for the piece
+that is actually missing.
+
+```
+current:   psi_sp            ->  model  ->  c = psi_dp - psi_sp
+proposed:  psi_sp, zet_sp    ->  model  ->  dzet = zet_dp - zet_sp
+                                            then  lap(c) = dzet - r_sp   (exact DST solve)
+                                            then  psi_dp ~= psi_sp + c
+```
+
+Three things to be clear about, because the obvious reading of this is wrong in all three:
+
+- **The input does not become vorticity.** It stays the SP field — now ψ_sp *and* ζ_sp,
+  both available at inference. Only the *target* moves.
+- **The reconstruction is not ζ → ψ.** The source is `dzet − r_sp`, so the solve needs the
+  predicted `dzet` **and** `r_sp = ∇²ψ_sp − ζ_sp` from the SP run. Dropping `r_sp` is what
+  the table above shows failing in the other direction.
+- **It is not a separate script.** `poisson_dirichlet()` already exists in
+  `diagnostics/poisson_check.py` — a DST, a divide, an inverse DST, exact for the same
+  5-point stencil the solver relaxes. It goes *inside* `evaluate()`, and the reported
+  metric stays the improvement ratio on ψ, so every number remains comparable to
+  `ml_run_log.xlsx`.
+
+**Why it might win.** The 257-pixel receptive field exists because `c` is a globally
+determined elliptic mode. If `dzet` is spatially local, a far smaller network suffices and
+the global structure comes from the solve for free rather than being learned. The N²·ε
+amplitude growth also partly stops being the model's problem, since the inversion that
+produces it would be done exactly.
+
+**Why it might not, and this is the same knife that killed the `r_sp`-only solve.** The
+amplification works on *your* errors too: low-mode error in the predicted `dzet` is
+magnified by up to `(N/π)²`. So it is a trade — an easier function to learn, against a
+harsher penalty for getting its low modes wrong — not a free win.
+
+**Decide it with one cheap measurement before writing any model code.** Compare the
+spatial autocorrelation and spectrum of `dzet` against `c`, on data you already have:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning/diagnostics && CFD_DATASET=dataset_snap4ws python -c "
+import _paths, numpy as np
+_paths.use_dataset('dataset_snap4ws')
+from data import pairs_from_index
+for p in sorted([q for q in pairs_from_index() if q.both_converged and q.re >= 0], key=lambda q: (q.grid_nx, q.re))[:40]:
+    sp, dp, c = p.load(); zs, zd = p.load_zet(); d = zd - zs
+    ac = lambda a: float(np.corrcoef(a[:, :-1].ravel(), a[:, 1:].ravel())[0, 1])
+    print(f'{p.grid_nx:5d} {p.re:6.2f}  autocorr  c={ac(c):+.4f}  dzet={ac(d):+.4f}')
+"
+```
+
+Measured on `dataset_spdpconv`, `c` runs **+0.95 at 32²** and **+0.999 to +1.0000 from
+128² upward** — that second figure is why the receptive field had to be 257 in the first
+place, so it is the number to beat.
+
+**If `dzet` comes back materially lower at the large grids — say below +0.9 — the
+reformulation is well motivated and worth building.** If it is also ~+1.0, `dzet` is just
+as global as `c`, the trade has no upside, and you have learned that for the cost of an
+afternoon rather than a training sweep. Either answer is worth having before 14 August.
+
+The same run also gives the second half of the trade for free: print
+`np.linalg.norm(dzet)` alongside, and compare the *relative* accuracy the model would need
+on `dzet` against what it currently achieves on `c`.
 
 ### 3. Width 256, 5 folds — does capacity plateau?
 
@@ -343,7 +495,13 @@ same folds.
 
 - **`r_sp` as an input channel.** `r_sp = ∇²ψ_sp − ζ_sp` for every Re — the real version of
   the `--laplacian` flag, which is `ζ_sp + r_sp` for Re ≥ 0 and only exactly `r_sp` on the
-  irrotational runs. The direct test of the Poisson hypothesis as a model input.
+  irrotational runs.
+
+  > Keep the expectation calibrated: **inverting `r_sp` is now known to fail at Re ≥ 0**
+  > (0.27–7.98, mostly worse than predicting nothing). That does not condemn it as an
+  > *input* — a network is not obliged to invert it, and it is still the source term of the
+  > right equation — but the case for a large gain is much weaker than it was this morning.
+  > §2b is the stronger use of the same measurement.
 - **Snapshot augmentation.** `--snapshots train`, which validates on converged pairs only.
   Compare paired against the same folds unaugmented; it has to beat them on the
   *unaugmented* test set to count.
