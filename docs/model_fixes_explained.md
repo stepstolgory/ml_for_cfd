@@ -33,6 +33,30 @@ this is what survived contact.
 | 445k parameters was too many; cut width 64 → 32 | **WRONG**, then **partly re-instated.** Reverting it looked like the largest improvement so far (robust 1.0582 → 0.8022) — but see the 2026-07-29 row below: that difference is 1 sd of the measurement noise, so it was never established, and at width 64 the model is now demonstrably *over*fit (val/train 1.64) | §3.9, §3.13 |
 | Their padding is periodic, so ours "must be zeros" | **WRONG.** Ruling one option out did not select another; zeros is also wrong here and leaves a measurable artefact | §5 |
 
+### Correction added 2026-07-30 — "only the last snapshot or two are deployment-like" is a true observation and a backwards inference
+
+Recorded on 2026-07-30 while designing the `-nsnap` convergence-snapshot dump, and used to
+argue *for* a short threshold ladder: since only the near-converged snapshots share the
+deployment regime, most of a long ladder is wasted storage.
+
+**The observation held and the inference was backwards.** `diagnostics/nsnap_choice.sh`
+runs one configuration at `-nsnap` 4, 9 and 16 and counts snapshots within 3× the converged
+term balance in `∇²c = (ζ_dp − ζ_sp) − r_sp`: **0 of 4, 1 of 9, 1 of 15**. The thresholds
+are spread uniformly in log space between the first iteration's error and `tol`, so the
+last rung sits at fraction N/(N+1) of the way down — 0.80 at N=4, 0.94 at N=16. **A shorter
+ladder puts its last rung further from convergence**, so cutting the count removes exactly
+the snapshots the argument was trying to keep.
+
+The transferable form: *"most of X is not useful"* does not imply *"take less X"*. It
+implies "find out what selects the useful part" — here the ladder's **spacing**, which is a
+different parameter from its **length**. Reaching for the count was reaching for the knob
+that happened to be exposed.
+
+Also worth noting how it was caught: the claim was written into a comment in
+`scripts/submit_archer2.slurm` as settled, and only measured afterwards because the
+standing rule requires a committed script behind any quoted number. The measurement took
+one 32² run and about a minute.
+
 ### Correction added 2026-07-29 (late) — the correction *does* work; the five-fold sweep was answering a harder question
 
 The box below reports cross-validation putting the headline metric at **1.0324**, i.e.

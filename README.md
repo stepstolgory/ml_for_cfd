@@ -192,6 +192,14 @@ Pairs each reduced-precision run with the double-precision run of the *same*
 discrete problem (key: `n_ranks, scale, re, r_width, r_loc, b_width, b_loc`) and
 provides three subcommands. Run from the repository root:
 
+If the sweep used the solver's `-nsnap N`, the index also gains one row per
+convergence snapshot — a partially converged reduced-precision field paired with the
+*same* converged double field, carrying the iteration and error it was written at.
+`run_key` groups a run's converged row with its snapshots and is what a train/val
+split must group on. Snapshots are excluded from `pairs_from_index()` unless asked
+for, so they cannot silently enter an analysis; see `docs/HANDOFF.md`, "Convergence
+snapshots".
+
 ```bash
 # 1. QC: missing files, NaN/Inf (reduced precision can overflow!), shape
 #    mismatches within a pair, duplicate run numbers, non-converged runs
@@ -258,8 +266,9 @@ cd machine_learning
 python diagnose_residuals.py --dataset dataset_spdpconv
 
 # train (locally; see archer2/ for the cluster job scripts)
+# width 128, not 64: paired against 64 it wins by -0.303 with 5/5 folds agreeing
 python cfd_resnet.py --dataset dataset_spdpconv --precision f32norm --size-mode fcn \
-    --min-side 64 --held-out-re 4 --width 64 --depth 6 --epochs 60 --out-dir runs/local
+    --min-side 64 --held-out-re 4 --width 128 --depth 6 --epochs 60 --out-dir runs/local
 
 # which head is the bottleneck? (the training log cannot tell you)
 python analyse_checkpoint.py runs/local/best.pt --split both
@@ -278,10 +287,11 @@ a convergence defect that invalidates the absolute numbers of anything trained o
 them — the Datasets sheet of `docs/ml_run_log.xlsx` records which, and why. Train on
 `dataset_spdpconv`.
 
-`docs/HANDOFF.md` is the working document: current results, what each finding rests
-on, and what to do next. `machine_learning/diagnostics/` holds every one-off analysis
-that produced a number quoted anywhere, so the claims can be re-derived rather than
-taken on trust.
+`docs/HANDOFF.md` is the working document: current state and what to do next, and
+nothing else — once work is finished its narrative moves to `docs/HISTORY.md`, so
+HANDOFF stays readable as instructions. `machine_learning/diagnostics/` holds every
+one-off analysis that produced a number quoted anywhere, so the claims can be
+re-derived rather than taken on trust.
 
 ---
 
@@ -305,7 +315,7 @@ taken on trust.
 > both aborts the job at load with `numpy.dtype size changed`. `scripts/plotter.py`
 > keeps pandas behind lazy, function-local imports for this reason; the
 > `scripts/dataset.py` and plotting tools still use it freely. See
-> `docs/HANDOFF.md`, "Training on the ARCHER2 GPUs".
+> `docs/HANDOFF.md`, "Layout on ARCHER2", for the guard that enforces this.
 
 > On this project the toolchain lives in WSL (Ubuntu); build and run everything
 > from a WSL shell (`gfortran`, `mpif90`, `mpirun`, `make` are on the WSL PATH).
@@ -351,7 +361,7 @@ precision pairs used for the machine-learning correction task.
 | If you want to… | Read |
 |---|---|
 | understand the physics and the data | this file, then `scripts/dataset.py --help` |
-| know the current state of the ML work | `docs/HANDOFF.md` — start at "READ THIS FIRST" |
+| know the current state of the ML work | `docs/HANDOFF.md` — start at "Where things stand", then "What to do next" |
 | look up a past run's numbers | `docs/ml_run_log.xlsx` |
 | know why a model change was made | `docs/model_fixes_explained.md` |
 | know why a *superseded* conclusion was reached | `docs/HISTORY.md` — nothing in it is current |

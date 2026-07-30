@@ -2,7 +2,13 @@
 
 The reasoning behind conclusions that have since been settled, superseded or retracted.
 Split out of `docs/HANDOFF.md` on 2026-07-30, which had reached 1732 lines with the live
-state and the archaeology interleaved.
+state and the archaeology interleaved, and again later the same day once the result arc of
+14545701 / 14550702 / 14551869 / 14551943 was finished and read.
+
+**The standing rule this file exists to enforce:** when work is done, its narrative moves
+here and `HANDOFF.md` keeps only the conclusion and the next instruction. Do not strike
+things through in place. A file that records both what is true and how it came to be true
+stops being readable as instructions.
 
 **Nothing here is current.** For what is true now, what to run next, and how to run it,
 read `docs/HANDOFF.md`. This file exists for two reasons: several conclusions in it were
@@ -553,3 +559,300 @@ All four are fixed in `819ef44` and the previous commit. Three defences are now 
 > data*. `inputs.dat` is what caught three of these, because the solver writes it per run.
 > Anything the solver does not write is a value you are trusting on faith.
 
+
+---
+
+## The result arc of 2026-07-29 / 30 — how the current numbers were arrived at
+
+Moved out of `docs/HANDOFF.md` on 2026-07-30. These jobs are all read, their conclusions
+are folded into HANDOFF's "Where things stand", and the narrative below is kept only for
+the reasoning, the retractions, and the caveats attached to each number.
+
+### The baseline — job 14545701
+
+`PADDING=zeros`, width 64, depth 6, 60 epochs on `dataset_spdpconv`. The first run on a
+sound dataset; every earlier completed run (14518655, 14519804, 14519841, 14523085) used
+`dataset_converged`, whose DP reference was never converged. **Its numbers are one draw
+and are not quotable** — cross-validation superseded them.
+
+```
+robust 0.7749 (selected, epoch 45)    plateau 0.8470 +- 0.0065 (last 10 epochs)
+mean   0.8058                          dAmp 0.190          gamma 1.00
+per grid   64: 0.70   128: 0.74   256: 1.04   512: 0.46   1024: 0.94
+```
+
+**γ = 1.00 was the headline.** It was 0.70 on the broken data, meaning the amplitude head
+systematically over-predicted and needed hand-tuned shrinking. `dAmp` fell 0.316 → 0.190.
+The convergence fixes solved the amplitude problem at the data level, not the model level.
+*(Partly superseded: across 15 folds γ spans 0.80–1.05, so the single split's exact 1.00
+was itself a favourable draw.)*
+
+Three claims made from this run, two of which did not survive:
+
+1. **"The correction HURTS at 256² (1.04)"** — **retracted.** One split. Pooled over 15
+   folds the 256² median is 0.604 and it hurts in 5 of 15, the same as every grid.
+2. **"The model is generalisation-limited, not capacity-limited"** — **retracted**, and it
+   was the second time this project reached that wrong conclusion by a different route.
+   Val/Train robust of 1.411 was read as "more width will make things worse". The capacity
+   sweep showed `val/train` is flat across a factor of 8 in width. See §3.15 of
+   `model_fixes_explained.md`.
+3. **"The selected number is optimistic by 0.072"** — **stands, but the size was wrong.**
+   Measured across 15 folds the selection bias is −0.0344 on average (range −0.003 to
+   −0.124). Always flattering; smaller than assumed.
+
+**The shape-vs-amplitude prediction was wrong.** This file predicted "a hard swing toward
+shape". Measured: shape **+0.333**, amplitude **+0.217** — 1.53 : 1, against 1.6 : 1
+before. The ratio barely moved. What actually happened is that shape's marginal value fell
+(0.511 → 0.333) while amplitude's stayed flat (0.214 → 0.217), i.e. the data fix improved
+the *shape* side. 256² **inverts** the global picture: there amplitude is the binding
+constraint (0.410 against shape's 0.284), and its `dAmp` has sat at 0.32 in every run on
+every dataset, unmoved by width, depth, padding, loss or the convergence fixes.
+
+### The 5-fold sweep — job 14550702 — the noise floor, not the verdict
+
+```
+robust  1.0324 +- 0.2544   95% CI [0.717, 1.348]   3 of 5 folds >= 1.0
+damped  0.9303 +- 0.2313                            2 of 5 folds >= 1.0
+```
+
+~~**The correction does not currently work.**~~ **Superseded.** What this sweep measures is
+leave-*three*-out, a harder question than the project asks, and it answered that question
+correctly. Its lasting contribution is the fold-to-fold spread (§3.13 of
+`model_fixes_explained.md`): 0.2544 here, 0.2135 at leave-one-out.
+
+**The single split's 0.7749 was a favourable draw** — 1.01 sd below the CV mean.
+
+**The sd of 0.254 sets a resolution limit near 0.51**, and *every* comparison this project
+had made was far inside it: depth 6 vs 8 (0.019), mse vs both (0.098), the data fix
+(0.027), the selection bias (0.072). All noise. This does not retract the *reasons* for
+those changes — the DP reference really was unconverged, established physically rather than
+from the metric — but no run-to-run difference quoted before this point was measurable on
+one split.
+
+**γ was 0.75–0.90 on every fold**, never 1.0, and this file concluded the amplitude head
+"consistently over-predicts". *Partly retracted at 15 folds*, where γ spans 0.80–1.05:
+11/15 below 1.0, **3/15 above**, 1 exactly 1.0. So it over-predicts *usually*, not
+consistently — on three folds the fitted γ asked for the correction to be **amplified**,
+and on four folds damping made validation worse. Damping still earns its keep on average
+(0.7962 → 0.7436) and tightens the spread (0.214 → 0.179).
+
+### Leave-one-Re-out — job 14551869 — this is where Level 1 was met
+
+15 folds, exhaustive over the interior Re, `PADDING=zeros`, width 64, 2 h 09 (~8.6
+min/fold). Read with `python diagnostics/cv_readout.py --job 14551869`:
+
+```
+best-epoch  0.7962 +- 0.2135   95% CI [0.678, 0.914]    3 of 15 folds >= 1.0
+plateau     0.8307 +- 0.2143   95% CI [0.712, 0.949]    3 of 15
+damped      0.7436 +- 0.1787   95% CI [0.645, 0.843]    2 of 15
+```
+
+**This, not the 5-fold, is the number that matches the claim.** Level 1 deploys a model
+trained on all 15 interior Re, so a new Re is at most 0.125 from one it has seen;
+leave-one-out holds that structure and leave-3-out does not.
+
+Note the 15-fold mean is 0.236 below the 5-fold one, **less** than the 0.43 resolution
+limit. That rule is for comparing configurations and does not apply here: the two sweeps
+answer different questions, and the Level 1 claim rests on the 15-fold interval alone.
+Treated as a difference of means the standard error is ≈0.126, i.e. ~1.9σ — suggestive,
+and not what the claim depends on.
+
+`diagnostics/cv_readout.py` had its interpretation **hardcoded for the 5-fold run** and
+reported 0.796 as "ABOVE" 1.0 and "clearly harmful", with a 95 % t for 4 degrees of freedom
+applied to 15 folds. Its verdicts are computed from the data now.
+
+#### Three things the aggregate hides
+
+1. **`robust` and `mean` are identical, fold by fold, by construction.** One held-out Re
+   means one sample per grid, so "median within grid" *is* that sample. The robust
+   aggregate provides **no outlier protection at leave-one-out**: Re = 1.5 scores 1.1329
+   with per-grid `[2.16, 0.71, 0.28, 1.99, 0.53]`, its 64² value alone contributing 0.43.
+   Read the per-grid line before believing any fold's score.
+2. **No grid fails.** Pooled medians 64: 0.669, 128: 0.588, 256: 0.604, 512: 0.504,
+   1024: 0.597, each hurting in only 3–5 folds of 15. 128² is the most reliable, σ 0.280
+   against 0.49–0.59 elsewhere.
+3. **The three failing folds have no identified common cause.** Re = 0.0 (1.1457), 1.25
+   (1.1019), 1.5 (1.1329). Every candidate correlation is inside the n = 15 noise threshold
+   of |r| = 0.52. The only mechanistic story is for **Re = 0.0**, the bottom of the
+   interior, whose lower "neighbour" is Re = −1, the irrotational sentinel — a physically
+   different problem. So Re = 0.0 is one-sided extrapolation wearing interpolation's
+   clothes, and it fails at 256² (1.92) and 1024² (2.00) where its amplitude is smallest.
+
+#### The gap hypothesis made a quantitative prediction and it landed
+
+From the 5-fold sweep: `corr(widest interpolation gap in Re, robust) = +0.87`. The three
+folds removing two *adjacent* Re — leaving a 0.5-wide hole — averaged 1.19; the two leaving
+every held-out Re with an immediate neighbour (0.25 gap) averaged **0.79**. With n = 5 and
+the gap taking two values this was a 3-vs-2 comparison, p ≈ 0.06, confounded with mean
+held-out Re (r = −0.84).
+
+Leave-one-out gives every fold a 0.25 gap by construction, and scored **0.7962** — an
+out-of-sample prediction to two decimal places. What makes it evidence rather than
+coincidence: *within* the 5-fold sweep the two subgroups trained on **the same 70 pairs**,
+so the difference was not confounded with how much data the model saw.
+
+The honest caveat: leave-one-out also trains on **80** pairs rather than 70, so the full
+1.0324 → 0.7962 move is *not* attributable to gap alone. Both effects push the same way and
+these sweeps cannot separate them. `cv_readout.py` refuses to report the gap correlation
+within the 15-fold sweep, because the predictor is constant there.
+
+**This is why halving the Re spacing is still the cheap test**: it predicts the 0.5-gap
+folds should move to ≈0.79.
+
+### The capacity sweep — job 14551943 — bigger is better, and it kills a standing rule
+
+20 runs, 3 h 22. `diagnostics/capacity_readout.py --job 14551943`. Paired against width 64
+on shared folds, positive meaning worse:
+
+```
+width  16   +0.6205 +- 0.3228   95% CI [+0.220, +1.021]   5/5 folds agree   WORSE
+width  32   +0.1023 +- 0.1266   95% CI [-0.055, +0.259]   3/5           not separated
+width 128   -0.3032 +- 0.1635   95% CI [-0.506, -0.100]   5/5 folds agree   BETTER
+
+means      1.6712 / 1.1530 / 1.0507 / 0.7475   for 16 / 32 / 64 / 128
+```
+
+**The pairing is what makes this resolvable.** Unpaired the noise floor is ~0.43 and none
+of these separates; paired, fold-to-fold variation cancels and the 128-vs-64 interval
+excludes zero. Width 64 reads 1.0507 here against 14550702's 1.0324 on the same protocol —
+a useful check that nothing drifted between the jobs.
+
+**This killed the "do not add capacity" advice**, and the refutation is in the sweep's own
+train/val column:
+
+```
+width      16     32     64    128
+val/train  1.85   1.60   1.70   1.64
+```
+
+Flat across a factor of 8 in width, and slightly *worst* at the smallest model — so it was
+never evidence about capacity. Train robust falls monotonically too (0.901 / 0.717 / 0.621
+/ 0.458): bigger models fit better *and* generalise better, the under-parameterised regime.
+This was the **second** time the same wrong conclusion was reached by a different route —
+§3.9 of `model_fixes_explained.md` cut the width on a parameter-count argument, and it was
+reinstated on a gap argument. Both times the answer was more capacity. Transferable form:
+§3.15.
+
+### The four re-derived measurements (2026-07-29 late)
+
+Every diagnostic in `machine_learning/diagnostics/` hardcoded Machine B's absolute paths,
+so none ran on Machine A. Made repo-relative, they gave:
+
+1. **The Poisson solve beats the ResNet by four orders of magnitude.** `∇²ĉ = −r_sp`
+   reproduces the correction to **1e-4 at every grid**, against 3.70 at 1024² on the old
+   data and **0.821** for the trained model. The "explicit Poisson solve is not viable"
+   verdict was **retracted**.
+2. **The DP reference is essentially exact.** `‖ψ_dp − ψ_true‖ / ‖c‖` at 1024² went
+   **3.70 → 5.8e-05**, a factor of 64 000.
+3. **The amplitude is a smooth unimodal function of Re**, spread 4.5× at 1024², peaking at
+   Re = 1.25. The two-decade "bimodality" is gone, and with it the argument that no smooth
+   function of (Re, scale) could express the target.
+4. **`--min-side 64` re-confirmed**, and the N²·ε ladder is clean.
+
+### What changed at 1024² between `dataset_dpconv` and `dataset_spdpconv`
+
+```
+                     dataset_dpconv    dataset_spdpconv
+residual spread          214.5x              7.9x     (other grids: 7.1-11.2)
+corr(SP iters, rel)       -0.90              +0.41    (other grids: -0.21..+0.51)
+amplitude sigma           0.915              0.262
+```
+
+Every grid is now inside the `log10(2) = 0.30` budget (0.240 / 0.285 / 0.298 / 0.255 /
+0.262); before, 1024² was 3× over. The oracle — perfect shape head, amplitude from grid
+size alone — moved from **2.208 → 0.642**, i.e. from actively harmful to helping, with
+1024² going 8.813 → 0.837.
+
+### Why `dataset_converged` is retired — the ratio that condemns it
+
+`diagnostics/dp_quality.py`, irrotational runs, distance to the exact harmonic solution on
+`dataset_spdpconv`:
+
+```
+  grid   ||c|| (sp->dp)   ||dp - true||     ratio   ||sp - true||
+    32       1.9172e-04      6.5689e-08   3.4e-04      1.9178e-04
+   128       4.5821e-02      8.0167e-06   1.7e-04      4.5829e-02
+   512       1.1586e+01      1.0144e-03   8.8e-05      1.1587e+01
+  1024       1.9834e+02      1.1454e-02   5.8e-05      1.9835e+02
+```
+
+**On `dataset_converged` the ratio was 3.70**: both fields were ~12 % wrong, their
+difference only 3 %, so a perfect correction moved the field from 254 away from truth to
+224 — a 12 % gain while being scored on reproducing a 60.5-magnitude difference. Every
+absolute number from those four runs inherits that.
+
+> **Rule:** the SP↔DP difference is not a measure of SP's error unless the DP reference is
+> actually converged. Checking that requires a case with a known answer — here the
+> irrotational runs, where `∇²ψ = 0` has a closed form.
+
+### The boundary artefact — confirmed, and kept in proportion
+
+Prediction error carries step artefacts at a power-of-two ladder of offsets from the domain
+edge, absent from the target:
+
+```
+prediction error, y-edges   512²: [1, 8, 16, 32, 64, 511]   peak 4.5x median gradient
+true correction,  y-edges   512²: [391..396]                peak 1.4x  (no spikes)
+```
+
+Each dilated layer (dilations `[1,2,4,8,16,32]`) injects a step at `dilation` pixels from
+the border. Zero padding was also the wrong constant: the input is standardised per sample,
+so padding with 0 pads with the domain *mean*, while ψ at a Dirichlet wall takes specific
+non-mean values. `--padding-mode` defaults to `replicate` because of this.
+
+**But it is a secondary effect.** Excluding a border band and rescoring the shape head
+gains 25–37 % at 64²/128² but only 6–10 % at 512²/1024² — the contaminated band is a fixed
+*pixel* width, so it dominates small domains and barely touches large ones, i.e. it helps
+most where the model already does best.
+
+> **Measurement note.** An earlier version cited `high_freq_fraction` (10 000× the target
+> at 1024²) as evidence for these blocks. It is not: that statistic measures energy above
+> half-Nyquist and the blocks sit at k ≈ 0.03. Measure the thing you are claiming.
+
+### How GPU training was unblocked (2026-07-29)
+
+Blocked for weeks by one import-time abort, recorded in
+`logs/cfd-correction-gpu-14488987.out`:
+
+```
+ValueError: numpy.dtype size changed, may indicate binary incompatibility.
+Expected 96 from C header, got 88 from PyObject
+```
+
+**No venv arrangement could have fixed it.** The pandas at fault is cray-python's, built
+against the numpy 1.x ABI, while the `pytorch/2.9.1-gpu` module supplies numpy 2.4.4. Both
+halves are system-provided and both stay on `sys.path`. The only clean fix was to stop
+importing pandas on that path at all.
+
+The surface turned out to be **one function**: `scripts/plotter.load_psi`, reached via
+`data.py`. It is now `np.loadtxt` — 4.4× faster, and the correctly rounded one (it matches
+CPython's `float()` on 50/50 sampled fields where `pd.read_csv(engine="python")` matched on
+23/50, so where old and new outputs differ the *old* value was the 1 ulp error).
+`torchvision` went too — it supplied `transforms.Compose` and nothing else.
+
+`test_final.py`'s guard **was half true until 2026-07-29 (late).** The import half worked;
+the "end to end" half was written against an API `cfd_resnet.py` does not have and raised
+`KeyError` the moment it was reached, *after* the reassuring output. Rewritten against the
+real signatures.
+
+### Route A, as originally framed — superseded
+
+"Near-stagnation SP snapshots", proposed 2026-07-27, deferred, then downgraded 2026-07-28.
+The 2026-07-27 argument was that the model cannot fit the amplitude at 512²/1024² even on
+training samples, so (Re, scale) does not determine the answer and Route A supplies the
+missing variable.
+
+**The observation was right and the diagnosis was wrong.** (Re, scale) did not determine
+the answer *because the answer partly encoded where the DP reference stopped*, not because
+SP convergence state is a hidden input.
+
+Superseded 2026-07-30 by the `-nsnap` work, which uses the same snapshots for a
+better-motivated reason: more samples of the correction operator, not a hidden input
+variable. Two cautions from the original assessment carried over into the implementation
+and both turned out to matter — snapshots within one run are near-duplicates, so N dumps is
+nowhere near N independent samples; and train/val **must** split on run key or it leaks.
+
+One note from it that still stands: the solver's per-iteration `error` is a *step-size*
+norm (`‖ψ_{k+1} − ψ_k‖/bnorm`), not a distance to the fixed point, so conditioning on it is
+weaker than the original sketch assumed. The PDE residual `r_sp` is the quantity that
+actually measures distance to the fixed point.
