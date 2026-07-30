@@ -69,7 +69,8 @@ summer_internship/
 ├── results/                # Figures produced by the plotting scripts
 │   └── figs/
 └── docs/
-    ├── HANDOFF.md          #   project state, findings, and what to do next
+    ├── HANDOFF.md          #   CURRENT state, findings, and what to do next
+    ├── HISTORY.md          #   superseded/retracted conclusions and their reasoning
     ├── model_fixes_explained.md  # why each model change was made
     └── ml_run_log.xlsx     #   every training run and its metrics
 ```
@@ -353,4 +354,5 @@ precision pairs used for the machine-learning correction task.
 | know the current state of the ML work | `docs/HANDOFF.md` — start at "READ THIS FIRST" |
 | look up a past run's numbers | `docs/ml_run_log.xlsx` |
 | know why a model change was made | `docs/model_fixes_explained.md` |
+| know why a *superseded* conclusion was reached | `docs/HISTORY.md` — nothing in it is current |
 | re-derive a number quoted anywhere | `machine_learning/diagnostics/README.md` |
