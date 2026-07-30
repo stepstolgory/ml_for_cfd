@@ -290,14 +290,24 @@ def main(argv=None):
     amp_mean, amp_std = (torch.tensor(x, dtype=torch.float64) for x in ck["amp_stats"])
     print(f"  amp_stats: mean={amp_mean.item():.4f} std={amp_std.item():.4f}")
 
+    # Every flag that changes the input stack or the architecture needs a default here,
+    # or an older checkpoint gets silently re-analysed under the wrong model. `args` comes
+    # from SimpleNamespace(**a), so a flag absent from an old run is not merely False --
+    # attribute access raises. Set it back onto `args` too, since make_input() reads it
+    # from there.
+    args.use_laplacian = a.get("use_laplacian", False)
+
     in_ch = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
     in_ch += 3 if args.use_params else 0
+    in_ch += 1 if args.use_laplacian else 0
     dil = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
     # Checkpoints written before --padding-mode existed were all trained with zero
     # padding, which is no longer the default. Without this fallback every run up to
     # 14519841 would be silently re-analysed under the wrong architecture.
     pad = a.get("padding_mode", "zeros")
     model = CorrectionResNet(in_ch, args.width, dil, pad).to(dtype)
+    print(f"  rebuilt: in_ch={in_ch} width={args.width} depth={args.depth} "
+          f"padding={pad} laplacian={args.use_laplacian}")
     model.load_state_dict(ck["model"])
     model.eval()
 

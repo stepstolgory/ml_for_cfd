@@ -218,6 +218,7 @@ def make_input(batch, device, dtype, cfg, rp_stats):
                    normalised coordinates the inlet/outlet holes sit in the same
                    place at every resolution.
       params    -- derive_params(), tiled as constant planes.
+      laplacian -- lap(psi_sp). See the note below; this is the physics channel.
     """
     x = batch["image_sp"].to(device=device)  # float64
     mean = x.mean(dim=(1, 2, 3), keepdim=True)
@@ -227,6 +228,30 @@ def make_input(batch, device, dtype, cfg, rp_stats):
     if cfg.use_velocity:
         dy, dx = _grad(x)
         chans += [(dy / (_rms(dy) + 1e-30)).to(dtype), (dx / (_rms(dx) + 1e-30)).to(dtype)]
+
+    if cfg.use_laplacian:
+        # lap(psi_sp) is the closest thing to the PDE residual obtainable without the
+        # vorticity field, which the dataset does not store.
+        #
+        # At the fixed point lap(psi) = zet, so r_sp = lap(psi_sp) - zet_sp measures how
+        # far the SP field is from solving its own equation -- and the Poisson identity
+        # lap(c) = (zet_dp - zet_sp) - r_sp makes r_sp the SOURCE TERM whose solution is
+        # the target. On the 6 irrotational runs zet == 0 identically, so this channel IS
+        # r_sp exactly, and there an explicit solve of that Poisson problem scores 1e-4
+        # against 0.821 for this network (diagnostics/poisson_check.py).
+        #
+        # For Re >= 0 it is zet_sp + r_sp, so vorticity-dominated rather than the true
+        # residual. That is a real limitation and not a fatal one: it is still strictly
+        # more physics than the network currently sees, which is none. The prediction to
+        # check afterwards is that the gain concentrates on the irrotational pairs -- if
+        # it does, r_sp is what matters and the zet dump is worth its cost.
+        #
+        # RMS-normalised per sample, like the velocity planes: the raw magnitude spans
+        # orders of magnitude across grid sizes (it carries the same N^2 growth as the
+        # residual itself), and the amplitude head already receives scale information
+        # through the conditioning planes.
+        lap = _laplacian(x)
+        chans.append((lap / (_rms(lap) + 1e-30)).to(dtype))
 
     n, _, h, w = x.shape
     if cfg.use_coords:
@@ -596,6 +621,16 @@ def parse_args():
     p.add_argument("--no-params", dest="use_params", action="store_false")
     p.add_argument("--no-coords", dest="use_coords", action="store_false", default=True)
     p.add_argument("--no-velocity", dest="use_velocity", action="store_false", default=True)
+    p.add_argument(
+        "--laplacian",
+        dest="use_laplacian",
+        action="store_true",
+        default=False,
+        help="Add lap(psi_sp) as an input plane. On irrotational runs this is exactly "
+        "r_sp, the source term of the Poisson problem whose solution is the target; for "
+        "Re >= 0 it is zet_sp + r_sp. Defaults OFF so it is an explicit, attributable "
+        "change rather than a silent shift in the baseline.",
+    )
     return p.parse_args()
 
 
@@ -704,6 +739,7 @@ def main():
 
     in_channels = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
     in_channels += 3 if args.use_params else 0
+    in_channels += 1 if args.use_laplacian else 0
     dilations = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
     model = (
         CorrectionResNet(in_channels, args.width, dilations, args.padding_mode)
@@ -715,7 +751,7 @@ def main():
         f"[config] precision={args.precision} width={args.width} depth={args.depth} "
         f"in_ch={in_channels} params={n_params / 1e3:.0f}k "
         f"receptive_field={model.receptive_field} loss={args.loss} "
-        f"padding={args.padding_mode}"
+        f"padding={args.padding_mode} laplacian={args.use_laplacian}"
     )
 
     optimiser = torch.optim.Adam(

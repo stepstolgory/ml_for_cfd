@@ -76,6 +76,16 @@ LOSS=${LOSS:-mse}
 # with PADDING=replicate to settle the padding question with error bars.
 PADDING=${PADDING:-zeros}
 
+# Add lap(psi_sp) as an input plane. OFF by default so the baseline does not shift
+# silently -- this is a single-variable experiment and has to stay attributable.
+#     sbatch --export=ALL,CV_FOLDS=15,WIDTH=128,LAPLACIAN=1 archer2/correction_cv_gpu.slurm
+# On irrotational runs the plane is exactly r_sp, the source term of the Poisson problem
+# whose solution is the target; for Re >= 0 it is zet_sp + r_sp. The prediction to check
+# afterwards is that any gain concentrates on the irrotational pairs.
+LAPLACIAN=${LAPLACIAN:-0}
+LAP_ARG=""
+if [ "${LAPLACIAN}" != "0" ]; then LAP_ARG="--laplacian"; fi
+
 # Must match #SBATCH --time above. RESERVE leaves room for the final fold to write its
 # checkpoint and for the shrink calibration that runs after the last epoch.
 WALL_SECONDS=${WALL_SECONDS:-43200}
@@ -84,7 +94,8 @@ RESERVE=${RESERVE:-1200}
 cd "${SLURM_SUBMIT_DIR}"
 
 echo "[cv] dataset=${DATASET} folds=${CV_FOLDS} from=${FOLD_START} width=${WIDTH}" \
-     "depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING} loss=${LOSS}"
+     "depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING} loss=${LOSS}" \
+     "laplacian=${LAPLACIAN}"
 echo "[cv] walltime budget ${WALL_SECONDS}s, reserving ${RESERVE}s"
 
 # --- sanity check: is a GPU actually visible? --------------------------------
@@ -134,6 +145,7 @@ for f in $(seq "${FOLD_START}" $((CV_FOLDS - 1))); do
             --width         "${WIDTH}" \
             --depth         "${DEPTH}" \
             --padding-mode  "${PADDING}" \
+            ${LAP_ARG} \
             --batch-size    16 \
             --epochs        "${EPOCHS}" \
             --lr            "${LR}" \
