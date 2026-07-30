@@ -61,6 +61,45 @@ the range. The measured N²·ε ladder (5/20/95/458/1928/5459 eps across the fiv
 is a candidate structural prior: impose that scaling on the amplitude head rather than
 asking it to learn the extrapolation.
 
+## How this project is worked on — show the numbers, commit the script
+
+A standing rule, set by the user on 2026-07-29 and binding on anyone (or anything)
+continuing this work:
+
+> **Do not report only the conclusion. Show the numbers it rests on, and put any script
+> that produced a cited number into the repo rather than a scratch directory.**
+
+The reason is specific rather than stylistic. On 2026-07-29 an audit of "what metrics
+have been kept hidden" found six. Four — `train_robust`, `log10(res/sp)` mean and std,
+`damped_mean` — were being *parsed* by `collect_runs.py` and then silently dropped from
+its output columns. Two had never been computed at all despite being used to justify
+recommendations: the plateau statistics, and the oracle decomposition that decides which
+head is limiting. Surfacing them changed two conclusions immediately. Separately,
+"plateau noise ±0.05" had been stated from eyeballing when the measured value was 0.0065
+— out by a factor of ten.
+
+This project has been bitten four times by recorded values not matching produced values
+(see "Four silent drifts"), so an unrecorded measurement is a real cost, not untidiness.
+
+**In practice:**
+
+- Cite a number → show it, and store it somewhere durable.
+- Any diagnostic whose output gets quoted belongs in `machine_learning/diagnostics/`,
+  indexed in that directory's `README.md` with which dataset it ran against and whether
+  the finding still stands. Not in `~/.cache`, not in `/tmp`.
+- Say plainly whether a value was **measured**, **inferred**, or **estimated**. Never
+  present an eyeballed figure as measured.
+- When building any summary artefact, check that everything parsed is actually surfaced.
+  That is the exact bug that hid `train_robust`.
+- Prefer regenerable artefacts over transcribed ones. `docs/ml_run_log.xlsx` is rebuilt
+  from the tracked logs by `collect_runs.py`; `diagnostics/cv_readout.py` reads
+  `best.json` rather than numbers typed in from a terminal.
+- Quote the spread, not just the central value — and say which protocol produced it,
+  because §3.14 of `model_fixes_explained.md` shows the same data and architecture giving
+  1.0324 or 0.7962 depending only on the fold structure.
+
+---
+
 ## READ THIS FIRST — status as of 2026-07-29 (evening)
 
 **Both convergence problems are FIXED, verified, and merged. Use
@@ -210,45 +249,89 @@ not because anything is outstanding.
 > (~10 min/fold, ~9.6 s/epoch against 185 s/epoch on CPU — 19× faster). The 12 h
 > walltime request is 13× more than needed.
 >
-> **Two jobs were in flight as of 2026-07-29 evening.**
+> ### Both jobs have landed and been read
 >
-> - **Leave-one-Re-out** — **`14551869`, LANDED.** 15 folds in 2 h 09 (~8.6 min/fold).
->   Beat 1.0324 as predicted; see the box at the top of this section.
-> - **Capacity sweep**, `archer2/capacity_sweep_gpu.slurm` — **`14551943`: FINISHED on
->   ARCHER2, NOT YET READ.** The artefacts on Machine A are a mid-run snapshot (width 16
->   folds 0–3 of 5; the log stops with fold 3 in progress at 1033 lines), so **the result
->   is still unknown** — pull it before doing anything else. Its header says widths
->   `16 32 64 128`, i.e. **four** widths × 5 folds = 20 runs, not the 15 recorded earlier
->   in this file.
+> - **Leave-one-Re-out** — **`14551869`.** 15 folds in 2 h 09 (~8.6 min/fold). Beat
+>   1.0324 as predicted; see the box at the top of this section.
+> - **Capacity sweep** — **`14551943`, read 2026-07-30.** All 20 runs, 3 h 22.
+>   `diagnostics/capacity_readout.py` is the analysis; re-derive with
+>   `python diagnostics/capacity_readout.py --job 14551943`.
 >
->   ```bash
->   rsync -avz smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/machine_learning_gpu/logs/cfd-capacity-gpu-14551943.out machine_learning/logs/
->   rsync -avz --include='*/' --include='best.json' --include='shrink.json' --exclude='*' smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/machine_learning_gpu/runs/ machine_learning/runs/
->   python machine_learning/collect_runs.py
->   ```
+> **CAPACITY: BIGGER IS BETTER, monotonically, and it has not plateaued.** Paired
+> against width 64 on the shared folds, positive meaning worse:
 >
->   Then read it. There is no aggregator for a multi-width sweep yet —
->   `summarise_cv.py` pools folds of one configuration, so run it once per width:
+> ```
+> width  16   +0.6205 +- 0.3228   95% CI [+0.220, +1.021]   5/5 folds agree   WORSE
+> width  32   +0.1023 +- 0.1266   95% CI [-0.055, +0.259]   3/5           not separated
+> width 128   -0.3032 +- 0.1635   95% CI [-0.506, -0.100]   5/5 folds agree   BETTER
 >
->   ```bash
->   cd machine_learning && for w in 16 32 64 128; do python summarise_cv.py runs/14551943_w${w}_cv5f*/best.json; done
->   ```
+> means      1.6712 / 1.1530 / 1.0507 / 0.7475   for 16 / 32 / 64 / 128
+> ```
 >
->   **What it tests, and how to read it.** The one problem established independently of
->   any single fold: 453k parameters against 80 training pairs, val/train 1.43. Compare
->   each width against **14550702** (width 64, same 5 folds, same partition) — a paired
->   comparison fold by fold, not means against means, since the folds are shared. A width
->   wins only by more than ~2 sd (≈0.5 unpaired; less when paired); if nothing separates,
->   the answer is "capacity is not the lever", not "the smallest number is best".
+> The **pairing** is what makes this resolvable. Unpaired the noise floor is ~0.43 and
+> none of these separates; paired, the fold-to-fold variation cancels and the 128-vs-64
+> interval excludes zero. Width 64 reads 1.0507 here against `14550702`'s 1.0324 on the
+> same protocol — a useful check that nothing drifted between the jobs.
 >
->   **Preliminary read from the partial snapshot, 3 of 20 runs — treat as a hint only.**
->   Width 16 lost to width 64 on all three completed folds, paired: **+0.39, +0.59,
->   +1.22** (1.402/1.371/2.417 against 1.013/0.782/1.194). All three the same sign and
->   the mean gap 0.73 is above the resolution limit, so *cutting* width looks actively
->   harmful. That is consistent with val/train 1.43 being a **generalisation** gap that
->   capacity reduction does not fix, and it is the opposite of what §3.9 of
->   `model_fixes_explained.md` once argued. Confirm against the finished sweep before
->   quoting: three folds of one width is not the experiment.
+> **This kills the "do not add capacity" advice**, which this file carried until now, and
+> the refutation is in the sweep's own train/val column:
+>
+> ```
+> width      16     32     64    128
+> val/train  1.85   1.60   1.70   1.64
+> ```
+>
+> The gap is **flat across a factor of 8 in width**, and slightly worst at the *smallest*
+> model — so it was never evidence about capacity. Train robust falls monotonically too
+> (0.901 / 0.717 / 0.621 / 0.458): bigger models fit better *and* generalise better,
+> which is the under-parameterised regime. Note this is the second time the same wrong
+> conclusion was reached by a different route — §3.9 of `model_fixes_explained.md` cut the
+> width on a parameter-count argument, and it was reinstated on a gap argument. Both times
+> the answer was more capacity. The transferable form is §3.15 there.
+>
+> **Use width 128, not 64, for anything from here on.** Everything quotable in this file
+> above — including the Level 1 plateau of 0.8307 — is at width **64**, so it understates
+> what the current best configuration achieves.
+>
+> ### TODO NEXT — two jobs queued to run overnight
+>
+> Not yet submitted as of 2026-07-30; the GPU is wanted for other work during the day.
+> `MaxSubmitJobsPerUser=2` with `MaxJobsPerUser=1`, so **submit both and they run back to
+> back** in this order. Neither needs supervision.
+>
+> **1. Leave-one-out at width 128 — the headline number for the write-up.** ~5 h
+> (15 folds × ~20 min). Level 1 is currently quoted at width 64; width 128 is ~0.30
+> better on the paired 5-fold comparison, so this should land materially below 0.8307,
+> and *this* is the figure to publish.
+>
+> ```bash
+> cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,CV_FOLDS=15,WIDTH=128 archer2/correction_cv_gpu.slurm
+> ```
+>
+> **2. Width 256, 5 folds — does capacity plateau?** ~6.7 h (cost is quadratic in width,
+> so ~80 min/fold). 128 is the largest width tested, so the optimum is unbounded above.
+>
+> ```bash
+> cd /work/e609/e609/smikoyan/machine_learning_gpu && WIDTHS="256" sbatch --export=ALL,WIDTHS archer2/capacity_sweep_gpu.slurm
+> ```
+>
+> **Memory at width 256 is untested.** At 1024² the batch cap is already down to 2 and
+> 256 doubles activations again over 128. An MI210 has 64 GB so it will probably hold, but
+> if it OOMs it will do so on the first 1024² batch within a couple of minutes rather than
+> six hours in. The capacity script's time guard also skips cleanly if job 1 overruns, so
+> queuing both risks nothing.
+>
+> **Priority note.** Job 1 is worth running; job 2 is a refinement of a decision already
+> made — "big enough" is satisfied by 128. If time is short, **drop job 2 rather than job
+> 1**, and spend the slot on Levels 2/3 or the `zet` dump instead. The Poisson result (an
+> explicit solve at ~1e-4 against the model's 0.821 on the irrotational subset) is a far
+> larger effect than anything in this sweep.
+>
+> Read them with:
+>
+> ```bash
+> cd machine_learning && python diagnostics/cv_readout.py --job <loo_jobid> && python diagnostics/capacity_readout.py --job <cap_jobid> && python collect_runs.py --csv
+> ```
 >
 > ### Three things the leave-one-out numbers say that the aggregate hides
 >

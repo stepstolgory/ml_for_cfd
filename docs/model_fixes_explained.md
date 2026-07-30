@@ -644,6 +644,57 @@ Two honest limits, because this section is about not fooling yourself:
 
 ---
 
+### 3.15 A train/val gap does not tell you the model is too big
+
+*Added 2026-07-30, after the capacity sweep contradicted the advice this document had
+given twice.*
+
+§3.9 cut the width 64 → 32 on a parameter-count argument. §0 records that as **wrong**.
+Then, on 2026-07-29, the same conclusion was reached again by a different route: the
+leave-one-out sweep showed val/train robust of **1.64**, this was read as the model being
+generalisation-limited, and "do not add capacity — more width will make 256² and 1024²
+worse" went into the handover as a recommendation.
+
+The capacity sweep (job 14551943, four widths × 5 folds, paired) refuted it:
+
+```
+width         16       32       64      128
+robust    1.6712   1.1530   1.0507   0.7475     monotonic, no plateau
+train     0.9013   0.7165   0.6205   0.4582     also monotonic
+val/train   1.85     1.60     1.70     1.64     FLAT
+```
+
+Width 128 beat width 64 by **−0.3032**, 95 % CI [−0.506, −0.100], with all five folds
+agreeing on the sign. Width 16 was worse by +0.62. Bigger models fit better *and*
+generalised better across a factor of eight in width.
+
+The diagnostic error is visible in the last row. **The gap barely moves with capacity —
+and is worst at the smallest model.** A gap of 1.64 was therefore never evidence about
+over-parameterisation. It was measuring how hard the generalisation task is: 15 Reynolds
+numbers, a held-out condition the model has to reach by interpolation, and a target that
+grows as N². Shrinking the model does not make that easier; it just fits the training set
+less well too, which is precisely what the train column shows.
+
+Note also what made this measurable at all. Unpaired, the fold-to-fold sd is 0.21–0.25
+and the resolution limit ~0.43 (§3.13), so *none* of these widths would have separated.
+Every width ran the identical folds, so the comparison could be made per fold and the
+fold-to-fold variation cancelled. Pairing bought roughly a factor of three in resolution
+for zero extra compute.
+
+> **Rule:** A train/val gap measures how hard the generalisation is, not whether the
+> model is too big. Only the gap's *response* to capacity distinguishes those, and one
+> sweep measures the response. Do not infer a cause from a single value of a diagnostic
+> that has more than one cause — and if you find yourself reaching the same conclusion by
+> a second route after the first was refuted, suspect the conclusion rather than
+> congratulate the argument.
+
+> **Rule:** When several configurations can share the same folds, compare them *paired*,
+> fold by fold. The relevant spread is then the spread of the differences, not of the raw
+> scores, and effects several times smaller than the unpaired noise floor become visible.
+> Running four configurations on four different splits throws that away for nothing.
+
+---
+
 ## 4. Why the small grids are unlearnable — the numerical argument
 
 Worth understanding properly rather than taking on faith.
@@ -856,6 +907,13 @@ For any field-to-field (or image-to-image) regression:
     precise it is (§3.14). Getting this wrong reversed the headline verdict here.
 24. If fold scores vary widely, have I tried **fold composition as a covariate** before
     blaming the model? It is data you already have.
+25. **Am I inferring a cause from a diagnostic that has more than one?** A train/val gap
+    is the example that cost most here — it measures the difficulty of the
+    generalisation, not the size of the model, and only its *response* to capacity tells
+    them apart (§3.15).
+26. **Can these configurations share folds?** If so, compare them paired — the spread of
+    the per-fold differences, not of the raw scores. Here that was worth a factor of
+    three in resolution for no extra compute (§3.15).
 
 ---
 
