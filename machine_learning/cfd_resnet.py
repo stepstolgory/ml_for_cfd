@@ -654,9 +654,17 @@ def main():
             f"[data] CV fold {args.fold % args.cv_folds} of {args.cv_folds}: "
             f"holding out Re={held}"
         )
-        # Logged because cv_folds_re is NOT reproducible across numpy versions: the same
-        # seed gives a different partition under numpy 2.3.5 and 2.4.4. This line is the
-        # only record of which folds an actual run used -- read it, do not recompute it.
+        # Logged because the partition is easy to reproduce WRONG. cv_folds_re's `seed`
+        # parameter defaults to config.SEED = 0, but it is called here with args.seed,
+        # and --seed defaults to 42 -- so the trainer has never used config.SEED. Calling
+        # cv_folds_re(pairs, k) bare gives a different partition, which is exactly how a
+        # local check once disagreed with an ARCHER2 run and got blamed on numpy
+        # versions. (Ruled out: RandomState(42) reproduces the cluster partition exactly,
+        # a brute force over 200k seeds returns 42 and nothing else, and RandomState
+        # streams are frozen by numpy's compatibility policy anyway.)
+        #
+        # So: this line is the record of what a run actually used. It IS recomputable,
+        # but only with --seed's value rather than config.SEED.
         print(f"[data] all folds: {folds}")
     elif args.held_out_re > 0:
         held = pick_held_out_re(pairs, args.held_out_re, seed=args.seed)

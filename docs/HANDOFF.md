@@ -746,20 +746,18 @@ score for predicting zeros, the model was barely beating nothing.
 
 ### What was changed in `8bd9d5f`
 
-Superseded in part by the 2026-07-27 commits — see "Results so far" for what changed
-after this table, including the reverted width cut.
+Commit `8bd9d5f` rewrote `cfd_resnet.py` around the diagnosis above: dilated blocks
+(RF 29→257), InstanceNorm removed, the two-head shape + log-amplitude target,
+standardised input with velocity / coordinate / conditioning planes, size-grouped
+batching, cosine schedule, checkpointing, per-grid metrics and the improvement ratio. It
+also added `diagnose_residuals.py` (the learnability gate) and made the dataset
+selectable via `CFD_DATASET`.
 
-| File | Change |
-|---|---|
-| `machine_learning/diagnose_residuals.py` | **New.** Per-grid learnability gate: magnitude vs float32 eps, plus spatial autocorrelation / HF energy. Recommends `--min-side`. |
-| `machine_learning/cfd_resnet.py` | Rewritten. Dilated blocks (RF 29→257), no InstanceNorm, ~~width 64→32~~ (**reverted, see below**), two-head (shape + log-amplitude) target, standardised input + velocity + coordinate + fixed conditioning planes, size-grouped batching, lr 1e-4, cosine schedule, weight decay, grad clipping, checkpointing, per-grid metrics + field improvement ratio, `--loss` actually wired. |
-| `machine_learning/create_cfd_dataset.py` | `SizeGroupedBatchSampler`, `pick_held_out_re`, `split_pairs` accepting lists. |
-| `machine_learning/config.py` | Dataset selectable via `CFD_DATASET` / `set_dataset()`, `describe_dataset()` for logging. |
-| `machine_learning/data.py` | `load_index` resolves the path at call time so the dataset override works. |
-| `machine_learning/smoke_test.py` | Now overfits the **real** SP→residual target using the **real** architecture. |
-| `machine_learning/archer2/correction_cpu.slurm` | Updated; force-added (see gotchas). |
-| `scripts/plotter.py` | Removed an unused `odfpy` import sitting on every job's import path. |
-| `docs/model_fixes_explained.md` | Full reasoning behind each change, written to be transferable. |
+**The per-file table that used to sit here has been removed** — `git show 8bd9d5f --stat`
+is the authoritative version and cannot drift, and `docs/model_fixes_explained.md` §3
+carries the reasoning per change, which is the part worth reading. One item from it
+matters and is recorded elsewhere in full: the width 64→32 cut was **wrong** and has been
+reverted twice over (§0 and §3.15 there).
 
 ### Key empirical findings
 
@@ -802,62 +800,42 @@ All of the following was re-run from scratch on **2026-07-27** and reproduced ex
   went `ratio=1.18e-04 relL2=0.0565` → `ratio=7.11e-05 relL2=0.0436`, a 23 % better fit
   on a single memorised sample from the padding change alone. Do not treat the block
   above as a regression baseline without matching `--padding-mode`.
-- `python diagnose_residuals.py --dataset dataset_converged` — same `>= 64` verdict,
-  85 of 102 pairs kept. Full per-grid medians:
-  ```
-    grid    n         rel      x eps  autocorr     hf  verdict
-      32   17   5.996e-07        5.0   +0.9501  0.025  MIXED
-      64   17   2.384e-06       20.0   +0.9864  0.008  LEARNABLE
-     128   17   1.133e-05       95.1   +0.9985  0.000  LEARNABLE
-     256   17   4.956e-05      415.7   +0.9997  0.000  LEARNABLE
-     512   17   8.660e-05      726.4   +0.9999  0.000  LEARNABLE
-    1024   17   3.090e-02   259239.3   +1.0000  0.000  LEARNABLE
-  ```
-  Note how steeply the residual grows past 512²: the 1024² median is ~360× the 512²
-  one, not the ~4× that pure N²·eps scaling would predict.
+- `python diagnose_residuals.py` — `>= 64` verdict, unchanged across every dataset
+  generated so far. 32² is dropped on signal-to-noise, not structure.
+- **`cfd_resnet.py` main() runs end to end**, writing `best.pt`, `best.json` and
+  `loss_curve.png`. (The per-grid `diagnose_residuals` table for the retired
+  `dataset_converged` was removed in the 2026-07-30 cleanup — it recorded a defective
+  sweep, and its headline oddity, a 1024² residual 360× the 512² one instead of ~4×, is
+  explained in the section immediately below.)
 
-  **The 2026-07-28 reading of that jump is different and less comfortable.** The original
-  gloss — "at 1024² the SP field is ~3% wrong, so those runs are genuinely unconverged;
-  that is the regime where a correction is worth having" — took the SP↔DP difference as a
-  measure of SP's error. It is not. On the irrotational 1024² run, measured against the
-  true harmonic solution:
+### The correction target is the whole of the SP error — but only on `dataset_spdpconv`
 
-  ```
-  ||psi_sp - psi_true|| = 254     ||psi_dp - psi_true|| = 224     ||psi_dp - psi_sp|| = 60.5
-  ```
+This is the measurement that makes the project's headline claim literally true, and it is
+worth reading before any result above. `diagnostics/dp_quality.py`, irrotational runs,
+distance to the exact harmonic solution:
 
-  Both fields are ~12 % wrong; their *difference* is 3 %. So the 360× jump is partly the
-  DP reference falling apart, not the SP field alone, and a perfect SP→DP correction at
-  1024² moves the field from 254 away to 224 away — a ~12 % accuracy gain while being
-  scored on reproducing a 60.5-magnitude difference.
+```
+  grid   ||c|| (sp->dp)   ||dp - true||     ratio   ||sp - true||
+    32       1.9172e-04      6.5689e-08   3.4e-04      1.9178e-04
+   128       4.5821e-02      8.0167e-06   1.7e-04      4.5829e-02
+   512       1.1586e+01      1.0144e-03   8.8e-05      1.1587e+01
+  1024       1.9834e+02      1.1454e-02   5.8e-05      1.9835e+02
+```
 
-  **Re-measured on `dataset_spdpconv` (`dp_quality.py`, 2026-07-29 late) — this is now
-  fixed, and by a wider margin than expected.** Irrotational runs, distance to the true
-  harmonic solution:
+At 1024², `‖ψ_sp − ψ_true‖ = 198.35` against `‖c‖ = 198.34`: **the correction target is
+essentially the entire error in the SP field.** A perfect correction takes the field from
+198 away from truth to 0.011 away. Direct confirmation from the other side: `rms ∇²ψ_dp`
+is 2.1e-10 against `rms ∇²ψ_sp` = 5.8e-5, where the equation demands zero.
 
-  ```
-    grid   ||c|| (sp->dp)   ||dp - true||     ratio   ||sp - true||
-      32       1.9172e-04      6.5689e-08   3.4e-04      1.9178e-04
-     128       4.5821e-02      8.0167e-06   1.7e-04      4.5829e-02
-     512       1.1586e+01      1.0144e-03   8.8e-05      1.1587e+01
-    1024       1.9834e+02      1.1454e-02   5.8e-05      1.9835e+02
-  ```
+**On `dataset_converged` this was false**, which is why that sweep is retired. There the
+ratio was **3.70**: both fields were ~12 % wrong, their difference only 3 %, so a perfect
+correction moved the field from 254 away from truth to 224 — a 12 % gain while being
+scored on reproducing a 60.5-magnitude difference. Every absolute number from those four
+runs inherits that. The ratio at 1024² improved by a factor of **64 000** with the fix.
 
-  The ratio at 1024² went **3.70 → 5.8e-05**, a factor of 64 000. And the reading that
-  mattered inverts: `‖ψ_sp − ψ_true‖ = 198.35` against `‖c‖ = 198.34`, so **the target
-  is now essentially the whole of the SP field's error**, not 24 % of it. A perfect
-  correction takes the field from 198 away from truth to 0.011 away, rather than from
-  254 to 224. The project's headline claim — "promote a converged SP field to DP
-  accuracy" — is only literally true on this dataset.
-
-  Direct check of the same thing: `rms ∇²ψ_dp` is 2.1e-10 at 1024² against
-  `rms ∇²ψ_sp` = 5.8e-5, a ratio of 3.6e-06 where the equation demands zero.
-- **`cfd_resnet.py` main() now runs end to end** — this had never been exercised before,
-  only its pieces. A 2-epoch dry run (`--min-side 64 --max-side 128`) completes cleanly
-  and writes `best.pt`, `best.json` and `loss_curve.png` to `--out-dir`, so the
-  checkpointing and plotting paths are confirmed, not just written.
-- Dataset extracted and indexed: `data/datasets/dataset_converged`, 102 pairs, QC clean,
-  `dataset_index.csv` written, 17 Re × 6 grid sizes.
+The transferable point: *the SP↔DP difference is not a measure of SP's error* unless the
+DP reference is actually converged. Checking that requires a case with a known answer —
+here the irrotational runs, where `∇²ψ = 0` has a closed form.
 
 ---
 
@@ -980,65 +958,31 @@ helps most where the model already does best.
 
 ## What is NOT done
 
-1. **Cross-validation — now RUNNING**, as one job on the GPU partition
-   (`archer2/correction_cv_gpu.slurm`). Until it lands, every per-grid number in this
-   file is a median of **four** samples, and the run-to-run differences quoted are
-   inside the selection bias measured above (0.016–0.072).
+1. ~~**Cross-validation.**~~ **DONE** — five folds (14550702) and leave-one-out
+   (14551869). Results at the top of this file; §3.14 of `model_fixes_explained.md` is the
+   lesson. Three facts about the protocol are worth keeping here:
 
-   The folds are disjoint and exhaustive over the interior Re — 70 train / 15 val each,
-   so pooled there are 15 samples per grid instead of 4. **As actually run in job
-   14550702** (read from its `[data] all folds:` line, not recomputed):
+   - The split is over **Reynolds numbers, not samples** — holding out a Re holds out all
+     five of its grids. A random split would put the same flow at a different resolution
+     on both sides and measure a much easier question. Re = −1 and Re = 3.7 stay in
+     training every fold: the irrotational sentinel and the Jacobi stability limit.
+   - **Reproduce a partition with `--seed 42`, not `config.SEED`.** `cv_folds_re`'s `seed`
+     parameter defaults to `config.SEED = 0`, but the trainer passes `args.seed`, whose
+     default is 42 — so `config.SEED` has never been used for this. A bare call gets a
+     different partition, which is how a local check once disagreed with an ARCHER2 run
+     and got blamed on numpy versions. Settled by brute force: `RandomState(42)`
+     reproduces the cluster partition exactly and 200 000 seeds return 42 alone. Read the
+     folds off `[data] all folds:` regardless — the log line is the record.
+   - **Do not make the partition RNG-independent by striding sorted Re**, which this file
+     once suggested. Fold *k* would take indices *k*, *k*+5, *k*+10, so every held-out
+     value keeps both immediate neighbours in training — given
+     `corr(widest gap, robust) = +0.87`, that silently picks the easiest possible
+     partition and would bias the mean optimistic by roughly 0.4. The shuffle does real
+     work.
 
-   ```
-   fold 0: Re [1.75, 2.00, 2.25]     fold 3: Re [0.75, 3.25, 3.50]
-   fold 1: Re [0.50, 2.50, 2.75]     fold 4: Re [1.00, 1.25, 1.50]
-   fold 2: Re [0.00, 0.25, 3.00]
-   ```
-
-   > **~~`cv_folds_re` is not reproducible across numpy versions.~~ SETTLED 2026-07-29
-   > (late) — it was a seed mismatch in the *reproduction attempt*, not a numpy
-   > change, and the folds are fully reproducible.**
-   >
-   > `cv_folds_re(pairs, n_folds, seed=config.SEED)` carries `config.SEED = 0` as its
-   > **default**, but `cfd_resnet.py:650` calls it with `seed=args.seed`, and
-   > `--seed` defaults to **42** (`cfd_resnet.py:524`). The trainer has therefore
-   > never used `config.SEED`. The local check called the function bare, got seed 0,
-   > and the difference was attributed to numpy.
-   >
-   > Verified on this machine, numpy 2.3.5: `RandomState(42).permutation(15)` walked
-   > round-robin into 5 buckets reproduces the ARCHER2 partition **exactly**, and
-   > `RandomState(0)` reproduces the partition previously recorded here as "the local
-   > one". A brute force over 200 000 seeds returns 42 and nothing else. The
-   > `numpy.random.RandomState` streams are frozen by numpy's own compatibility
-   > policy, which is why this explanation was implausible to begin with.
-   >
-   > `cv_folds_re` has had exactly one implementation since it was introduced in
-   > `3425471`, so **a stale `create_cfd_dataset.py` on ARCHER2 is also ruled out** —
-   > there is no other version it could have been running.
-   >
-   > Two things follow. Reproduce a partition with `--seed 42`, not `config.SEED`.
-   > And do **not** make the partition RNG-independent by striding sorted Re, which
-   > this file previously suggested: fold *k* would then take Re at indices *k*, *k*+5,
-   > *k*+10, so every held-out value keeps both immediate neighbours in training. Given
-   > `corr(widest gap, robust) = +0.87` below, that silently selects the easiest of the
-   > possible partitions and would bias the CV mean optimistic by roughly 0.4. The
-   > shuffle is doing real work. Still read the folds off `[data] all folds:` — the log
-   > line is the record — but they are now recomputable from it.
-
-   Re = −1 and Re = 3.7 stay in training every fold: the irrotational sentinel and the
-   Jacobi stability limit, neither representative of the interpolation being asked for.
-   The split is over **Reynolds numbers, not samples** — holding out a Re holds out all
-   five of its grids, because a random split would put the same flow at a different
-   resolution on both sides and measure the easier question.
-
-   Note the original motivation is void: the seed-42 draw put Re = 3.25 on the 1024²
-   amplitude branch boundary, but that boundary **no longer exists** (it was the DP
-   stopping artefact). And do not treat 0.754 as the number CV is validating — it was
-   measured on `dataset_converged` and is not quotable at all.
-
-   One limit worth stating: any two folds share 55 of their 70 training pairs, so the
-   five estimates are correlated and the across-fold spread understates the true
-   variance. Better than one split, but not a rigorous confidence interval.
+   Limit worth restating: folds share most of their training data (55 of 70 at five folds,
+   15 of 16 at leave-one-out), so the estimates are correlated and the spread understates
+   the true variance. Better than one split; not a rigorous confidence interval.
 2. **Route A — near-stagnation SP snapshots.** Deliberately deferred; needs a solver
    change (periodic ψ dump in `F-SER/cfd_ser.f90`, recording the per-snapshot
    convergence `error`) plus a new sweep. The pairing question is *resolved on paper*:
@@ -1253,80 +1197,49 @@ python diagnostics/cv_readout.py --job 14551869
 
 The historical instructions below are kept because the submit commands are still current.
 
-#### The original plan for this step, five folds
+### 3. DONE — the capacity sweep (14551943)
 
-```bash
-cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch archer2/correction_cv_gpu.slurm
-```
+Bigger is better, monotonically, no plateau. Full numbers in "Both jobs have landed and
+been read" above; the transferable lesson is §3.15 of `model_fixes_explained.md`.
 
-One job, not five — see the QoS table above. `PADDING=zeros` by default so the CV mean
-is comparable with 14545701. Read it with:
+### Questions that are now settled — do not re-open these
 
-```bash
-python summarise_cv.py runs/*_cv5f*/best.json
-```
+- **Capacity: use width 128, not 64.** Paired, 128 beats 64 by −0.303 with 5/5 folds
+  agreeing; width 16 is worse by +0.62. `val/train` is *flat* across a factor of 8 in
+  width (1.85/1.60/1.70/1.64), so it was never evidence about model size. "Do NOT add
+  capacity", carried in this file until 2026-07-30, was wrong.
+- **256² is not a special grid.** It rested on one split putting it at 1.037; pooled over
+  15 folds its median is **0.604**, hurting in 5 of 15 — the same as every other grid.
+  What survives is about the *data*, not the model: `amp_bound.py` finds 256² the worst
+  grid for the amplitude **oracle** (0.932) with the widest within-grid spread (σ 0.298).
+  This file previously conflated the two.
+- **The boundary is not exactly zero.** `diagnostics/check_cv_boundary.py`: the boundary
+  correction is 7–9 % of interior magnitude at 64², 0.04 % at 1024², and the irrotational
+  runs have the *largest* relative value — the opposite of the "exact for irrotational"
+  claim this file and the plan both made. A hard mask is sound at large grids only; use a
+  few-pixel ramp if it is tried at all.
+- **The Poisson identity re-derived clean.** On `dataset_spdpconv` the explicit solve
+  reproduces the correction to **1e-4 at every grid** (was 3.70 at 1024² against the
+  broken reference), versus **0.821** for the trained ResNet. See "The Poisson structure"
+  below for the table and the caveat.
 
-The specific question it settles: **is 256² really failing?** 14545701 puts it at 1.04
-on four samples. Pooled over five folds each grid has 15, and `summarise_cv.py` prints a
-`folds where it hurts` row — 4/5 or 5/5 means a real failure worth fixing, 1/5 means a
-bad draw. It also gives the across-fold spread, which is the number that decides whether
-any two configurations actually differ.
+### Still owed
 
-### 3. The older ordering — superseded, kept for the reasoning
+- **The `zet` dump** — the gating experiment for everything Poisson, because the identity
+  only closes on the 6 irrotational pairs; for Re ≥ 0 the unmeasured `(ζ_dp − ζ_sp)` term
+  decides whether it generalises. ~4 solver edits plus one sweep, and it outranks every
+  model-side item.
+- **Padding, `replicate` vs `zeros`** — the cleanest single-variable test available, and
+  now ~2 h per sweep rather than 12 h. Ranked below the `zet` dump.
+- **`DEPTH=8` with padding held fixed** — owed as a clean experiment since 14523085 moved
+  two variables at once. Low expected value: depth 6→8 measured 0.019, far inside the
+  0.43 resolution limit.
+- **Sweep rebalancing** — denser Re, and 2048² (needs `NUMITER` ≈ 2e7 and
+  `-windowsize 160000`; the resume guard in `scripts/submit_archer2.slurm` needs
+  `RESUME=1`, which is how a >12 h sweep fits the walltime).
 
-> **Read the box at the top of "Next steps" instead.** This list was ordered by what
-> 14545701 (one split) showed. Two of its five items have since been settled or
-> reversed, marked inline below.
-
-- **Do NOT add capacity.** Val/Train is 1.41. The depth-8 separator (`DEPTH=8` with
-  `PADDING` held fixed) is still owed as a *clean* experiment, since 14523085 moved two
-  variables at once, but expect it to be neutral or worse rather than better.
-
-  > **Holding up, and the converse is now the interesting half.** Val/train is 1.43
-  > across 15 folds, so the "generalisation-limited" reading stands. But the partial
-  > capacity sweep says *cutting* width is much worse too (width 16 loses to 64 by
-  > +0.39/+0.59/+1.22 on three shared folds), so this is not "smaller is better" — it
-  > reads as capacity simply not being the axis. The finished sweep settles it.
-- **The padding question**, now cheap: rerun the CV sweep with `PADDING=replicate` and
-  compare against the `zeros` sweep with error bars. Two 12 h jobs, one variable.
-
-  > Still owed and still the cleanest available single-variable test, but note it is
-  > now a 2 h job per sweep, not 12 h. Ranked below the `zet` dump because the boundary
-  > artefact was measured to be worth 6–10 % at the grids that dominate the metric.
-- ~~**The 256² amplitude offset** is the most interesting unexplained thing in the
-  project.~~ **Largely dissolved by the 15-fold sweep.** The claim rested on one split
-  putting 256² at 1.037 with a 2.1× train/val gap. Pooled over 15 folds its median is
-  **0.604** and it hurts in only 5 of 15 — indistinguishable from every other grid
-  (3–5 of 15 each). There is no 256²-specific *model* failure to explain.
-
-  What does survive is narrower and still worth knowing: `dAmp` at 256² has sat at
-  ~0.32 in every run on every dataset, and `amp_bound.py` on `dataset_spdpconv` finds
-  256² is the worst grid for the amplitude **oracle** (0.932) with the widest within-grid
-  amplitude spread (σ 0.298, right at the log₁₀(2) budget edge). So the *data* at 256²
-  really is the least predictable from grid size alone; the trained model just does not
-  single it out. Two different quantities, and this file previously conflated them.
-- **Boundary mask (was W2.1) — downgraded, and the premise was wrong.** This file and
-  the plan both claimed `c = 0` on `∂Ω` exactly. Measured
-  (`diagnostics/check_cv_boundary.py`): the boundary correction is **7–9 % of interior
-  magnitude at 64²**, falling to 0.04 % at 1024². A hard mask is a good approximation at
-  the large grids and a measurably wrong one at the small ones, and the irrotational
-  runs have the *largest* relative boundary value — the opposite of the "exact for
-  irrotational" claim. Worth testing as an experiment, with a few-pixel ramp rather than
-  a hard zero; not the free constraint it was billed as.
-- ~~**`r_sp` as an input channel still needs the Poisson numbers re-derived.**~~ **Done
-  2026-07-29 late, and it is now the most promising thread in the project.** On
-  `dataset_spdpconv` the explicit Poisson solve reproduces the correction to **1e-4 at
-  every grid** (was 3.70 at 1024²), against **0.821** for the trained ResNet. See "The
-  Poisson structure" below for the table and the caveat. **The gating experiment is the
-  `zet` dump**, because the identity is only closed on the 6 irrotational pairs; for
-  Re ≥ 0 the unmeasured `(ζ_dp − ζ_sp)` term decides whether this generalises. That is a
-  ~4-edit solver change plus one sweep, and it now outranks every model-side item on
-  this list.
-- **Sweep rebalancing** (denser Re, adding 2048²) — 2048² needs `NUMITER` ≈ 2e7 and
-  `-windowsize 160000`. Note the resume guard in `scripts/submit_archer2.slurm` now
-  needs `RESUME=1`, which is how a >12 h sweep fits in the walltime.
-
-See "Open threads" for the full list.
+See "Open threads" for the full list, and note the filter there: any thread with an
+expected effect under ~0.4 cannot be resolved by running it.
 
 ### Syncing
 
@@ -1426,61 +1339,38 @@ the raw `.dat` text instead** — 65 pairs up to 1024², i.e. millions of lines 
 `plotter.load_psi`. Run `python data.py` (which calls `prime_cache()`) once on the login
 node if `_cache/` there is empty or stale.
 
-### Why the amplitude head dominates *early* training
+### Why the amplitude head dominates *early* training (the arithmetic, which is timeless)
 
-> Superseded in part — read "Where the remaining error is" above first. The arithmetic
-> below is correct and still worth understanding, but the conclusion originally drawn
-> from it ("the amplitude head is the bottleneck") was wrong. It was inferred from the
-> `dAmp` column alone, comparing per-grid *means* against a per-sample threshold. Once
-> both oracles were actually computed, the shape head turned out to carry 2.4× the
-> marginal value at width 32. The section is kept because the failure mode is real early
-> in training, and because the reasoning error is the transferable part: **one arm of a
-> comparison does not establish a ranking.**
+The mechanism below is exact and worth understanding. The *conclusion* originally drawn
+from it — "the amplitude head is the bottleneck" — was **wrong**, inferred from the `dAmp`
+column alone by comparing per-grid means against a per-sample threshold. Once both oracles
+were computed the shape head carried 2.4× the marginal value. The transferable error is
+**one arm of a comparison does not establish a ranking** (§3.12 of
+`model_fixes_explained.md`).
 
-After a single epoch the per-grid improvement ratios are:
+With a perfect shape head, `res_hat = f·res_true` for a scalar `f` set entirely by the
+predicted amplitude, so `improvement = |f − 1|` exactly. **A perfect shape still scores
+≥ 1.0 unless the amplitude is within a factor of 2 of the truth** (|Δlog₁₀| < 0.30 — this
+is where the log₁₀(2) budget quoted everywhere else comes from).
 
-```
-64:imp=28.513   128:imp=7.805   256:imp=2.120   512:imp=1.340   1024:imp=0.987
-```
+That explains the epoch-1 pattern, where `relL2 ≈ 1.0` everywhere so the shape head has
+learned nothing either: an untrained amplitude head predicts roughly the global mean for
+every sample, which over-applies the correction at the small grids and under-applies it at
+the large ones. On the original run the predicted ratios matched the observed epoch-1
+improvements (28.5 at 64², 0.987 at 1024²) to two figures, which is the confirmation that
+this is what those numbers mean.
 
-This is not a shape failure — `relL2` is ~1.0 everywhere at that point, i.e. the shape
-head has learned nothing yet either. It is arithmetic. With a perfect shape head,
-`res_hat = f·res_true` for a scalar `f` set entirely by the predicted amplitude, so
+Getting the grid-size dependence right is **not** sufficient: an oracle using the perfect
+shape plus the per-grid mean amplitude — roughly what the `log2_scale` conditioning plane
+makes trivially available — still scored 1.513 over the validation set. The head has to
+resolve the within-grid, Reynolds-number variation too.
 
-```
-improvement = |f − 1|
-```
-
-exactly. **A perfect shape still scores ≥ 1.0 unless the amplitude is within a factor of
-2 of the truth** (|Δlog₁₀| < 0.30). The amplitude the head must reproduce spans
-
-```
-train log10(rms_res/rms_sp): mean = −4.049   std = 1.351
-
-  grid    mean ± std (n=13)
-    64   −5.578 ± 0.240
-   128   −4.883 ± 0.285
-   256   −4.239 ± 0.303
-   512   −3.717 ± 0.552
-  1024   −1.829 ± 0.695
-```
-
-An untrained head predicts ≈ the global mean for everything, which over-applies the
-correction by ~37× at 64² (→ imp ≈ 28, observed 28.5) and under-applies it by ~360× at
-1024², making the correction ≈ 0 (→ imp ≈ 1.0, observed 0.987). Both match to two
-figures, which is the confirmation that this is what the epoch-1 numbers mean.
-
-**Getting the grid-size dependence right is not sufficient.** Substituting the perfect
-shape *and* the per-grid train-mean amplitude — roughly what the `log2_scale`
-conditioning plane makes trivially available — gives, on the held-out Re:
-
-```
-    64  0.438      256  0.822      1024  4.383
-   128  0.698      512  1.225      mean over all 20 val pairs: 1.513
-```
-
-So the head has to resolve the **within-grid, Reynolds-number** variation as well, and
-the per-grid σ it must beat is 0.24–0.70 in log₁₀ against a budget of 0.30.
+> **The per-grid amplitude tables that used to sit here were measured on
+> `dataset_converged` and have been removed.** They are misleading now: that sweep's
+> amplitude spread was inflated by the DP stopping artefact (`std` 1.351 against **0.909**
+> on `dataset_spdpconv`, and σ at 1024² of 0.695 against 0.262). Re-derive with
+> `diagnostics/amp_bound.py` if the numbers are needed. The arithmetic above does not
+> depend on them.
 
 ### Two consequences, one of them now fixed in the code
 
