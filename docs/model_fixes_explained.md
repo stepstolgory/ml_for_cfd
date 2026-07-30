@@ -33,6 +33,21 @@ this is what survived contact.
 | 445k parameters was too many; cut width 64 → 32 | **WRONG**, then **partly re-instated.** Reverting it looked like the largest improvement so far (robust 1.0582 → 0.8022) — but see the 2026-07-29 row below: that difference is 1 sd of the measurement noise, so it was never established, and at width 64 the model is now demonstrably *over*fit (val/train 1.64) | §3.9, §3.13 |
 | Their padding is periodic, so ours "must be zeros" | **WRONG.** Ruling one option out did not select another; zeros is also wrong here and leaves a measurable artefact | §5 |
 
+### Correction added 2026-07-29 (late) — the correction *does* work; the five-fold sweep was answering a harder question
+
+The box below reports cross-validation putting the headline metric at **1.0324**, i.e.
+above the 1.0 at which the correction starts helping. That stands as a measurement and is
+**superseded as a verdict**. Its folds held out three Reynolds numbers at a time, which
+leaves a 0.5-wide hole in the variable the model interpolates along; deployment trains on
+all fifteen and interpolates at most 0.125. Leave-one-out on the same data and the same
+architecture gives **0.7962**, or **0.8307** stripped of selection bias, with a 95 %
+interval of **[0.712, 0.949]** — entirely below 1.0.
+
+The fold-to-fold spread, which is what the box below is really about, barely moved:
+0.2544 at five folds, 0.2135 at fifteen. **So §3.13 is unaffected** — every comparison
+this document draws a conclusion from is still inside the measurement error. What changed
+is the sign of the headline, and the reasoning is now §3.14.
+
 ### Correction added 2026-07-29 — the comparisons themselves were unmeasurable
 
 Cross-validation (job 14550702, five folds) put the fold-to-fold standard deviation of
@@ -573,6 +588,60 @@ again from the other side.
 > the single split's worst and the CV median's best-behaved. Decomposition on an
 > unresolved measurement inherits the noise.
 
+### 3.14 Cross-validate the question you are actually asking
+
+*Added 2026-07-29 (late), after the five-fold verdict was overturned by a fifteen-fold
+one on the same data and the same model.*
+
+Five-fold cross-validation said the correction did not work: mean **1.0324**, and above
+1.0 the correction is making the field worse. That was a correct measurement. It was also
+the answer to a question nobody had asked.
+
+The folds held out **three** Reynolds numbers at a time, and when the three landed
+adjacent the model had to bridge a 0.5-wide hole in a variable it interpolates along.
+Deployment never does that: it trains on all fifteen interior values, so a new condition
+is at most 0.125 from one already seen. Leave-*one*-out is the protocol that matches
+that, and on the identical data and architecture it gives **0.7962**, or **0.8307**
+without the selection bias — a 95 % interval of **[0.712, 0.949]**, entirely below 1.0.
+
+Nothing about the model changed. The verdict flipped because k in "k-fold" is not a
+free tuning knob: **it sets how far the model has to extrapolate, and therefore which
+question the number answers.** With a grouping variable the model interpolates along —
+a Reynolds number, a temperature, a date — k controls the size of the hole you punch in
+it, and the answer moves with the hole.
+
+The tell was visible in the five-fold data and was written down at the time: the three
+folds that left a 0.5-wide gap averaged 1.19, the two that left 0.25 averaged 0.79. That
+subgroup difference was p ≈ 0.06 on a 3-vs-2 comparison, and it predicted leave-one-out
+would score ≈0.79. It scored 0.7962.
+
+> **Rule:** Choose k from the deployment gap, not from convention. Ask "how far from a
+> trained condition will the model actually be asked to work?" and pick the k whose
+> held-out geometry matches that. Five is a habit, not an answer.
+
+> **Rule:** When fold scores vary a lot, look for a *property of the fold* that predicts
+> the variance before concluding the model is unstable. Fold composition is data you
+> already have and never think to use as a covariate. Here it turned "the correction
+> does not work" into "the correction interpolates 0.25 and not 0.5", which is a
+> different project.
+
+Two honest limits, because this section is about not fooling yourself:
+
+- Leave-one-out also trains on 80 pairs rather than 70, so the full 1.0324 → 0.7962 move
+  is **not** attributable to the gap alone. What isolates the gap is that *within* the
+  five-fold sweep both subgroups trained on the same 70 pairs.
+- Leave-one-out folds share 15 of 16 training conditions, so the estimates are strongly
+  correlated and the interval is narrower than an independent sample would give. The
+  *point* estimate is not a sample at all — it is the exhaustive average over every
+  interior condition — but the interval should be read as indicative.
+
+> **Rule:** A metric aggregator can stop working when the fold size changes, silently.
+> At leave-one-out, this project's `improvement_robust` — median within grid, then equal
+> weight across grids, built specifically so one pathological sample could not dominate —
+> became *identical* to the plain mean, because one held-out condition leaves exactly one
+> sample per grid and the median of one number is that number. The protection was still
+> in the code, still in the logs, and no longer doing anything.
+
 ---
 
 ## 4. Why the small grids are unlearnable — the numerical argument
@@ -781,6 +850,12 @@ For any field-to-field (or image-to-image) regression:
     time here, and the cheapest to have run first.)
 22. Was the number I am quoting *selected* on the split I am quoting it from? If so it
     is biased in the flattering direction and is not an estimate.
+23. **Does my validation split reproduce the gap the model will face in deployment?**
+    With a grouping variable the model interpolates along, k in k-fold sets how far it
+    must extrapolate — so it decides which question the number answers, not just how
+    precise it is (§3.14). Getting this wrong reversed the headline verdict here.
+24. If fold scores vary widely, have I tried **fold composition as a covariate** before
+    blaming the model? It is data you already have.
 
 ---
 

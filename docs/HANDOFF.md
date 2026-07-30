@@ -214,13 +214,41 @@ not because anything is outstanding.
 >
 > - **Leave-one-Re-out** — **`14551869`, LANDED.** 15 folds in 2 h 09 (~8.6 min/fold).
 >   Beat 1.0324 as predicted; see the box at the top of this section.
-> - **Capacity sweep**, `archer2/capacity_sweep_gpu.slurm` — **`14551943`, PARTIAL** as
->   of the last sync: width 16 folds 0–3 of 5 done, widths 32 and 64 not started, 11 of
->   15 runs remaining (~2 h). Tests the one problem established independently of any
->   single fold: 453k parameters against 80 training pairs, val/train 1.43. A width wins
->   only by more than ~2 sd; if nothing separates, the answer is "capacity is not the
->   lever", not "the smallest number is best". Re-sync `runs/14551943_*` and
->   `logs/cfd-capacity-gpu-14551943.out` when it finishes.
+> - **Capacity sweep**, `archer2/capacity_sweep_gpu.slurm` — **`14551943`: FINISHED on
+>   ARCHER2, NOT YET READ.** The artefacts on Machine A are a mid-run snapshot (width 16
+>   folds 0–3 of 5; the log stops with fold 3 in progress at 1033 lines), so **the result
+>   is still unknown** — pull it before doing anything else. Its header says widths
+>   `16 32 64 128`, i.e. **four** widths × 5 folds = 20 runs, not the 15 recorded earlier
+>   in this file.
+>
+>   ```bash
+>   rsync -avz smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/machine_learning_gpu/logs/cfd-capacity-gpu-14551943.out machine_learning/logs/
+>   rsync -avz --include='*/' --include='best.json' --include='shrink.json' --exclude='*' smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/machine_learning_gpu/runs/ machine_learning/runs/
+>   python machine_learning/collect_runs.py
+>   ```
+>
+>   Then read it. There is no aggregator for a multi-width sweep yet —
+>   `summarise_cv.py` pools folds of one configuration, so run it once per width:
+>
+>   ```bash
+>   cd machine_learning && for w in 16 32 64 128; do python summarise_cv.py runs/14551943_w${w}_cv5f*/best.json; done
+>   ```
+>
+>   **What it tests, and how to read it.** The one problem established independently of
+>   any single fold: 453k parameters against 80 training pairs, val/train 1.43. Compare
+>   each width against **14550702** (width 64, same 5 folds, same partition) — a paired
+>   comparison fold by fold, not means against means, since the folds are shared. A width
+>   wins only by more than ~2 sd (≈0.5 unpaired; less when paired); if nothing separates,
+>   the answer is "capacity is not the lever", not "the smallest number is best".
+>
+>   **Preliminary read from the partial snapshot, 3 of 20 runs — treat as a hint only.**
+>   Width 16 lost to width 64 on all three completed folds, paired: **+0.39, +0.59,
+>   +1.22** (1.402/1.371/2.417 against 1.013/0.782/1.194). All three the same sign and
+>   the mean gap 0.73 is above the resolution limit, so *cutting* width looks actively
+>   harmful. That is consistent with val/train 1.43 being a **generalisation** gap that
+>   capacity reduction does not fix, and it is the opposite of what §3.9 of
+>   `model_fixes_explained.md` once argued. Confirm against the finished sweep before
+>   quoting: three folds of one width is not the experiment.
 >
 > ### Three things the leave-one-out numbers say that the aggregate hides
 >
@@ -304,7 +332,8 @@ per-grid figure quoted here is a median of **four** samples.
 |---|---|
 | `docs/ml_run_log.xlsx` | Every run, every metric, five sheets. Regenerate with `python machine_learning/collect_runs.py`. |
 | `machine_learning/diagnostics/README.md` | Every one-off analysis that produced a number quoted anywhere, indexed by what it measured, which dataset, and whether it still stands. |
-| `machine_learning/summarise_cv.py` | Pools CV folds into a mean, a spread, and a per-grid "folds where it hurts" count. |
+| `machine_learning/summarise_cv.py` | Pools CV folds into a mean, a spread, and a per-grid "folds where it hurts" count. One configuration at a time — for a multi-width sweep, run it once per width. |
+| `machine_learning/diagnostics/cv_readout.py` | The full reading of a CV sweep: selected vs plateau with confidence intervals, γ, val/train, per-grid, and which fold properties correlate with failure. `--job <id>`. Every verdict it prints is computed from the data — it used to assert conclusions baked in from the 5-fold run. |
 
 ### Dataset lineage — train on the last one
 
@@ -573,9 +602,34 @@ receptive field requirement.
 
 ## Where things stand
 
-Branch `machine_learning`, head **`7a39050`**. Level with `origin`
-(git.ecdf.ed.ac.uk) as of the 2026-07-28 session; the 2026-07-29 commits are local
-until pushed. Everything below is committed.
+Branch `machine_learning`, head **`f76f823`**, on **Machine A**. Everything is
+committed and the tree is clean.
+
+> ### Continuing on Machine B — do these three things first
+>
+> 1. **`git push origin machine_learning` from Machine A, then pull on B.** Three
+>    commits from the 2026-07-29 late session are local only: `ba0b5b9` (diagnostics
+>    made machine-independent, plus the four re-derived measurements), `451a87d` (F-MPI
+>    builds with local gfortran), `f76f823` (the leave-one-Re-out result and three
+>    tooling fixes). Nothing below makes sense without them.
+> 2. **Pull the finished capacity sweep** — see the `14551943` block above. It completed
+>    on ARCHER2 and **has not been read by anyone**; what is in the repo is a mid-run
+>    snapshot.
+> 3. **`dataset_spdpconv` is not on Machine B.** It exists on Machine A
+>    (`~/projects/data/ml_in_cfd/datasets/`) and on ARCHER2. On B, either rebuild it with
+>    `scripts/merge_sp_repair.py` from `dataset_dpconv` + `dataset_dpconv_sp32` if both
+>    are there, or pull the tar. Only needed to re-run diagnostics locally — the
+>    committed `runs/*/best.json` are enough to re-read the CV results without it.
+>
+> Also machine-local and not in git: `machine_learning/_cache/` (1.5 GB of `.npy`, keyed
+> by `md5(abspath)` so it cannot be copied between machines) and `runs/*/best.pt`.
+
+The 2026-07-29 late session added the three commits listed above. Earlier that day:
+`d075c0b` (`-windowsize` as a runtime solver argument, `scripts/submit_archer2_sp32.slurm`,
+`machine_learning/plot_dataset_overview.py`), `0888c12` (`scripts/merge_sp_repair.py`),
+`2b7f27a` + `7a39050` (docs), then `73ba52c`, `f3c86da`, `9265605` (drop pandas and
+torchvision from the training path), `c4e594c`, `525bbea`, `cde7723`, `dc22403`,
+`d6477ae`, `cc5b30d`, `931c5a5`, `a53f32a`, `86c71c0`, `e077531`, `67853a8`, `7f14ce7`.
 
 2026-07-29 added `d075c0b` (`-windowsize` as a runtime solver argument,
 `scripts/submit_archer2_sp32.slurm`, `machine_learning/plot_dataset_overview.py`),
@@ -1026,8 +1080,46 @@ puts `$WORK/scripts` ahead of the script's own directory).
 
 ## Next steps
 
-The baseline is done (14545701) and its decomposition is read. Cross-validation is
-running. What follows is ordered by what the measurements above actually support.
+The baseline is done (14545701), both CV sweeps have landed, and Level 1 is met.
+What follows is ordered by what the measurements actually support.
+
+> ### The four things worth doing next, in order (2026-07-29 late)
+>
+> This ordering is **different** from the one further down this section, which was
+> written when the correction was believed not to work and the open question was which
+> hyperparameter to move. Two results changed it: Level 1 is met, so the question is no
+> longer "does it work" but "how far does it go"; and the Poisson re-derivation found a
+> closed-form method that beats the model by four orders of magnitude on the subset where
+> it applies.
+>
+> 1. **Read the finished capacity sweep** (`14551943`). Pull it, aggregate per width,
+>    compare paired against 14550702. Zero new compute — it is already run. It settles
+>    the one problem that survives cross-validation (val/train 1.43).
+> 2. **The `zet` dump.** ~4 solver edits plus one sweep. It decides whether the
+>    correction is a Poisson solve for Re ≥ 0 as it demonstrably is for Re = −1, where an
+>    explicit solve scores 1e-4 against the model's 0.821. Nothing else on this list has
+>    that upside. `F-MPI` now builds locally (`451a87d`), so the change can be compiled
+>    and smoke-tested before it goes near the cluster.
+> 3. **`r_sp` as an input channel**, on the irrotational subset. Needs no solver change
+>    and no new sweep — the source term is `∇²ψ_sp` there. A cheap partial test of the
+>    same hypothesis as (2), runnable while (2) is being built.
+> 4. **Halve the Re spacing.** The gap hypothesis has now made one correct out-of-sample
+>    prediction, and this is its next one: the 0.5-gap folds should move to ≈0.79. It is
+>    also the Level 1 story — denser sampling is what makes the interpolation claim
+>    stronger — and it needs a new sweep, so it is the long-lead item.
+>
+> **Deliberately *not* on this list:** more width or depth (val/train says
+> generalisation, and the partial sweep says cutting width is worse), the physics loss
+> (tested where exact, lost), `single_error`/`single_iters` (settled), and Route A
+> (solves a problem that no longer exists).
+>
+> **Level 2 needs a decision before it needs compute.** `--held-out-re-values 3.7`
+> is ready. 2048² is *not* the safe test — scale 64 is `log2_scale = 6`, outside the
+> trained range 0–5, so the amplitude head would extrapolate on a conditioning feature it
+> has never seen. **1000×1000 is the safer test** (scale 31.25, `log2 4.97`, inside
+> range) despite sounding harder. Either way, consider imposing the measured N²·ε ladder
+> (5.0/20.0/95.1/458.2/1928.4/5458.6) on the amplitude head as a structural prior rather
+> than asking it to learn the extrapolation.
 
 ### Building the dataset on ARCHER2
 
@@ -1097,21 +1189,39 @@ on four samples. Pooled over five folds each grid has 15, and `summarise_cv.py` 
 bad draw. It also gives the across-fold spread, which is the number that decides whether
 any two configurations actually differ.
 
-### 3. NEXT — what the measurements now support
+### 3. The older ordering — superseded, kept for the reasoning
 
-Ordered by what 14545701 actually showed, which is different from the previous ordering
-in this file:
+> **Read the box at the top of "Next steps" instead.** This list was ordered by what
+> 14545701 (one split) showed. Two of its five items have since been settled or
+> reversed, marked inline below.
 
 - **Do NOT add capacity.** Val/Train is 1.41. The depth-8 separator (`DEPTH=8` with
   `PADDING` held fixed) is still owed as a *clean* experiment, since 14523085 moved two
   variables at once, but expect it to be neutral or worse rather than better.
+
+  > **Holding up, and the converse is now the interesting half.** Val/train is 1.43
+  > across 15 folds, so the "generalisation-limited" reading stands. But the partial
+  > capacity sweep says *cutting* width is much worse too (width 16 loses to 64 by
+  > +0.39/+0.59/+1.22 on three shared folds), so this is not "smaller is better" — it
+  > reads as capacity simply not being the axis. The finished sweep settles it.
 - **The padding question**, now cheap: rerun the CV sweep with `PADDING=replicate` and
   compare against the `zeros` sweep with error bars. Two 12 h jobs, one variable.
-- **The 256² amplitude offset** is the most interesting unexplained thing in the
-  project. `dAmp` = 0.32 there in every run on every dataset, unmoved by every change so
-  far, and it is the only grid outside the log₁₀(2) = 0.30 budget. It is also a
-  *generalisation* failure specifically (0.495 train vs 1.037 val, a 2.1× gap, the worst
-  of any grid) — so it is not underfitting.
+
+  > Still owed and still the cleanest available single-variable test, but note it is
+  > now a 2 h job per sweep, not 12 h. Ranked below the `zet` dump because the boundary
+  > artefact was measured to be worth 6–10 % at the grids that dominate the metric.
+- ~~**The 256² amplitude offset** is the most interesting unexplained thing in the
+  project.~~ **Largely dissolved by the 15-fold sweep.** The claim rested on one split
+  putting 256² at 1.037 with a 2.1× train/val gap. Pooled over 15 folds its median is
+  **0.604** and it hurts in only 5 of 15 — indistinguishable from every other grid
+  (3–5 of 15 each). There is no 256²-specific *model* failure to explain.
+
+  What does survive is narrower and still worth knowing: `dAmp` at 256² has sat at
+  ~0.32 in every run on every dataset, and `amp_bound.py` on `dataset_spdpconv` finds
+  256² is the worst grid for the amplitude **oracle** (0.932) with the widest within-grid
+  amplitude spread (σ 0.298, right at the log₁₀(2) budget edge). So the *data* at 256²
+  really is the least predictable from grid size alone; the trained model just does not
+  single it out. Two different quantities, and this file previously conflated them.
 - **Boundary mask (was W2.1) — downgraded, and the premise was wrong.** This file and
   the plan both claimed `c = 0` on `∂Ω` exactly. Measured
   (`diagnostics/check_cv_boundary.py`): the boundary correction is **7–9 % of interior
@@ -1412,12 +1522,16 @@ and a convergence-state feature may stop being needed at all.
 
 ## Open threads
 
-**Updated 2026-07-29 (evening):** both sweeps are done and merged into
-`dataset_spdpconv`, and the baseline (14545701) is read — so neither the data nor a
-missing reference point is a blocker any more. What gates most of the list now is
-cross-validation: with 4 validation samples per grid and a selection bias of up to
-0.072, a single split cannot resolve the differences these threads are asking about.
-See "Next steps".
+**Updated 2026-07-29 (late).** Nothing gates this list any more. The data is fixed and
+merged (`dataset_spdpconv`), the baseline is read (14545701), and **both CV sweeps have
+landed** — so the cross-validation that used to gate everything is done and the
+measurement error is known (σ ≈ 0.21, resolution limit ≈ 0.43).
+
+That cuts the list rather than unblocking it. Any thread whose expected effect is under
+about 0.4 in the headline metric **cannot be resolved by running it**, however cheap it
+is, and most of the model-side threads below are in that range. The two items with a
+plausible effect larger than the noise floor are the `zet` dump and denser Re sampling;
+both need a sweep, neither needs a model change. See the box at the top of "Next steps".
 
 - ~~**Regenerate the dataset with a converged DP reference.**~~ Done — `dataset_dpconv`,
   verified (SP 102/102 identical, DP 102/102 moved, `--min-side` unchanged).
@@ -1425,11 +1539,15 @@ See "Next steps".
   argument scaling as N², repair sweep run at 40000, merged into `dataset_spdpconv` and
   proved against a no-early-exit control run.
 - **The whole run comparison needs re-measuring** on `dataset_spdpconv`: width 32 vs 64,
-  depth 6 vs 8, padding zeros vs replicate. The ordering may change, and the amplitude
-  head should look very different now the target no longer encodes where either solver
-  stopped. The `PADDING=zeros` baseline currently running is the first of these.
-- **Cross-validation**, five folds, on `dataset_spdpconv`. Still the thing that makes any
-  number quotable.
+  depth 6 vs 8, padding zeros vs replicate. The amplitude head does look different now
+  the target no longer encodes where either solver stopped (`dAmp` 0.107–0.237 across all
+  15 folds, against 0.307–0.330 on `dataset_converged`). **Width is covered by the
+  capacity sweep** once it is read; depth and padding are still owed, and both are
+  expected to sit inside the noise floor.
+- ~~**Cross-validation**, five folds, on `dataset_spdpconv`.~~ **Done** — 14550702 (5
+  folds, the noise floor) and 14551869 (leave-one-Re-out, the Level 1 number, plateau
+  0.8307 with CI [0.712, 0.949]). Their `best.json` files are now tracked, so both are
+  re-readable from a clean clone with `diagnostics/cv_readout.py --job <id>`.
 - **The padding/depth separator** (`PADDING=zeros,DEPTH=8`) — 14523085 moved two
   variables and neither is attributable. Owed once the baseline exists.
 - **An ablation with the small grids included** (`--min-side 0`), to quantify the noise
@@ -1569,9 +1687,12 @@ rsync command below is written for Machine A.
 
 ## Reading order for a new session
 
-0. **"READ THIS FIRST" at the top** — the DP reference is not converged at ≥512², which
-   invalidates the absolute numbers below and retracts the amplitude-bimodality finding.
-   Nothing else in this file makes sense without it.
+0. **"READ THIS FIRST" at the top.** Two things, in this order. **(a)** Both solver
+   convergence bugs are fixed and merged — use `dataset_spdpconv`, and treat every
+   absolute number measured on `dataset_converged` as void. **(b)** Level 1 is met:
+   leave-one-Re-out plateau **0.8307**, 95 % CI **[0.712, 0.949]**. Anything in this file
+   saying the correction does not work predates that run. Nothing else here makes sense
+   without both.
 1. **"Results so far"** — where the numbers stood as of 2026-07-27, and which earlier
    conclusions were retracted. Read this *after* the section above, and treat every
    absolute figure as provisional. Several older sections are marked superseded in place.
