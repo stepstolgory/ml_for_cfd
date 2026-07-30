@@ -27,7 +27,7 @@ as possible. Three levels, each strictly harder; the more that land, the better.
 
 | Level | Claim | Status |
 |---|---|---|
-| **1. Interpolation** | Improve at Re inside the sampled range (bounds −1, 0 … 3.7) and scales 2–32 | **MET.** Leave-one-Re-out (job 14551869), 15 exhaustive folds: plateau **0.831**, 95% CI **[0.712, 0.949]**, entirely below 1.0. 12 of 15 Re improve |
+| **1. Interpolation** | Improve at Re inside the sampled range (bounds −1, 0 … 3.7) and scales 2–32 | **MET.** Leave-one-Re-out at width 128 (job 14562431), 15 exhaustive folds: plateau **0.624**, 95% CI **[0.504, 0.744]**, entirely below 1.0, and **all 15 Re improve**. (Width 64, job 14551869: 0.831, CI [0.712, 0.949], 12 of 15 — superseded) |
 | **2. Extrapolation** | Improve with Re = 3.7 held out; at 2048²; better still on a non-32-base grid such as 1000×1000 | `--held-out-re-values` now exists for the Re part. 2048² and 1000×1000 need new sweeps |
 | **3. Transfer** | Same method and architecture — **not** the same weights — on a different geometry: holes moved, or one removed | Not started. Needs a sweep with different `-wrbase/-wbbase/-hbase/-bbase` |
 
@@ -46,9 +46,10 @@ the actual claim. Even that is ~2× harder than deployment, so it is a conservat
 estimate rather than a flattering one.
 
 **That reframing was written before the run and it held: 0.7962 best-epoch, 0.8307
-plateau (job 14551869).** Note the conservatism argument still applies on top — the
-quoted interval is for holding out a Re entirely, while deployment interpolates at half
-that distance, so 0.83 is an upper bound on the error a deployed model would make.
+plateau (job 14551869), and 0.6240 plateau once width went to 128 (job 14562431).** Note
+the conservatism argument still applies on top — the quoted interval is for holding out a
+Re entirely, while deployment interpolates at half that distance, so **0.62 is an upper
+bound** on the error a deployed model would make.
 
 **A technical risk specific to Level 2, worth knowing before the 2048² sweep is run.**
 The network is fully convolutional with normalised coordinate planes, so the *shape*
@@ -66,7 +67,7 @@ asking it to learn the extrapolation.
 > **This file is current state and forward instructions only.** Everything settled,
 > superseded or retracted lives in `docs/HISTORY.md` — the 2026-07-27 diagnosis, the
 > DP-reference and SP-window-mode arc, the full result arc of jobs 14545701 / 14550702 /
-> 14551869 / 14551943, the CPU-era cost and amplitude analysis, and the four silent drifts
+> 14551869 / 14551943, the CPU-era cost and amplitude analysis, and the six silent drifts
 > between this repo and the ARCHER2 build. Go there for *why*; nothing in it is current.
 >
 > **Keep it that way.** When something here is finished, move the narrative across rather
@@ -89,8 +90,8 @@ head is limiting. Surfacing them changed two conclusions immediately. Separately
 "plateau noise ±0.05" had been stated from eyeballing when the measured value was 0.0065
 — out by a factor of ten.
 
-This project has been bitten four times by recorded values not matching produced values
-(`docs/HISTORY.md`, "Four silent drifts"), so an unrecorded measurement is a real cost,
+This project has been bitten six times by recorded values not matching produced values
+(`docs/HISTORY.md`, "Six silent drifts"), so an unrecorded measurement is a real cost,
 not untidiness.
 
 **In practice:**
@@ -146,16 +147,52 @@ ever removing it by hand.
 
 ## Where things stand — 2026-07-30
 
-**Train on `dataset_spdpconv`. Use width 128. Level 1 is met.**
+**Train on `dataset_spdpconv`. Use width 128. Level 1 is met, at 0.62.**
 
 | | |
 |---|---|
-| **Dataset** | `dataset_spdpconv`, 102 pairs, QC clean, `--min-side 64`. Both solver convergence bugs fixed and merged. |
-| **Level 1** | **MET.** Leave-one-Re-out (job 14551869), plateau **0.8307**, 95 % CI **[0.712, 0.949]**, entirely below 1.0, 12 of 15 Re improve. Measured at width **64**, so it understates the current best configuration. |
-| **Capacity** | Width **128**, not 64. Paired −0.3032, CI [−0.506, −0.100], 5/5 folds. Monotonic, no plateau. |
-| **Noise floor** | Fold-to-fold σ ≈ 0.21–0.25, so **no unpaired difference below ~0.43 is resolvable.** Pair every comparison that shares folds. |
-| **Solver** | `-nsnap` and the ζ dump are in `F-MPI` and tested. **No sweep has been run with them yet.** |
+| **Dataset** | `dataset_spdpconv`, 102 pairs, QC clean, `--min-side 64`. Both solver convergence bugs fixed and merged. **`dataset_snap4` is NOT usable — see the box below.** |
+| **Level 1** | **MET.** Leave-one-Re-out at width 128 (job 14562431): plateau **0.6240**, 95 % CI **[0.504, 0.744]**, and **0 of 15 folds above 1.0** — every Reynolds number improves. The width-64 run (14551869) gave 0.8307 and is superseded. |
+| **Capacity** | Width **128**, not 64. Within the capacity sweep, paired −0.3032, CI [−0.506, −0.100], 5/5 folds. Confirmed independently at leave-one-out: paired **−0.2053**, CI [−0.264, −0.147], **15/15 folds**. Monotonic, no plateau. |
+| **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 is resolvable.** Pair every comparison that shares folds — on 64-vs-128 that was worth a factor of 2, and the difference would not have resolved otherwise. |
+| **Solver** | `-nsnap` and the ζ dump are in `F-MPI`, tested, and one sweep has run (`dataset_snap4`). |
 | **Branch** | `zeta_field` carries the ζ/snapshot work; `machine_learning` is the fallback. |
+
+> ### `dataset_snap4` reproduced a bug that had already been fixed once — do not train on it
+>
+> `scripts/submit_archer2.slurm` never passed `-windowsize`, so every grid ran at the
+> compile-time default of 10000. The stopping threshold grows as N², and at 1024² the
+> margin against the float32 floor is **0.56×** — the window test fires while the error
+> is still *decaying*. Result, in `dataset_snap4`:
+>
+> ```
+> Re = 0.5, 1.0, 1.5, 2.5, 3.7   ->  250k-430k iterations
+> the other twelve                ->  660k-1220k
+> ```
+>
+> **The same five Reynolds numbers and the same iteration range as the original
+> `dataset_dpconv` defect.** Verified against `dataset_spdpconv`, where the twelve good
+> runs agree to four significant figures (run 114 reads `0.3390E-04` in both) and only
+> those five differ. `-windowsize` was made a runtime flag in `d075c0b` and wired into
+> `submit_archer2_sp32.slurm` to repair them — but never into the main sweep script.
+>
+> Note a lower reported error does **not** mean a better field: run 126 stops at 360k
+> with `2.856E-06` against `1.213E-04` at 1.28M in `dataset_spdpconv`. The recorded error
+> is a step norm that wanders, and the early stop catches a dip. The control run settled
+> which is right: `‖new − control‖/‖control‖ = 8.63e-6` against `8.17e-2`.
+>
+> **Fixed 2026-07-30** — the sweep now computes `windowsize` per run (10000 through 512²,
+> 40000 at 1024², 160000 at 2048²) and `run_conditions.txt` records the value used rather
+> than a hardcoded literal. **Re-run the sweep into a fresh `OUTROOT`**; `RESUME=1` will
+> not backfill, since the skip test is on the converged `psi_<nrun>.dat`.
+>
+> Re-running beats repair-and-merge here: one script change against three,
+> one provenance record against two, and `merge_sp_repair.py` copies only
+> `psi_<run>.dat` — it would pair a repaired ψ with the old ζ and snapshots, silently.
+> ~3 h on the standard queue, which does not contend with the GPU QoS.
+>
+> This also blocks the Poisson question: those five runs' `zet_<run>.dat` is dumped from
+> the same under-converged state, and ζ_sp is exactly what `r_sp = ∇²ψ_sp − ζ_sp` needs.
 
 Every job's numbers, and the reasoning that produced them, are in `docs/HISTORY.md`. This
 file carries only what is true now and what to do next.
@@ -242,15 +279,49 @@ cd ~/summer_internship/scripts && python dataset.py qc ../data/datasets/dataset_
 Expect 102 pairs, 102 runs with snapshots, 408 indexed snapshots, 204 zet fields; then
 102 pairs + 408 snapshot rows from `index`.
 
-### 2. Leave-one-out at width 128 — the headline figure for the write-up
+### 2. DONE — leave-one-out at width 128 is the headline figure (job 14562431)
 
-~5 h (15 folds × ~20 min). Level 1 is currently quoted at width 64; width 128 is ~0.30
-better on the paired comparison, so this should land materially below 0.8307, and **this is
-the figure to publish**.
-
-```bash
-cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,CV_FOLDS=15,WIDTH=128 archer2/correction_cv_gpu.slurm
 ```
+best-epoch  0.5909 +- 0.1893   95% CI [0.486, 0.696]   0/15 folds >= 1.0
+plateau     0.6240 +- 0.2172   95% CI [0.504, 0.744]   1/15
+damped      0.5708 +- 0.1622                            0/15
+```
+
+**Publish the plateau: 0.6240, CI [0.504, 0.744].** It is not selected on the split it
+is reported on. Every one of the 15 held-out Reynolds numbers improves at the selected
+epoch — the three that failed at width 64 (Re 0.0, 1.25, 1.5) are now 0.98, 0.90, 0.72.
+
+Paired against the width-64 sweep on the identical folds
+(`diagnostics/paired_cv.py --baseline 14551869 --candidate 14562431`):
+
+```
+robust  -0.2053 +- 0.1059   95% CI [-0.264, -0.147]   15/15 folds better
+damped  -0.1728 +- 0.1009   95% CI [-0.229, -0.117]   15/15
+```
+
+1024² gains most (median 0.597 → 0.286, better in 15/15) and is now the *best* grid,
+having been the joint-worst. `dAmp` is 0.179 and inside budget on every fold. Train
+robust 0.405 against val 0.591, so both fitting and generalisation improved — the §3.15
+pattern again.
+
+**Pairing was necessary, not decorative.** Unpaired σ is 0.2135, so the resolution limit
+is ~0.43 and a difference of 0.205 would **not** have resolved. Paired σ is 0.1059.
+
+> **The `--laplacian` run has NOT happened.** It was submitted as
+> `--export=ALL,...,LAPLACIAN=1`, but ARCHER2 had a pre-`58a8463` copy of
+> `correction_cv_gpu.slurm` with no code reading that variable, so it was silently
+> ignored: the `[cv]` banner has no `laplacian=` field and `[config]` says
+> `laplacian=False in_ch=8`. **14562431 is therefore a clean width-128 baseline**, which
+> is what makes the pairing above valid — but the laplacian experiment is still owed.
+> Re-sync first (see "Syncing"), then:
+>
+> ```bash
+> cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,CV_FOLDS=15,WIDTH=128,LAPLACIAN=1 archer2/correction_cv_gpu.slurm
+> ```
+>
+> Check within the first minute that `[cv] … laplacian=1` and `[config] … in_ch=9
+> laplacian=True`. A missing *field* means a stale script; `in_ch=8` means the flag did
+> not reach the model.
 
 ### 3. Width 256, 5 folds — does capacity plateau?
 
@@ -466,7 +537,7 @@ password), so it cannot be automated; `ssh -o BatchMode=yes` returns
 
 **Note `F-MPI` and `F-SER` in the list.** This command once carried only
 `machine_learning scripts docs`, which is exactly how the solver source drifted out of sync
-with the repo for weeks (`docs/HISTORY.md`, "Four silent drifts"). It matters again now:
+with the repo for weeks (`docs/HISTORY.md`, "Six silent drifts"). It matters again now:
 the `-nsnap` and ζ code is in `F-MPI`, and a sweep run without it silently produces no
 snapshots.
 
@@ -491,6 +562,26 @@ the GPU path depends on:
 ```bash
 rsync -avz --include='archer2/' --include='archer2/correction_gpu.slurm' --include='archer2/correction_cv_gpu.slurm' --include='archer2/capacity_sweep_gpu.slurm' --include='cfd_resnet.py' --include='config.py' --include='create_cfd_dataset.py' --include='data.py' --include='ml_plotter.py' --include='analyse_checkpoint.py' --include='diagnose_residuals.py' --include='summarise_cv.py' --include='collect_runs.py' --exclude='*' machine_learning/ smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/machine_learning_gpu/
 ```
+
+> **The two destinations are independent, and that has already cost a five-hour job.**
+> `machine_learning/` and `machine_learning_gpu/` are separate directories, so the first
+> rsync above does **not** update the GPU training path and the second does not update
+> the solver or `scripts/`. A commit that changes both halves of a feature — as
+> `58a8463` did, adding `--laplacian` to `cfd_resnet.py` *and* `correction_cv_gpu.slurm`
+> — lands only half unless both commands are run.
+>
+> **Before any `sbatch` that uses a knob added since the last sync, check the remote
+> file has it:**
+>
+> ```bash
+> ssh smikoyan@login.archer2.ac.uk grep -c LAPLACIAN /work/e609/e609/smikoyan/machine_learning_gpu/archer2/correction_cv_gpu.slurm
+> ```
+>
+> An unread `--export` variable cannot produce an error — Slurm exports it and bash
+> ignores it — so there is no failure to notice. The general defence is cheaper still:
+> the `[cv]` and `[config]` banners print within a minute of a job starting and record
+> every knob, so **a missing field (not just a wrong value) is a stale-sync alarm**.
+> Reading them once turns a five-hour loss into a one-minute one.
 
 `scripts/plotter.py` must go to the **shared** `$WORK/scripts/` — `../scripts` from a
 sister directory resolves there, and a local copy cannot shadow it:
@@ -708,7 +799,7 @@ command above is written for Machine B.
    re-deriving a number and need to know which sweep it came from. It carries the
    2026-07-27 diagnosis, the DP-reference and SP-window-mode arc, the full result arc of
    2026-07-29/30 (jobs 14545701, 14550702, 14551869, 14551943), the CPU-era cost and
-   amplitude analysis, and the four silent drifts. **Nothing in it is current.**
+   amplitude analysis, and the six silent drifts. **Nothing in it is current.**
 4. `machine_learning/diagnose_residuals.py` — the learnability gate, and the reasoning it
    encodes.
 5. `machine_learning/cfd_resnet.py` — the module docstring explains the three deliberate

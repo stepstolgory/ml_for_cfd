@@ -529,7 +529,7 @@ and a convergence-state feature may stop being needed at all.
 
 ---
 
-## Four silent drifts between this repo and the ARCHER2 build
+## Six silent drifts between this repo and the ARCHER2 build
 
 Found in one afternoon, all in the sweep path, none detectable from the dataset
 afterwards. Worth reading as a group, because the pattern matters more than any one of
@@ -558,6 +558,46 @@ All four are fixed in `819ef44` and the previous commit. Three defences are now 
 > **Rule for this project:** a parameter that changes the data must be recorded *in the
 > data*. `inputs.dat` is what caught three of these, because the solver writes it per run.
 > Anything the solver does not write is a value you are trusting on faith.
+
+### A fifth and a sixth, both on 2026-07-30, and the defences did not catch either
+
+**Fifth: `windowsize` again — the fix existed and was never applied to the main sweep.**
+`d075c0b` made `-windowsize` a runtime argument precisely because a build-time value is
+invisible in the data, and wired it into `scripts/submit_archer2_sp32.slurm` to repair
+the 1024² SP runs. **`scripts/submit_archer2.slurm` was never updated.** So
+`dataset_snap4` ran every grid at the compile-time default and reproduced the original
+defect exactly: Re = 0.5, 1.0, 1.5, 2.5, 3.7 stopping at 250k–430k iterations against
+660k–1220k for the other twelve — the same five Reynolds numbers, the same range.
+
+Worse, the second defence *appeared* to hold. `run_conditions.txt` did record a
+windowsize — as the hardcoded literal `echo "windowsize : 10000"`, not the value passed.
+It would have printed 10000 whatever the solver did.
+
+> **Rule:** recording a parameter is only a defence if the recorded value is *derived
+> from what was used*. A literal in a print statement is a comment wearing a
+> measurement's clothes. Print the variable, and if there is no variable, that is the
+> bug.
+
+> **Rule:** when a fix is applied to one call site, grep for the others the same day.
+> This one sat one directory away from where it was needed for two days, and the
+> sweep it protected was the one that mattered most.
+
+**Sixth: half a commit reached the cluster.** `58a8463` added `--laplacian` to both
+`machine_learning/cfd_resnet.py` and `machine_learning/archer2/correction_cv_gpu.slurm`.
+Only the Python half was rsynced, because `machine_learning/` and `machine_learning_gpu/`
+are separate destinations needing separate commands. Job 14562431 was submitted with
+`--export=ALL,…,LAPLACIAN=1`, the old script had no code reading that variable, and it
+was silently ignored — Slurm exports it, bash ignores an unreferenced variable, and
+nothing can error. Five GPU hours produced a run that was not the experiment requested.
+
+It *was* caught, in minutes, and by a defence added in the same commit: `[config]` prints
+`laplacian=False in_ch=8`, and the `[cv]` banner lacks the `laplacian=` field entirely.
+That commit's message says the print exists "so a checkpoint being re-analysed under the
+wrong model is visible rather than silent". It caught the run instead of the re-analysis.
+
+> **Rule:** log every knob, and treat a *missing field* as a distinct alarm from a wrong
+> value. A wrong value means someone chose badly; a missing field means the code that
+> ran is not the code you have. Nothing else in this incident was detectable.
 
 
 ---

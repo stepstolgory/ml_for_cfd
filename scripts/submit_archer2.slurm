@@ -203,6 +203,44 @@ V_INFILL=1.0
 # results produces NO snapshots for those runs. Snapshots need a fresh sweep.
 NSNAP=4
 
+# Window width for -convmode window, at scale 1. Scaled as N^2 per run below.
+#
+# THIS SCRIPT DID NOT PASS -windowsize UNTIL 2026-07-30, and that reproduced a bug
+# that had already been found, diagnosed and fixed once. Window mode stops when the
+# rolling average falls below ~tolerance/(windowsize*(1-rho)), and with
+# 1-rho ~ pi^2/(2N^2) that threshold grows as N^2. Once it exceeds the float32
+# update floor (~eps = 1.19e-7) the test fires while the error is still DECAYING
+# rather than when it has plateaued. Margin (floor / threshold) at tol 1e-8 with a
+# flat windowsize of 10000:
+#
+#     32^2  575x     256^2   9.0x     1024^2  0.56x   <- fires on the decay curve
+#     64^2  144x     512^2   2.2x     2048^2  0.14x   <- fires on the decay curve
+#
+# 1024^2 is the first grid below 1 and that is exactly where the symptom appeared:
+# in dataset_dpconv, five SP runs (Re = 0.5, 1.0, 1.5, 2.5, 3.7) stopped at
+# 250k-430k iterations against 660k-1220k for the other twelve, and sat ~8% away
+# from the true fixed point. -windowsize was made a runtime argument (d075c0b) and
+# wired into scripts/submit_archer2_sp32.slurm to repair them -- but NOT into this
+# file, so dataset_snap4 reproduced the identical failure: the same five Reynolds
+# numbers, the same 250k-430k range. Verified against dataset_spdpconv, where the
+# twelve good runs agree to four significant figures and only those five differ.
+#
+# Holding the margin fixed needs windowsize proportional to N^2, anchored so that
+# 512^2 keeps the 10000 it has always had:
+#
+#     scale   1    2    4    8     16      32       64
+#     grid   32   64  128  256    512    1024     2048
+#     window 10000 (floor)              40000   160000
+#
+# The floor matters: the exact N^2 rule would give 39 at 32^2, and a window of 39
+# is far too short to average out step-norm noise. Below 512^2 the margin is >= 9x
+# anyway, so there is nothing to buy there.
+#
+# Do NOT leave this unset again. The failure is silent: every run still reports
+# converged=T, and the only way to see it is to compare iteration counts across Re
+# at the largest grid.
+WINDOWSIZE_BASE=10000 # the value at scale 16 (512^2), scaled as N^2 above that
+
 MAX_TASKS=512 # cap on MPI ranks = cores per node requested
 MBASE=32      # base grid (must match the solver's mbase/nbase)
 
@@ -267,7 +305,7 @@ mkdir -p "$OUTROOT"
 export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run here
 # APPEND, never truncate. A resumed job must not overwrite the record of the job that
 # produced most of the data -- provenance drift is the recurring failure of this project
-# (see the "Four silent drifts" section of docs/HANDOFF.md). One block per submission, so
+# (see the "Six silent drifts" section of docs/HISTORY.md). One block per submission, so
 # a resumed sweep ends up with the full history and any parameter change between
 # submissions is visible rather than silently replaced.
 {
@@ -287,7 +325,7 @@ export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run her
   echo "numiter_cap : $NUMITER"
   echo "convmodes   : $CONVMODES          # index-matched to precisions"
   echo "tolerances  : $TOLS               # at scale 1, before scaling"
-  echo "windowsize  : 10000               # F-MPI/cfd_mpi.f90, window mode only"
+  echo "windowsize  : $WINDOWSIZE_BASE at scale<=16, x(scale/16)^2 above  # passed with -windowsize"
   echo "v_infill    : $V_INFILL           # passed with -v, not the solver default"
   echo "nsnap       : $NSNAP              # reduced precision only; 0 = no snapshots"
   echo "compiler    : $COMPILER (ftn wrapper)"
@@ -354,11 +392,24 @@ for pi in "${!PREC_ARR[@]}"; do
         snap_args=(-nsnap "$NSNAP")
       fi
 
+      # Window width, proportional to N^2 above 512^2 and floored below it. See
+      # WINDOWSIZE_BASE at the top for why: the stopping threshold grows as N^2 and
+      # a flat window makes the test fire on the decay curve at 1024^2. Passed for
+      # both precisions -- the solver ignores it under -convmode point -- so the
+      # value is unambiguous in the log for every run.
+      if ((scale <= 16)); then
+        windowsize=$WINDOWSIZE_BASE
+      else
+        windowsize=$((WINDOWSIZE_BASE * scale * scale / 256))
+      fi
+
       echo "=== nrun=$nrun  prec=$prec  re=$re  scale=$scale  ntasks=$ntasks" \
-        " convmode=$convmode  tol=$tol  nsnap=${snap_args[1]:-0} ==="
+        " convmode=$convmode  tol=$tol  windowsize=$windowsize" \
+        " nsnap=${snap_args[1]:-0} ==="
       srun --ntasks="$ntasks" --distribution=block:block --hint=nomultithread \
         "$exe" "$scale" "$NUMITER" \
         -nrun "$nrun" -outdir "$outdir" -tol "$tol" -convmode "$convmode" \
+        -windowsize "$windowsize" \
         -v "$V_INFILL" "${re_args[@]}" "${snap_args[@]}"
     done
   done
