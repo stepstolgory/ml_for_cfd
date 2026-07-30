@@ -60,6 +60,7 @@ def check_equivalence():
 
     all_exact = True
     worst_ulp = 0
+    worst_rel_to_res = 0.0
     t_old_total = t_new_total = 0.0
 
     for f in files:
@@ -87,6 +88,12 @@ def check_equivalence():
             # How far off, in units in the last place?
             ulp = np.nanmax(np.abs(old - new) / np.spacing(np.abs(old) + 1e-300))
             worst_ulp = max(worst_ulp, ulp)
+            # And how far off RELATIVE TO THE SIGNAL, which is what decides whether
+            # it matters. The target is res = psi_dp - psi_sp at ~1e-8 of psi, so a
+            # parse difference has to be compared against that, not against psi.
+            gap = float(np.nanmax(np.abs(old - new)))
+            rel_to_res = gap / (1e-8 * float(np.nanmax(np.abs(old))) + 1e-300)
+            worst_rel_to_res = max(worst_rel_to_res, rel_to_res)
             verdict = f"DIFFERS ({ulp:.1f} ulp)"
 
         print(
@@ -102,9 +109,30 @@ def check_equivalence():
     print()
     if all_exact:
         print("  PASS - every file parsed bit-identically; existing .npy caches stay valid.")
-    else:
-        print(f"  FAIL - parsers disagree, worst {worst_ulp:.1f} ulp.")
-    return all_exact
+        return True
+
+    # A disagreement with pandas is NOT a failure, and reporting it as one was
+    # wrong. test_parity.py measured both parsers against CPython float() and the
+    # numpy path wins 50/50 where pandas' python engine manages 23/50 -- so where
+    # they differ in the last bit, the numpy value is the correct one and pandas was
+    # the one drifting. The pass criterion is therefore a bound, not equality: the
+    # difference must be negligible against the residual the model regresses.
+    #
+    # 1 ulp is the expected magnitude. At psi ~ 1e2 that is ~1.4e-14 absolute
+    # against a residual of ~1e-6, i.e. ~1e-8 of the signal.
+    ok = worst_ulp <= 2.0 and worst_rel_to_res < 1e-4
+    print(f"  {'PASS' if ok else 'FAIL'} - parsers differ by at most "
+          f"{worst_ulp:.1f} ulp, which is {worst_rel_to_res:.2e} of the residual "
+          f"being learned.")
+    print("  Expected: the numpy parser is the ACCURATE one (test_parity.py, "
+          "50/50 against CPython float() versus pandas' 23/50).")
+    if not ok:
+        print(f"  Bound is 2 ulp and 1e-4 of the residual; one of those was "
+              f"exceeded, so this is a real change in the parsed values.")
+    print("  Note: .npy caches written by the pandas parser differ in the last "
+          "bit. Harmless at this magnitude, but delete _cache/ for bit-exact "
+          "reproduction of a pre-2026-07-28 run.")
+    return ok
 
 
 # ------------------------------------------------------- import with pandas unavailable

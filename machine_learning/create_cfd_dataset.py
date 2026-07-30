@@ -45,6 +45,13 @@ class CFDCorrectionDataset(Dataset):
         # All float64; res_arr = dp - sp is computed in float64 (no cancellation).
         sp_arr, dp_arr, res_arr = p.load()
         run_params = np.asarray([p.re, p.scale], dtype=np.float32)
+        # Convergence state of the SP input, as its own batch keys rather than
+        # extra run_params columns: run_params is consumed positionally by
+        # derive_params, analyse_checkpoint and diagnostics/decompose, so widening
+        # it would change their meaning silently. `snapshot` (0 = converged) is
+        # carried alongside the error because the two say different things -- see
+        # cfd_resnet.derive_params.
+        snap_error = float(p.snap_error)
 
         # Keep the fields in float64: the SP/DP difference and the residual target
         # live at ~1e-7, which float32 cannot hold. Transform each field (expand
@@ -61,12 +68,19 @@ class CFDCorrectionDataset(Dataset):
 
         out["run_params"] = rp
         out["grid_nx"] = p.grid_nx
+        out["snap_error"] = torch.tensor(snap_error, dtype=torch.float64)
+        out["snapshot"] = p.snapshot
         return out
 
     @property
     def grid_sizes(self) -> list[int]:
         """Grid side per item -- what SizeGroupedBatchSampler batches on."""
         return [p.grid_nx for p in self.pairs]
+
+    @property
+    def groups(self) -> list[str]:
+        """Split identifier per item; a run's snapshots share it with its pair."""
+        return [p.group for p in self.pairs]
 
 
 class SizeGroupedBatchSampler(Sampler):
@@ -411,12 +425,69 @@ def split_pairs(
         train_pairs = [p for p in pairs if not _matches(p.scale, held)]
         return train_pairs, val_pairs
     rng = np.random.RandomState(seed)
-    n = len(pairs)
-    n_val = int(round(n * val_frac))
-    val_idx = set(rng.choice(n, size=n_val, replace=False).tolist())
-    val_pairs = [p for i, p in enumerate(pairs) if i in val_idx]
-    train_pairs = [p for i, p in enumerate(pairs) if i not in val_idx]
+    # Draw on GROUPS, not rows. With snapshots present a row-wise draw would put a
+    # run's converged field in train and its snapshot 4 in val -- fields a few
+    # thousand Jacobi iterations apart, i.e. near-duplicates across the split.
+    # held_out_re/held_out_scale are group-safe by construction (a run's snapshots
+    # inherit its re and scale); only this branch could leak.
+    groups = sorted({p.group for p in pairs})
+    n_val = int(round(len(groups) * val_frac))
+    held = set(
+        np.asarray(groups)[
+            rng.choice(len(groups), size=n_val, replace=False)
+        ].tolist()
+    )
+    val_pairs = [p for p in pairs if p.group in held]
+    train_pairs = [p for p in pairs if p.group not in held]
     return train_pairs, val_pairs
+
+
+# --------------------------------------------------------------------------------
+# Convergence snapshots
+# --------------------------------------------------------------------------------
+
+
+def apply_snapshot_policy(train_pairs, val_pairs, policy: str = "train"):
+    """Decide where partially converged SP fields are allowed.
+
+    ``policy``:
+      none   drop them entirely -- reproduces every result predating the dump.
+      train  augment training, validate on converged pairs only. THE DEFAULT, and
+             the only setting that gives a comparable number: it keeps the reported
+             score on the deployment case (correct a *converged* SP field), so it
+             can be read against ml_run_log.xlsx and against the leave-one-out
+             plateau on the same folds. If training with snapshots improves this
+             score, the augmentation is real.
+      both   also validate on snapshots. Measures a DIFFERENT and easier task --
+             an early snapshot's correction is ~6 orders of magnitude larger than a
+             converged one's, so the relative error is trivially smaller. Useful
+             for reading the conditioning input, never for a headline.
+    """
+    if policy not in ("none", "train", "both"):
+        raise ValueError(f"snapshot policy must be none|train|both, got {policy!r}")
+    if policy == "none":
+        return ([p for p in train_pairs if not p.is_snapshot],
+                [p for p in val_pairs if not p.is_snapshot])
+    if policy == "train":
+        return train_pairs, [p for p in val_pairs if not p.is_snapshot]
+    return train_pairs, val_pairs
+
+
+def check_split_grouping(train_pairs, val_pairs) -> None:
+    """Raise if any run has fields on both sides of the split.
+
+    Cheap, and it fires on the failure that would otherwise be invisible: a
+    snapshot leaking into validation inflates the score for free and nothing in the
+    logs would look wrong. Called by the trainer rather than trusted -- the split
+    is on Reynolds number and snapshots do inherit their run's Re, so this SHOULD
+    always pass, which is exactly why it is worth asserting rather than assuming.
+    """
+    leaked = {p.group for p in train_pairs} & {p.group for p in val_pairs}
+    if leaked:
+        raise SystemExit(
+            f"[data] SPLIT LEAK: {len(leaked)} run(s) have fields in both train "
+            f"and val: {sorted(leaked)[:5]}"
+        )
 
 
 def main(argv=None):

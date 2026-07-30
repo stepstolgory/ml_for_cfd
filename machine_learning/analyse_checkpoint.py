@@ -96,11 +96,17 @@ def analyse(model, loader, device, dtype, args, rp_stats, amp_mean, amp_std):
         d = v["dAmp"].tolist()
         scores = {k: relnorm(v[k], res_true) for k in ("actual", "true amp", "true shape")}
         rp = batch["run_params"]
+        # Snapshot index per row: with --snapshots train the TRAIN table mixes
+        # converged fields with partially converged ones, whose corrections are
+        # orders of magnitude larger, and without this column a reader cannot tell
+        # which rows are which. Absent for checkpoints predating the flag.
+        snap = batch.get("snapshot")
         for i, g in enumerate(batch["grid_nx"].tolist()):
             rows.append(
                 {
                     "grid": int(g),
                     "re": float(rp[i, 0]),
+                    "snap": int(snap[i]) if snap is not None else 0,
                     "dAmp": d[i],
                     **{k: s[i] for k, s in scores.items()},
                 }
@@ -112,12 +118,18 @@ def report(rows, label):
     keys = ("actual", "true amp", "true shape")
     grids = sorted({r["grid"] for r in rows})
 
+    # The snap column is printed only when there is something in it, so the table
+    # is byte-identical to every previous run's for a converged-only analysis.
+    show_snap = any(r.get("snap") for r in rows)
+    snap_hdr = f" {'snap':>5}" if show_snap else ""
     print(f"\n=== {label} ({len(rows)} samples) ===")
-    print(f"{'grid':>6} {'re':>6} {'dAmp':>7} {'actual':>9} {'true amp':>9} {'true shape':>11}")
-    for r in sorted(rows, key=lambda q: (q["grid"], q["re"])):
+    print(f"{'grid':>6} {'re':>6}{snap_hdr} {'dAmp':>7} {'actual':>9} "
+          f"{'true amp':>9} {'true shape':>11}")
+    for r in sorted(rows, key=lambda q: (q["grid"], q["re"], q.get("snap", 0))):
+        snap_col = f" {r.get('snap', 0):>5}" if show_snap else ""
         print(
-            f"{r['grid']:>6} {r['re']:>6.2f} {r['dAmp']:>+7.2f} {r['actual']:>9.3f} "
-            f"{r['true amp']:>9.3f} {r['true shape']:>11.3f}"
+            f"{r['grid']:>6} {r['re']:>6.2f}{snap_col} {r['dAmp']:>+7.2f} "
+            f"{r['actual']:>9.3f} {r['true amp']:>9.3f} {r['true shape']:>11.3f}"
         )
 
     print(f"\n{'':<13}" + "".join(f"{g:>9}" for g in grids) + f"{'ROBUST':>9}")
@@ -257,7 +269,12 @@ def main(argv=None):
 
     # Imported after set_dataset so the index path resolves from the final config.
     from cfd_resnet import DEFAULT_DILATIONS, CorrectionResNet, build_loader, derive_params
-    from create_cfd_dataset import cv_folds_re, pick_held_out_re, split_pairs
+    from create_cfd_dataset import (
+        apply_snapshot_policy,
+        cv_folds_re,
+        pick_held_out_re,
+        split_pairs,
+    )
     from data import pairs_from_index
 
     args = SimpleNamespace(**a)
@@ -265,7 +282,12 @@ def main(argv=None):
     device = torch.device("cpu")
     dtype = torch.float64 if args.precision == "f64" else torch.float32
 
-    pairs = [q for q in pairs_from_index() if q.both_converged]
+    # Snapshot policy has to be reproduced too, or the conditioning statistics are
+    # rebuilt from the wrong training set. 'none' for anything predating the flag.
+    args.snapshots = a.get("snapshots", "none")
+    args.use_convergence = a.get("use_convergence", False)
+    pairs = [q for q in pairs_from_index(include_snapshots=args.snapshots != "none")
+             if q.both_converged]
     if args.min_side is not None:
         pairs = [q for q in pairs if q.grid_nx >= args.min_side]
     if args.max_side is not None:
@@ -276,12 +298,20 @@ def main(argv=None):
     else:
         held = pick_held_out_re(pairs, args.held_out_re, seed=args.seed)
     train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
-    print(f"  held-out Re={held} -> {len(train_pairs)} train / {len(val_pairs)} val")
+    train_pairs, val_pairs = apply_snapshot_policy(train_pairs, val_pairs,
+                                                   args.snapshots)
+    print(f"  held-out Re={held} -> {len(train_pairs)} train / {len(val_pairs)} val"
+          f"  (snapshots={args.snapshots})")
 
     # Conditioning stats must be rebuilt from TRAIN pairs exactly as main() did.
+    snap_args = ()
+    if args.use_convergence:
+        snap_args = (np.array([q.snap_error for q in train_pairs], dtype=np.float64),
+                     np.array([q.snapshot for q in train_pairs], dtype=np.float64))
     rp_train = derive_params(
         np.array([q.re for q in train_pairs], dtype=np.float64),
         np.array([q.scale for q in train_pairs], dtype=np.float64),
+        *snap_args,
     )
     rp_stats = (
         torch.tensor(rp_train.mean(0), device=device, dtype=dtype),
@@ -298,7 +328,7 @@ def main(argv=None):
     args.use_laplacian = a.get("use_laplacian", False)
 
     in_ch = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
-    in_ch += 3 if args.use_params else 0
+    in_ch += (5 if args.use_convergence else 3) if args.use_params else 0
     in_ch += 1 if args.use_laplacian else 0
     dil = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
     # Checkpoints written before --padding-mode existed were all trained with zero
@@ -307,7 +337,8 @@ def main(argv=None):
     pad = a.get("padding_mode", "zeros")
     model = CorrectionResNet(in_ch, args.width, dil, pad).to(dtype)
     print(f"  rebuilt: in_ch={in_ch} width={args.width} depth={args.depth} "
-          f"padding={pad} laplacian={args.use_laplacian}")
+          f"padding={pad} laplacian={args.use_laplacian} "
+          f"convergence={args.use_convergence}")
     model.load_state_dict(ck["model"])
     model.eval()
 

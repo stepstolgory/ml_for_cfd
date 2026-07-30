@@ -159,6 +159,50 @@ TOLS="1e-11 1e-8"
 # Pinning it here makes the new sweep comparable to the old one.
 V_INFILL=1.0
 
+# Convergence snapshots per REDUCED-precision run (-nsnap; 0 disables).
+#
+# 4, chosen on COST. The dataset goes from 641 MB to roughly 2.5 GB rather than
+# the ~7 GB a 9-snapshot ladder would cost, and _cache/ scales with it.
+#
+# Do NOT reach for a bigger number expecting more deployment-like samples. That
+# was the original argument for 4 over 9 and it is backwards.
+# diagnostics/nsnap_choice.sh runs the same 32^2 Re=2 configuration at 4, 9 and 16
+# and measures the term balance in lap(c) = (zet_dp - zet_sp) - r_sp. The
+# converged pair -- the case actually deployed -- sits at ||dzet||/||r_sp|| = 0.18,
+# residual-dominated, which is the regime the Poisson thread is about. Snapshots
+# land at 0.4-2.6, where the two terms are comparable. Counting how many fall
+# within 3x the converged ratio:
+#
+#     -nsnap  4   ->  0 of 4     (last rung at ratio 1.20)
+#     -nsnap  9   ->  1 of 9     (snapshot 9 at 0.32)
+#     -nsnap 16   ->  1 of 15    (snapshot 15 at 0.43)
+#
+# Quadrupling the count buys ONE extra near-converged sample. The thresholds are
+# spread uniformly in log space between the first iteration's error and `tol`, so
+# the last rung sits at fraction N/(N+1) of the way down -- 0.80 at N=4, 0.94 at
+# N=16 -- while the ratio only approaches its converged value in the last fraction
+# of a decade, because r_sp bottoms out at the SP fixed-point residual while
+# ||dzet|| keeps falling. The lever is the SPACING, not the count: anchoring the
+# ladder near `tol` would do what raising N cannot. Not done, and deliberately so
+# -- it is a solver change and the augmentation's value is an empirical question
+# the conditioning input exists to answer.
+#
+# So treat these as samples of a RELATED operator at larger amplitude, not as
+# extra deployment cases. That is why the recorded error is fed to the model as a
+# conditioning input (cfd_resnet.derive_params) and why validation stays
+# converged-only (create_cfd_dataset.apply_snapshot_policy).
+#
+# n = 1 run, one grid, one Reynolds number. Re-run nsnap_choice.sh before leaning
+# on the exact ratios.
+#
+# DP gets none. The thresholds are set from the error actually observed at the
+# first iteration, so the ladder follows the run rather than the iteration cap.
+#
+# NOTE the interaction with RESUME: the skip test below is on psi_<nrun>.dat, the
+# converged field, so raising NSNAP from 0 in an OUTROOT that already has SP
+# results produces NO snapshots for those runs. Snapshots need a fresh sweep.
+NSNAP=4
+
 MAX_TASKS=512 # cap on MPI ranks = cores per node requested
 MBASE=32      # base grid (must match the solver's mbase/nbase)
 
@@ -245,6 +289,7 @@ export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run her
   echo "tolerances  : $TOLS               # at scale 1, before scaling"
   echo "windowsize  : 10000               # F-MPI/cfd_mpi.f90, window mode only"
   echo "v_infill    : $V_INFILL           # passed with -v, not the solver default"
+  echo "nsnap       : $NSNAP              # reduced precision only; 0 = no snapshots"
   echo "compiler    : $COMPILER (ftn wrapper)"
   echo "git_commit  : $GIT_COMMIT"
   echo "git_dirty   : $GIT_DIRTY"
@@ -301,12 +346,20 @@ for pi in "${!PREC_ARR[@]}"; do
       re_args=()
       if [[ "$re" != "irrot" && "$re" != "-1" ]]; then re_args=(-r "$re"); fi
 
+      # Snapshots on the reduced-precision side only: every SP snapshot targets
+      # the one converged DP field of its configuration, so a partially
+      # converged DP field would be a target nothing wants to predict.
+      snap_args=()
+      if [[ "$prec" != "double" && "$NSNAP" -gt 0 ]]; then
+        snap_args=(-nsnap "$NSNAP")
+      fi
+
       echo "=== nrun=$nrun  prec=$prec  re=$re  scale=$scale  ntasks=$ntasks" \
-        " convmode=$convmode  tol=$tol ==="
+        " convmode=$convmode  tol=$tol  nsnap=${snap_args[1]:-0} ==="
       srun --ntasks="$ntasks" --distribution=block:block --hint=nomultithread \
         "$exe" "$scale" "$NUMITER" \
         -nrun "$nrun" -outdir "$outdir" -tol "$tol" -convmode "$convmode" \
-        -v "$V_INFILL" "${re_args[@]}"
+        -v "$V_INFILL" "${re_args[@]}" "${snap_args[@]}"
     done
   done
 done

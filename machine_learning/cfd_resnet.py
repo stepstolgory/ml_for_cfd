@@ -53,6 +53,8 @@ from torch.utils.data import DataLoader
 import config
 from create_cfd_dataset import (
     SizeGroupedBatchSampler,
+    apply_snapshot_policy,
+    check_split_grouping,
     create_dataset,
     cv_folds_re,
     expand_transform,
@@ -179,7 +181,15 @@ def _laplacian(t):
     )
 
 
-def derive_params(re, scale):
+# Error a fully converged SP field is treated as sitting at, for the convergence
+# feature. The SP tolerance in scripts/submit_archer2.slurm; used for rows whose
+# error was not recorded (every sweep before 2026-07-30) so the feature is defined
+# there rather than NaN. The is_converged flag, not this value, is what separates
+# the regimes -- this only has to be small and constant.
+CONVERGED_ERROR_FLOOR = 1e-8
+
+
+def derive_params(re, scale, snap_error=None, snapshot=None):
     """Physical conditioning features from the raw (re, scale) columns.
 
     Three fixes over feeding (re, scale) directly:
@@ -190,19 +200,57 @@ def derive_params(re, scale):
       * irrotational flag. re = -1 is a *sentinel* selecting Laplace flow, not a
         Reynolds number, and standardising it as one is meaningless.
 
+    Pass `snap_error` (and `snapshot`) to append two more, for convergence-snapshot
+    training:
+      * log10 of the convergence error the SP field was written at. This spans six
+        orders of magnitude across a snapshot ladder (3.3e-01 down to 4.8e-07,
+        diagnostics/zet_dump_check.py) and the model cannot recover it from the
+        field, so without it a snapshot and a converged field are indistinguishable
+        inputs with wildly different targets.
+      * converged flag, on the same reasoning as is_irrot: snapshot 0 is not "the
+        smallest error on a continuum", it is the deployment case, and the term
+        balance changes qualitatively there (||dzet||/||r_sp|| = 0.15 against
+        0.8-2.4 for the early snapshots -- diagnostics/snap_target_check.py). A
+        categorical flag says that; a value near the floor does not.
+
+    Returns 3 features, or 5 with the convergence pair. Callers must keep
+    `in_channels` in step -- see main() and analyse_checkpoint.py.
+
     Works on numpy arrays or torch tensors.
     """
     is_irrot = (re < 0).to(re.dtype) if torch.is_tensor(re) else (re < 0).astype(re.dtype)
     lib = torch if torch.is_tensor(re) else np
     eff_re = lib.where(re < 0, lib.zeros_like(re), re / scale)
     log2_scale = lib.log2(scale)
+    feats = [eff_re, log2_scale, is_irrot]
+
+    if snap_error is not None:
+        if snapshot is None:
+            raise ValueError("derive_params: snap_error needs snapshot alongside it "
+                             "-- the converged flag comes from the index, not from "
+                             "thresholding the error")
+        is_conv = (snapshot == 0)
+        is_conv = (is_conv.to(re.dtype) if torch.is_tensor(re)
+                   else is_conv.astype(re.dtype))
+        # Unrecorded errors (pre-2026-07-30 sweeps) land on the floor rather than
+        # NaN, which would propagate through standardisation into every channel.
+        finite = lib.isfinite(snap_error)
+        err = lib.where(finite, snap_error, lib.full_like(snap_error,
+                                                          CONVERGED_ERROR_FLOOR))
+        err = lib.clip(err, CONVERGED_ERROR_FLOOR, 1.0)
+        feats += [lib.log10(err), is_conv]
+
     stack = lib.stack if torch.is_tensor(re) else np.stack
-    return stack([eff_re, log2_scale, is_irrot], -1)
+    return stack(feats, -1)
 
 
-def batch_params(batch, device, dtype):
+def batch_params(batch, device, dtype, use_convergence: bool = False):
     rp = batch["run_params"].to(device=device, dtype=torch.float64)
-    return derive_params(rp[:, 0], rp[:, 1]).to(dtype)
+    if not use_convergence:
+        return derive_params(rp[:, 0], rp[:, 1]).to(dtype)
+    err = batch["snap_error"].to(device=device, dtype=torch.float64)
+    snap = batch["snapshot"].to(device=device, dtype=torch.float64)
+    return derive_params(rp[:, 0], rp[:, 1], err, snap).to(dtype)
 
 
 def make_input(batch, device, dtype, cfg, rp_stats):
@@ -229,7 +277,13 @@ def make_input(batch, device, dtype, cfg, rp_stats):
         dy, dx = _grad(x)
         chans += [(dy / (_rms(dy) + 1e-30)).to(dtype), (dx / (_rms(dx) + 1e-30)).to(dtype)]
 
-    if cfg.use_laplacian:
+    # getattr, not cfg.use_laplacian: make_input is deliberately called with ad-hoc
+    # config objects that carry only the flags they care about -- smoke_test.py's
+    # SimpleNamespace, diagnostics/decompose.py, analyse_checkpoint's rebuilt args.
+    # A bare attribute access raises on all of them, which is how 58a8463 left both
+    # smoke_test.py and diagnostics/tests/test_final.py broken. Any NEW input flag
+    # goes through getattr here for the same reason.
+    if getattr(cfg, "use_laplacian", False):
         # lap(psi_sp) is the closest thing to the PDE residual obtainable without the
         # vorticity field, which the dataset does not store.
         #
@@ -261,7 +315,8 @@ def make_input(batch, device, dtype, cfg, rp_stats):
         chans += [gy.expand(n, 1, h, w), gx.expand(n, 1, h, w)]
 
     if cfg.use_params:
-        rp = batch_params(batch, device, dtype)
+        rp = batch_params(batch, device, dtype,
+                          getattr(cfg, "use_convergence", False))
         mean_p, std_p = rp_stats
         rp = (rp - mean_p) / std_p
         chans.append(rp.view(n, rp.shape[1], 1, 1).expand(n, rp.shape[1], h, w))
@@ -631,6 +686,27 @@ def parse_args():
         "Re >= 0 it is zet_sp + r_sp. Defaults OFF so it is an explicit, attributable "
         "change rather than a silent shift in the baseline.",
     )
+    p.add_argument(
+        "--snapshots",
+        choices=["none", "train", "both"],
+        default="none",
+        help="Where the solver's -nsnap convergence snapshots are allowed. 'train' "
+        "augments the training set and validates on converged pairs only, which is "
+        "the only setting whose score is comparable with ml_run_log.xlsx. 'both' "
+        "also validates on snapshots, measuring an easier task. Defaults to 'none' "
+        "so a sweep gaining snapshots does not silently move the baseline.",
+    )
+    p.add_argument(
+        "--no-convergence-feature",
+        dest="use_convergence",
+        action="store_false",
+        default=True,
+        help="Do NOT feed the recorded convergence error as a conditioning input. "
+        "Only meaningful with --snapshots; the feature is on by default there "
+        "because a snapshot and a converged field are otherwise indistinguishable "
+        "inputs with targets orders of magnitude apart. Pass this to measure how "
+        "much of the augmentation's effect the conditioning is responsible for.",
+    )
     return p.parse_args()
 
 
@@ -647,16 +723,36 @@ def main():
 
     print(f"[config] {config.describe_dataset()}")
 
-    pairs = [p for p in pairs_from_index() if p.both_converged]
+    # include_snapshots is opt-in in data.py, deliberately: a snapshot row also
+    # satisfies both_converged (its run did converge), so defaulting it on would
+    # add samples to every diagnostic in the repo without an edit to any of them.
+    want_snapshots = args.snapshots != "none"
+    if args.use_convergence and not want_snapshots:
+        # Not an error, but it is a no-op worth saying out loud: with no snapshots
+        # every row sits on the error floor with the flag set, so the two extra
+        # planes are constants. single_error as a feature was separately measured
+        # at +0.001 R^2 (diagnostics/single_error_check.py).
+        print("[config] --snapshots none: convergence feature disabled (it would "
+              "be two constant planes)")
+        args.use_convergence = False
+    pairs = [p for p in pairs_from_index(include_snapshots=want_snapshots)
+             if p.both_converged]
     if args.min_side is not None:
         pairs = [p for p in pairs if p.grid_nx >= args.min_side]
     if args.max_side is not None:
         pairs = [p for p in pairs if p.grid_nx <= args.max_side]
+    n_snap = sum(1 for p in pairs if p.is_snapshot)
     print(
-        f"[data] {len(pairs)} runs "
+        f"[data] {len(pairs) - n_snap} runs + {n_snap} snapshot(s) "
         f"(min_side={args.min_side} max_side={args.max_side}) "
         f"grids={sorted({p.grid_nx for p in pairs})}"
     )
+    if want_snapshots and not n_snap:
+        raise SystemExit(
+            f"[data] --snapshots {args.snapshots} but the index has no snapshot "
+            f"rows. Re-run scripts/dataset.py index on a sweep built with -nsnap; "
+            f"raising NSNAP in an OUTROOT that already has SP results does nothing."
+        )
     if not pairs:
         raise SystemExit("[data] no runs left after filtering")
 
@@ -709,7 +805,19 @@ def main():
         train_pairs, val_pairs = split_pairs(
             pairs, val_frac=args.val_frac, seed=args.seed
         )
-    print(f"[data] split -> {len(train_pairs)} train / {len(val_pairs)} val")
+    # Snapshots inherit their run's Re, so every split above is group-safe by
+    # construction -- assert it rather than trust it, because a leak here inflates
+    # the score for free and nothing in the log would look wrong.
+    check_split_grouping(train_pairs, val_pairs)
+    train_pairs, val_pairs = apply_snapshot_policy(
+        train_pairs, val_pairs, args.snapshots
+    )
+    n_tr_snap = sum(1 for p in train_pairs if p.is_snapshot)
+    n_va_snap = sum(1 for p in val_pairs if p.is_snapshot)
+    print(f"[data] split -> {len(train_pairs)} train ({n_tr_snap} snapshot) / "
+          f"{len(val_pairs)} val ({n_va_snap} snapshot)")
+    if not val_pairs:
+        raise SystemExit("[data] the snapshot policy left no validation pairs")
 
     train_loader = build_loader(train_pairs, args, shuffle=True)
     val_loader = build_loader(val_pairs, args, shuffle=False)
@@ -719,7 +827,15 @@ def main():
     # Conditioning and amplitude statistics come from TRAIN pairs only.
     re = np.array([p.re for p in train_pairs], dtype=np.float64)
     scale = np.array([p.scale for p in train_pairs], dtype=np.float64)
-    rp_train = derive_params(re, scale)
+    if args.use_convergence:
+        rp_train = derive_params(
+            re,
+            scale,
+            np.array([p.snap_error for p in train_pairs], dtype=np.float64),
+            np.array([p.snapshot for p in train_pairs], dtype=np.float64),
+        )
+    else:
+        rp_train = derive_params(re, scale)
     rp_stats = (
         torch.tensor(rp_train.mean(0), device=device, dtype=dtype),
         torch.tensor(rp_train.std(0) + 1e-8, device=device, dtype=dtype),
@@ -736,10 +852,30 @@ def main():
         torch.tensor(float(np.std(amps) + 1e-8), device=device, dtype=torch.float64),
     )
     print(f"[data] log10(rms_res/rms_sp): mean={np.mean(amps):.3f} std={np.std(amps):.3f}")
+    if n_tr_snap:
+        # Reported split out because the snapshots dominate the spread: their
+        # corrections are orders of magnitude larger, so they move the mean and std
+        # that the amplitude head is standardised against. That is the intended
+        # effect (wider coverage for the amplitude head) but it also means the
+        # standardised target of a CONVERGED pair is not the same number it was in
+        # an unaugmented run, so amp_loss is not comparable across --snapshots
+        # settings. The improvement ratio is; compare on that.
+        amps_arr = np.array(amps)
+        is_snap = np.array([p.is_snapshot for p in train_pairs])
+        print(f"[data]   converged only: mean={amps_arr[~is_snap].mean():.3f} "
+              f"std={amps_arr[~is_snap].std():.3f} | "
+              f"snapshots: mean={amps_arr[is_snap].mean():.3f} "
+              f"std={amps_arr[is_snap].std():.3f}")
 
     in_channels = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
-    in_channels += 3 if args.use_params else 0
+    in_channels += (5 if args.use_convergence else 3) if args.use_params else 0
     in_channels += 1 if args.use_laplacian else 0
+    if args.use_convergence and not args.use_params:
+        raise SystemExit(
+            "[config] the convergence feature rides in the conditioning params "
+            "vector, so --no-params drops it silently. Pass "
+            "--no-convergence-feature as well if that is what you want."
+        )
     dilations = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
     model = (
         CorrectionResNet(in_channels, args.width, dilations, args.padding_mode)
@@ -751,7 +887,8 @@ def main():
         f"[config] precision={args.precision} width={args.width} depth={args.depth} "
         f"in_ch={in_channels} params={n_params / 1e3:.0f}k "
         f"receptive_field={model.receptive_field} loss={args.loss} "
-        f"padding={args.padding_mode} laplacian={args.use_laplacian}"
+        f"padding={args.padding_mode} laplacian={args.use_laplacian} "
+        f"snapshots={args.snapshots} convergence={args.use_convergence}"
     )
 
     optimiser = torch.optim.Adam(

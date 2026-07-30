@@ -929,12 +929,13 @@ been read" above; the transferable lesson is §3.15 of `model_fixes_explained.md
 
 ### Still owed
 
-- **The `zet` dump** — the gating experiment for everything Poisson, because the identity
-  only closes on the 6 irrotational pairs; for Re ≥ 0 the unmeasured `(ζ_dp − ζ_sp)` term
-  decides whether it generalises. ~4 solver edits plus one sweep, and it outranks every
-  model-side item.
+- **A sweep with `-nsnap 4`** — the solver and the whole ingestion path are done and
+  tested (see "Convergence snapshots" below), but no sweep has been run with them, so
+  there is no data to train on. This is now the gate on the Poisson thread, the physics
+  loss re-test and the snapshot augmentation, all three. `RESUME=1` will *not* backfill:
+  the skip test is on the converged `psi_<nrun>.dat`, so snapshots need a fresh `OUTROOT`.
 - **Padding, `replicate` vs `zeros`** — the cleanest single-variable test available, and
-  now ~2 h per sweep rather than 12 h. Ranked below the `zet` dump.
+  now ~2 h per sweep rather than 12 h.
 - **`DEPTH=8` with padding held fixed** — owed as a clean experiment since 14523085 moved
   two variables at once. Low expected value: depth 6→8 measured 0.019, far inside the
   0.43 resolution limit.
@@ -1045,6 +1046,72 @@ That prints the improvement ratio recomputed with each head replaced by its orac
 the marginal value of fixing each. `--split both` additionally separates a fitting failure
 (bad on train *and* val — wants capacity) from a generalisation failure (fine on train,
 bad on val — where capacity makes it worse). Add `--plot` for the field-level view.
+
+## Convergence snapshots — how they pair, and what `-nsnap` actually buys
+
+**The pairing question has a trivial answer.** Every SP snapshot of a configuration
+targets that configuration's *one* converged DP field:
+
+```
+target_k  =  psi_dp_converged  −  psi_sp^(k)
+```
+
+One DP field, many SP inputs. There is no error-matching between precisions to do, and no
+reason to snapshot DP at all. `Pair.load()` needs no special case.
+
+**But they are not the same problem, and this is where I got it wrong.** The identity
+`∇²c = (ζ_dp − ζ_sp) − r_sp` holds at any convergence level, so what matters is which term
+dominates. `diagnostics/nsnap_choice.sh` runs one 32²/Re=2 configuration at `-nsnap` 4, 9
+and 16 against a single DP reference:
+
+| | converged (deployment) | snapshots |
+|---|---|---|
+| `‖Δζ‖ / ‖r_sp‖` | **0.18** — residual-dominated, `c ≈ ∇⁻²(−r_sp)` | **0.4 – 2.6** — the two terms are comparable |
+
+Counting how many snapshots land within 3× the converged ratio:
+
+| `-nsnap` | in the deployment regime | last rung's ratio |
+|---|---|---|
+| 4 | **0 of 4** | 1.20 |
+| 9 | **1 of 9** | 0.32 |
+| 16 | **1 of 15** | 0.43 |
+
+**Quadrupling the count buys one extra near-converged sample.** I previously recorded
+that "only the last snapshot or two are deployment-like" and used it to argue *for* a
+short ladder. That inference is backwards. The thresholds are spread uniformly in log
+space between the first iteration's error and `tol`, so the last rung sits at fraction
+N/(N+1) of the way down — 0.80 at N=4, 0.94 at N=16 — while the ratio only approaches its
+converged value in the last fraction of a decade, because `r_sp` bottoms out at the SP
+fixed-point residual while `‖Δζ‖` keeps falling. A shorter ladder puts its last rung
+*further* from convergence.
+
+**So `NSNAP=4` is justified on storage (≈2.5 GB against ≈7 GB), not on regime coverage,**
+and the real lever is the ladder's *spacing* rather than its length — anchoring the
+thresholds near `tol` would do what raising N cannot. Not done: it is a solver change, and
+whether the augmentation helps at all is an empirical question the conditioning input
+exists to answer. n = 1 run, one grid, one Re — re-run `nsnap_choice.sh` before leaning on
+the exact ratios.
+
+**Two consequences for the design, both implemented.** The recorded convergence error is
+fed to the model as a conditioning input, because the model has to be told which regime a
+sample is from and cannot recover it from the field
+(`cfd_resnet.derive_params`, +2 planes, `in_ch` 8 → 10). And **validation is
+converged-only** (`create_cfd_dataset.apply_snapshot_policy`), so the reported score stays
+the deployment case and remains readable against `ml_run_log.xlsx`. If training with
+snapshots improves the converged-only score, the augmentation is real; if it only improves
+a snapshot-inclusive score, it has learned an easier task.
+
+**Leakage.** A run's converged row and its snapshots share `run_key`, and splits must
+group on it — ten fields a few thousand Jacobi iterations apart are not ten independent
+samples. Splitting on Re is group-safe by construction (snapshots inherit their run's Re),
+and `split_pairs`' random branch was changed to draw on groups rather than rows. The
+trainer calls `check_split_grouping()` rather than trusting either, because a leak here
+inflates the score for free and nothing in the log would look wrong.
+
+Verified end to end by `diagnostics/tests/test_snapshots.py` (30 checks, including two
+deliberate failure injections) and against real solver output: a 32² run with `-nsnap 4`
+produces exactly 4 snapshots spanning `rms r_sp` from 7.2e-02 to 2.6e-06, indexes to 1
+pair + 4 snapshot rows, and passes `dataset.py qc` with 0 problems.
 
 ## Open threads
 
@@ -1259,3 +1326,41 @@ CONTROL_RE CONTROL_ITERS COMPILER`.
 **F-SER was not changed** — only `F-MPI` gained `-windowsize`, since the sweeps use the
 MPI build. The two solvers are now out of step on this flag; worth reconciling if
 `F-SER` is ever used for a sweep.
+
+### Flags added 2026-07-30 — the ζ dump and convergence snapshots
+
+Solver (`F-MPI` only, same F-SER caveat as above):
+
+| flag | default | what it does |
+|---|---|---|
+| `-nsnap N` | 0 | Write the field at N points on the way to convergence: `psi_<run>_sNN.dat`, `zet_<run>_sNN.dat`, and one line per snapshot in `snapshots_<run>.txt` recording the iteration and the error. Refuses to run without `-tol`, since the thresholds are spaced between the first iteration's error and the tolerance. |
+
+The converged `zet_<run>.dat` is now dumped unconditionally for rotational runs. That is
+what makes `r_sp = ∇²ψ_sp − ζ_sp` formable for **all 17 Reynolds values** rather than
+only the 6 irrotational ones — the gate on the whole Poisson thread and on the physics
+loss re-test.
+
+`scripts/submit_archer2.slurm` sets `NSNAP=4`, **reduced precision only**. A partially
+converged DP field is not a target anything wants to predict, and every SP snapshot pairs
+with the run's one converged DP field anyway.
+
+Dataset builder (`scripts/dataset.py`):
+
+| flag | default | what it does |
+|---|---|---|
+| `--no-snapshots` | off | Ignore `psi_<run>_sNN.dat`, writing converged pairs only. The snapshot columns are emitted either way, so the schema does not depend on the flag. |
+| `--diff-snapshots` | off | Also write a diff field per snapshot. Off because the ML path computes `dp − sp` at load time and never reads them; on, it multiplies the file count by `nsnap+1` for plotting only. |
+
+Trainer (`machine_learning/cfd_resnet.py`):
+
+| flag | default | what it does |
+|---|---|---|
+| `--snapshots none\|train\|both` | `none` | Where partially converged SP fields are allowed. `train` augments training and validates on **converged pairs only** — the only setting whose score is comparable with `ml_run_log.xlsx`. `both` also validates on snapshots, which measures an easier task. Default `none` so a sweep gaining snapshots cannot silently move the baseline. |
+| `--no-convergence-feature` | on with `--snapshots` | Stop feeding the recorded convergence error as a conditioning input. On by default because a snapshot and a converged field are otherwise indistinguishable inputs with targets orders of magnitude apart. Adds 2 planes, so `in_ch` goes 8 → 10 at the default flags. |
+
+**`pairs_from_index()` excludes snapshots unless asked** (`include_snapshots=True`), and
+that default is load-bearing rather than cautious. Every consumer in the repo filters on
+`both_converged`, which a snapshot row *also* satisfies — its run did converge, the field
+was just written on the way there. Returning them by default would have added samples to
+`poisson_check.py`, `amp_bound.py`, `dp_quality.py`, the SVC and every other diagnostic,
+changing published numbers with no edit to any of those files.
