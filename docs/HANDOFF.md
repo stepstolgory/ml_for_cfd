@@ -349,9 +349,26 @@ value `dataset_spdpconv` has for that run, against `2.856E-06` at 360k in `datas
 > `dataset.py qc` reports this now. It could not before: a short ladder has neither field
 > nor index entry, so nothing was inconsistent and it passed as "0 problems".
 
-The remaining reason to re-run a sweep is the ladder anchoring, not the data — this
-dataset is usable as it stands for the physics-loss re-test, the snapshot augmentation and
-the true `r_sp` channel.
+**The ladder was rewritten on 2026-07-31 and the sweep needs re-running to use it** —
+`-nsnap 8 -snapratio 1.4`, a ring buffer of the most converged states, which gives every
+run exactly 8 and puts 2 of them in the deployment regime against 0 of 4 before. See
+"Convergence snapshots". `dataset_snap4ws` remains usable as it stands if you would rather
+start training now; the difference is the augmentation's quality, not its validity.
+
+```bash
+cd /work/e609/e609/smikoyan && sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_snap8 scripts/submit_archer2.slurm
+```
+
+**Sync `F-MPI` first** — the ring buffer is a solver change, and a stale copy would produce
+the old unequal ladder while looking entirely normal. Confirm in the first minute:
+
+```bash
+grep -m2 -E 'SNAPSHOTS:|windowsize=' /work/e609/e609/smikoyan/cfd_dataset_<JOBID>.out
+```
+
+Want `SNAPSHOTS: keeping the last 8, one per fall of 1.4x` — the *wording* is the check.
+The v1 line read `SNAPSHOTS: N thresholds from … down to …`, so seeing that means the
+solver on ARCHER2 is stale. At the end every run should report `wrote 8 of 8`; ~4.5 GB.
 
 **To rebuild it, or to run the next sweep**, the acceptance test is the part worth
 keeping. Check within the first minutes:
@@ -670,37 +687,57 @@ One DP field, many SP inputs. There is no error-matching between precisions to d
 reason to snapshot DP at all. `Pair.load()` needs no special case.
 
 **But they are not the same problem.** The identity `∇²c = (ζ_dp − ζ_sp) − r_sp` holds at
-any convergence level, so what matters is which term dominates.
-`diagnostics/nsnap_choice.sh` runs one 32²/Re=2 configuration at `-nsnap` 4, 9 and 16
-against a single DP reference:
+any convergence level, so what matters is which term dominates. The converged pair — the
+case actually deployed — sits at `‖Δζ‖/‖r_sp‖` = **0.18**, residual-dominated, so
+`c ≈ ∇⁻²(−r_sp)`. Snapshots land higher, where the two terms are comparable.
 
-| | converged (deployment) | snapshots |
+### The ladder was rewritten 2026-07-31 — it is a ring buffer now, not a threshold ladder
+
+**The first design produced unequal counts**, and the cause is worth keeping because it is
+a naming trap rather than an arithmetic slip. `tolerance` means two different things:
+
+| mode | stopping test | so `tolerance` is |
 |---|---|---|
-| `‖Δζ‖ / ‖r_sp‖` | **0.18** — residual-dominated, `c ≈ ∇⁻²(−r_sp)` | **0.4 – 2.6** — the two terms are comparable |
+| point | `error < tolerance` | an **error level** |
+| window | `\|avg_k − avg_{k−1}\| < tolerance` | a **plateau width** |
 
-Counting how many snapshots land within 3× the converged ratio:
+The v1 ladder ran from the first error down to `tolerance`, using it as an error level. SP
+runs in **window** mode, where `error` never has to reach `tolerance` at all — at 1024² it
+plateaus around 1e-5 while the window averages stop moving at 1e-8. So the bottom of the
+ladder sat in error territory the run never visits. On `dataset_snap4ws` every run at
+≤128² got all 4 rungs and **45 of 51 at ≥256² got 3**, always losing the last — the most
+converged, the only one near the deployment regime. The small grids got their rungs by
+luck, not design.
 
-| `-nsnap` | in the deployment regime | last rung's ratio |
-|---|---|---|
-| 4 | **0 of 4** | 1.20 |
-| 9 | **1 of 9** | 0.32 |
-| 16 | **1 of 15** | 0.43 |
+**v2 removes the endpoint entirely.** A snapshot is taken each time the error falls by
+`-snapratio` since the last, into a ring of `-nsnap` slots, written when the run ends. So
+the kept snapshots are always the *N most converged*, every run gets exactly N, and — a
+property v1 never had — **the spacing is identical across runs and grids**: snapshot *k*
+always sits at `snapratio^(N−k)` times that run's own final error.
 
-**Quadrupling the count buys one extra near-converged sample.** An earlier version of this
-file recorded that "only the last snapshot or two are deployment-like" and used it to argue
-*for* a short ladder; that inference is backwards. The thresholds are spread uniformly in
-log space between the first iteration's error and `tol`, so the last rung sits at fraction
-N/(N+1) of the way down — 0.80 at N=4, 0.94 at N=16 — while the ratio only approaches its
-converged value in the last fraction of a decade, because `r_sp` bottoms out at the SP
-fixed-point residual while `‖Δζ‖` keeps falling. A shorter ladder puts its last rung
-*further* from convergence.
+`-snapratio` is now the lever that `-nsnap` used to be mistaken for.
+`diagnostics/nsnap_choice.sh` sweeps it at 32²/Re=2, counting snapshots within 3× the
+converged term balance:
 
-**So `NSNAP=4` is justified on storage (≈2.5 GB against ≈7 GB), not on regime coverage.**
-The real lever is the ladder's *spacing* rather than its length — anchoring the thresholds
-near `tol` would do what raising N cannot. **Deliberately not done**, on the user's
-instruction of 2026-07-30: it is a solver change, and whether the augmentation helps at all
-is the empirical question the conditioning input exists to answer. n = 1 run, one grid, one
-Re — re-run `nsnap_choice.sh` before leaning on the exact ratios.
+| `-snapratio` | crossings available | in the deployment regime | span retained |
+|---|---|---|---|
+| 1.2 | 77 | 4 of 8 | 0.60 dec |
+| **1.4** (default) | 43 | **2 of 8** | 1.09 dec |
+| 2.0 | 21 | 1 of 8 | 2.16 dec |
+| 3.0 | 13 | 0 of 8 | 3.36 dec |
+
+Against **0 of 4** under the v1 ladder at the same configuration. **1.4 is chosen from
+data, not taste**: the span a run actually traverses is 1.54 decades in the worst case
+(1024², Re = 0.75) and 3.97 median, so guaranteeing 8 needs `log10(ratio) ≤ 1.54/8 = 0.19`,
+i.e. ratio ≤ 1.56. 1.4 leaves 10 crossings where 8 are needed.
+
+**Why not go tighter for more deployment-regime samples.** At 1.2 snapshot 8's correction
+is within a whisker of the converged pair's, so the eight become near-duplicates of one
+sample — the same "N dumps is not N independent samples" problem the split guard exists
+for, wearing a different costume. At 1.4 snapshot 1 is ~50× the converged correction and
+snapshot 8 is 1.35×, which is a genuine range with a deployment-like near end.
+
+n = 1 run, one grid, one Re. Re-run `nsnap_choice.sh` before leaning on the exact ratios.
 
 **Two consequences for the design, both implemented.** The recorded convergence error is fed
 to the model as a conditioning input, because the model has to be told which regime a sample
@@ -719,9 +756,9 @@ calls `check_split_grouping()` rather than trusting either, because a leak here 
 score for free and nothing in the log would look wrong.
 
 Verified by `diagnostics/tests/test_snapshots.py` (30 checks including two deliberate
-failure injections) and against real solver output: a 32² run with `-nsnap 4` produces
-exactly 4 snapshots spanning `rms r_sp` from 7.2e-02 to 2.6e-06, indexes to 1 pair + 4
-snapshot rows, and passes `dataset.py qc` with 0 problems.
+failure injections) and against real solver output: a 32² run with `-nsnap 8 -snapratio
+1.4` writes exactly 8 of 8 from 43 crossings, spaced by 1.4× as designed
+(6.81e-07 → 5.53e-08), and `-snapratio 1.0` aborts rather than silently writing nothing.
 
 ---
 
@@ -1070,16 +1107,21 @@ Solver (`F-MPI` only, same F-SER caveat as above):
 
 | flag | default | what it does |
 |---|---|---|
-| `-nsnap N` | 0 | Write the field at N points on the way to convergence: `psi_<run>_sNN.dat`, `zet_<run>_sNN.dat`, and one line per snapshot in `snapshots_<run>.txt` recording the iteration and the error. Refuses to run without `-tol`, since the thresholds are spaced between the first iteration's error and the tolerance. |
+| `-nsnap N` | 0 | Keep the **last N** states on the way to convergence, written at the end as `psi_<run>_sNN.dat` / `zet_<run>_sNN.dat` with one line each in `snapshots_<run>.txt` recording the iteration and error. `s01` is the oldest retained, `s<N>` the closest to converged. Refuses to run without `-tol`. |
+| `-snapratio R` | 1.4 | *Added 2026-07-31.* The factor the error must **fall by** between snapshots. This, not `-nsnap`, controls where they land — see "Convergence snapshots". Aborts if ≤ 1, which would silently never trigger. |
 
 The converged `zet_<run>.dat` is now dumped unconditionally for rotational runs. That is
 what makes `r_sp = ∇²ψ_sp − ζ_sp` formable for **all 17 Reynolds values** rather than
 only the 6 irrotational ones — the gate on the whole Poisson thread and on the physics
 loss re-test.
 
-`scripts/submit_archer2.slurm` sets `NSNAP=4`, **reduced precision only**. A partially
-converged DP field is not a target anything wants to predict, and every SP snapshot pairs
-with the run's one converged DP field anyway.
+`scripts/submit_archer2.slurm` sets `NSNAP=8 SNAPRATIO=1.4`, **reduced precision only**. A
+partially converged DP field is not a target anything wants to predict, and every SP
+snapshot pairs with the run's one converged DP field anyway.
+
+Both are broadcast to every rank. `writerawfieldfiles` is collective, so ranks disagreeing
+on either would buffer different numbers of snapshots and enter the flush loop a different
+number of times — a hang, not a wrong answer.
 
 Dataset builder (`scripts/dataset.py`):
 

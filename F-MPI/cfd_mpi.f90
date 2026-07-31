@@ -121,26 +121,59 @@ program cfd
 
     logical :: irrotational = .true., checkerr = .false., converged = .false.
 
-    !  Convergence snapshots (-nsnap), added 2026-07-30.
+    !  Convergence snapshots (-nsnap), added 2026-07-30, REWRITTEN 2026-07-31.
     !
     !  Dumps the field at nsnap points on its way to convergence, so the ML side gets
     !  samples of the correction operator at a range of residual magnitudes instead of
     !  only the converged one. The solver is deterministic, so these are exact and
     !  reproducible, not noisy replicas.
     !
-    !  Spaced by ERROR, not by a fraction of the iteration count. The run stops when it
-    !  converges, so the total iteration count is not known while the loop is running and
-    !  a fraction of it cannot be computed online; a fraction of numiter (the cap) would
-    !  put every snapshot after convergence. The thresholds are therefore built once, at
-    !  the first iteration, log-spaced from the initial error down to the tolerance, and a
-    !  snapshot is taken the first time the error drops below each one.
+    !  ---- Why the first design produced unequal counts, and what replaced it ----
     !
-    !  Requires -tol > 0 (checkerr): with no error to threshold on there is nothing to
+    !  v1 built a fixed ladder of nsnap thresholds, log-spaced from the error at the
+    !  first check down to `tolerance`, and snapshotted the first time `error` crossed
+    !  each. That silently produced FEWER than nsnap snapshots on the larger grids: on
+    !  dataset_snap4ws every run at <= 128^2 got all 4 while 45 of 51 at >= 256^2 got 3.
+    !
+    !  The cause is that `tolerance` means two different things in the two convergence
+    !  modes, and the ladder used it as though it meant one:
+    !      point mode   stop when  error < tolerance             -- an ERROR LEVEL
+    !      window mode  stop when  |avg_k - avg_{k-1}| < tolerance -- a PLATEAU WIDTH
+    !  Single precision uses window mode, so `error` never has to reach `tolerance` at
+    !  all; at 1024^2 it plateaus around 1e-5 while the window averages stop moving at
+    !  1e-8. The bottom of the ladder was therefore in error territory the run never
+    !  visits. Small grids got all their rungs by luck -- their error happens to fall
+    !  that far anyway -- not by design.
+    !
+    !  v2 removes the endpoint entirely. A snapshot is taken every time the error has
+    !  fallen by a factor of `snapratio` since the last one, into a RING BUFFER of nsnap
+    !  slots, and the buffer is written out when the run ends. So:
+    !
+    !    * the retained snapshots are always the nsnap most converged ones, which is the
+    !      deployment-relevant end -- see docs/HANDOFF.md, "Convergence snapshots";
+    !    * every run gets exactly nsnap, provided it falls by snapratio^nsnap overall;
+    !    * spacing is identical across runs and grids, so snapshot k always sits at
+    !      snapratio^k times that run's final error. Under v1 each grid had its own
+    !      ladder and the samples were not comparable across runs.
+    !
+    !  snapratio = 1.4 is measured, not guessed. Across dataset_snap4ws the span each run
+    !  actually traverses (first check -> final error) is 1.54 decades in the worst case
+    !  (1024^2, Re = 0.75) and 3.97 median. Guaranteeing 8 snapshots there needs
+    !  log10(ratio) <= 1.54/8 = 0.19, i.e. ratio <= 1.56; 1.4 gives 10 available where 8
+    !  are needed, a 25% margin, with the retained 8 spanning 1.17 decades.
+    !
+    !  Still requires -tol > 0 (checkerr): with no error computed there is nothing to
     !  space the snapshots along.
     integer :: nsnap = 0               ! -nsnap; 0 disables
-    integer :: isnap = 1               ! next threshold to cross
+    integer :: snapcount = 0           ! how many crossings have been taken
+    integer :: snapslot = 0
+    real(np) :: snapratio = 1.4_np     ! -snapratio; take one each time error falls by this
+    real(np) :: nextsnap = 0.0_np      ! error level that triggers the next one
     logical :: snapready = .false.
-    real(np), allocatable :: snapthresh(:)
+    real(wp), allocatable :: snapbufpsi(:,:,:), snapbufzet(:,:,:)
+    integer,  allocatable :: snapiter(:)
+    real(np), allocatable :: snaperr(:)
+    integer :: nkeep, kfirst, kslot
     character(len=32) :: snaptag
 
     !  Some auxiliary parameters and variables
@@ -171,7 +204,7 @@ program cfd
 
     if (command_argument_count() .lt. 2) then
         write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-v infill speed] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-convmode point|window] [-windowsize N] [-nsnap N] [-outdir output directory]'
+        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-convmode point|window] [-windowsize N] [-nsnap N] [-snapratio R] [-outdir output directory]'
         stop
     end if
 
@@ -270,6 +303,12 @@ program cfd
                         read(tmparg, *) nsnap
                         i = i + 1
                     end if
+                case ("-snapratio")
+                    if (i .lt. nargs) then
+                        call get_command_argument(i+1, tmparg)
+                        read(tmparg, *) snapratio
+                        i = i + 1
+                    end if
                 case ("-outdir")
                     if (i .lt. nargs) then
                         call get_command_argument(i+1, outdir)
@@ -289,6 +328,15 @@ program cfd
         if (nsnap .gt. 0 .and. .not. checkerr) then
             write(*,*) 'ERROR: -nsnap requires -tol > 0 (snapshots are spaced by ', &
                     'convergence error, so there must be an error to threshold on)'
+            call mpi_abort(comm, 1, ierr)
+        end if
+
+        !  A ratio of 1 or less never triggers, so every run would silently produce
+        !  nothing but the converged field -- the same class of quiet failure the
+        !  guard above exists to prevent.
+        if (nsnap .gt. 0 .and. snapratio .le. 1.0_np) then
+            write(*,*) 'ERROR: -snapratio must be > 1 (got ', snapratio, &
+                    '); it is the factor the error must FALL BY between snapshots'
             call mpi_abort(comm, 1, ierr)
         end if
 
@@ -368,6 +416,11 @@ program cfd
     ! each slab in turn), so a rank that thought snapshots were off would never post its
     ! send and the whole job would hang.
     call mpi_bcast(nsnap,  1, MPI_INTEGER, 0, comm, ierr)
+    ! And on snapratio, for the same reason one step removed: it decides which
+    ! iterations get buffered, so ranks disagreeing on it would keep different numbers
+    ! of snapshots and enter the flush loop a different number of times. `error` is
+    ! allreduced, so with a shared ratio every rank triggers on the same iteration.
+    call mpi_bcast(snapratio, 1, MPI_NP, 0, comm, ierr)
 
     ! Allocated after the broadcast so every rank sizes its buffer identically.
     ! Only window mode reads it, but allocating unconditionally keeps the array
@@ -599,54 +652,53 @@ program cfd
 
         if (nsnap .gt. 0 .and. checkerr) then
 
-            !  Build the threshold ladder once, from the error actually observed at the
-            !  first iteration down to the tolerance the run will stop at.  Log-spaced,
-            !  so the snapshots are evenly spread in orders of magnitude of residual
-            !  rather than bunched where the solver happens to spend its iterations.
+            !  Allocate the ring on the first checked iteration and arm the first
+            !  trigger one `snapratio` step below the error observed there.  Buffers
+            !  rather than files: which snapshots are worth keeping is not knowable
+            !  until the run ends, so the write is deferred.  Cost is nsnap slabs per
+            !  rank -- 8 x 1026 x 4 doubles x 2 fields = 0.5 MB per rank at 1024^2 on
+            !  512 ranks -- against writing and then deleting most of them.
 
             if (.not. snapready) then
-                allocate(snapthresh(nsnap))
-                do i = 1, nsnap
-                    snapthresh(i) = exp(log(error) + (log(tolerance) - log(error)) &
-                            * real(i, np) / real(nsnap + 1, np))
-                end do
+                allocate(snapbufpsi(0:m+1, 0:ln+1, nsnap))
+                if (.not. irrotational) allocate(snapbufzet(0:m+1, 0:ln+1, nsnap))
+                allocate(snapiter(nsnap), snaperr(nsnap))
+                nextsnap  = error / snapratio
                 snapready = .true.
                 if (rank == 0) then
-                    write(*,*) 'SNAPSHOTS: ', nsnap, ' thresholds from ', &
-                            snapthresh(1), ' down to ', snapthresh(nsnap)
+                    write(*,*) 'SNAPSHOTS: keeping the last ', nsnap, &
+                            ', one per fall of ', snapratio, 'x, from error ', error
                 end if
             end if
 
-            !  A single iteration can cross several thresholds at once early on, when
-            !  the error is falling fast, so this is a loop rather than an if.
+            !  One slot per fall of snapratio.  A single iteration can fall by more
+            !  than that early on, so advance the trigger from the CURRENT error
+            !  rather than dividing the old trigger -- otherwise a fast early drop
+            !  would bank several slots at effectively the same state and waste the
+            !  ring on iterations 1-3.
+            !
+            !  NOTE `error` comes from an allreduce, so its last couple of digits
+            !  depend on the rank count through summation order.  Verified at 32^2 on
+            !  2 vs 4 ranks: the trigger iterations and the snapshot fields are
+            !  BIT-IDENTICAL (max |diff| = 0), and only the recorded error differs,
+            !  in the 8th significant figure.  A trigger sitting within ~1e-13
+            !  relative of the threshold could in principle fire one iteration apart
+            !  on different rank counts; that is the same non-determinism the
+            !  convergence test itself already has, and one Jacobi iteration apart is
+            !  not a materially different sample.
 
-            do while (isnap .le. nsnap)
+            if (error .lt. nextsnap .and. error .gt. 0.0_np) then
 
-                if (error .ge. snapthresh(isnap)) exit
+                snapslot = mod(snapcount, nsnap) + 1
+                snapbufpsi(:, :, snapslot) = psi
+                if (.not. irrotational) snapbufzet(:, :, snapslot) = zet
+                snapiter(snapslot) = iter
+                snaperr(snapslot)  = error
 
-                write(snaptag, '(a,i2.2)') '_s', isnap
+                snapcount = snapcount + 1
+                nextsnap  = error / snapratio
 
-                call writerawfieldfiles(psi, m, ln, nrun, outdir, comm, 'psi', &
-                        trim(snaptag))
-
-                if (.not. irrotational) then
-                    call writerawfieldfiles(zet, m, ln, nrun, outdir, comm, 'zet', &
-                            trim(snaptag))
-                end if
-
-                !  Record which iteration and which error each snapshot was taken at.
-                !  Without this the snapshots are unusable: the ML side has to know how
-                !  converged each input was, and it cannot recover that from the field.
-
-                if (rank == 0) then
-                    call writesnapindex(nrun, isnap, iter, real(error, np), outdir)
-                    write(*,*) 'snapshot ', isnap, ' at iteration ', iter, &
-                            ', error = ', error
-                end if
-
-                isnap = isnap + 1
-
-            end do
+            end if
 
         end if
 
@@ -709,6 +761,66 @@ program cfd
     if (.not. irrotational) then
         call writerawfieldfiles(zet, m, ln, nrun, outdir, comm, 'zet', '')
     end if
+
+    !  Flush the convergence-snapshot ring.
+    !
+    !  Deferred to here on purpose: the buffer holds the nsnap MOST CONVERGED states,
+    !  and which those are is not known until the run stops.  Numbering is chronological
+    !  (s01 = oldest retained, s<nsnap> = closest to converged) so the index reads the
+    !  same way it did under the v1 ladder and nothing downstream changes.
+    !
+    !  If the run fell by less than snapratio^nsnap overall it produced fewer than nsnap
+    !  crossings; write what there is and say so, rather than emitting empty slots.
+    !  scripts/dataset.py qc reports short ladders.
+
+    if (nsnap .gt. 0 .and. snapready) then
+
+        nkeep = min(snapcount, nsnap)
+
+        !  The ring is only wrapped once snapcount exceeds nsnap.  Walk it oldest-first
+        !  from the slot after the newest, or from slot 1 if it never wrapped.
+        if (snapcount .gt. nsnap) then
+            kfirst = mod(snapcount, nsnap)
+        else
+            kfirst = 0
+        end if
+
+        do i = 1, nkeep
+
+            kslot = mod(kfirst + i - 1, nsnap) + 1
+            write(snaptag, '(a,i2.2)') '_s', i
+
+            call writerawfieldfiles(snapbufpsi(:, :, kslot), m, ln, nrun, outdir, &
+                    comm, 'psi', trim(snaptag))
+
+            if (.not. irrotational) then
+                call writerawfieldfiles(snapbufzet(:, :, kslot), m, ln, nrun, outdir, &
+                        comm, 'zet', trim(snaptag))
+            end if
+
+            !  Record which iteration and which error each snapshot was taken at.
+            !  Without this the snapshots are unusable: the ML side has to know how
+            !  converged each input was, and it cannot recover that from the field.
+
+            if (rank == 0) then
+                call writesnapindex(nrun, i, snapiter(kslot), snaperr(kslot), outdir)
+            end if
+
+        end do
+
+        if (rank == 0) then
+            write(*,*) 'SNAPSHOTS: wrote ', nkeep, ' of ', nsnap, ' (', snapcount, &
+                    ' crossings seen), errors ', snaperr(mod(kfirst, nsnap) + 1), &
+                    ' down to ', snaperr(mod(kfirst + nkeep - 1, nsnap) + 1)
+            if (nkeep .lt. nsnap) then
+                write(*,*) 'SNAPSHOTS: WARNING only ', nkeep, ' of ', nsnap, &
+                        ' -- the run did not fall by snapratio^nsnap overall.', &
+                        ' Lower -snapratio or -nsnap for this configuration.'
+            end if
+        end if
+
+    end if
+
     !  Output gnuplot file
 
     if (rank == 0) then

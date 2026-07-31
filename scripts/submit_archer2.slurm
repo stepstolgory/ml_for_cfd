@@ -159,49 +159,45 @@ TOLS="1e-11 1e-8"
 # Pinning it here makes the new sweep comparable to the old one.
 V_INFILL=1.0
 
-# Convergence snapshots per REDUCED-precision run (-nsnap; 0 disables).
+# Convergence snapshots per REDUCED-precision run (-nsnap; 0 disables) and the
+# factor the error must fall by between them (-snapratio).
 #
-# 4, chosen on COST. The dataset goes from 641 MB to roughly 2.5 GB rather than
-# the ~7 GB a 9-snapshot ladder would cost, and _cache/ scales with it.
+# The solver keeps the LAST nsnap crossings in a ring buffer and writes them when
+# the run ends, so these are the most converged states the run reached. See the
+# long comment at the head of F-MPI/cfd_mpi.f90 for why the original fixed ladder
+# produced unequal counts (`tolerance` means an error level in point mode and a
+# plateau width in window mode; SP uses window mode, so the bottom of the ladder
+# was in territory the run never visits -- 45 of 51 runs at >= 256^2 got 3 of 4).
 #
-# Do NOT reach for a bigger number expecting more deployment-like samples. That
-# was the original argument for 4 over 9 and it is backwards.
-# diagnostics/nsnap_choice.sh runs the same 32^2 Re=2 configuration at 4, 9 and 16
-# and measures the term balance in lap(c) = (zet_dp - zet_sp) - r_sp. The
-# converged pair -- the case actually deployed -- sits at ||dzet||/||r_sp|| = 0.18,
-# residual-dominated, which is the regime the Poisson thread is about. Snapshots
-# land at 0.4-2.6, where the two terms are comparable. Counting how many fall
-# within 3x the converged ratio:
+# SNAPRATIO=1.4 is measured, not guessed. Across dataset_snap4ws the span each run
+# actually traverses is 1.54 decades in the worst case (1024^2, Re = 0.75) and 3.97
+# median, so guaranteeing 8 snapshots needs log10(ratio) <= 1.54/8 = 0.19, i.e.
+# ratio <= 1.56. 1.4 leaves a 25% margin (10 crossings available where 8 are
+# needed) and the retained 8 span 1.17 decades.
 #
-#     -nsnap  4   ->  0 of 4     (last rung at ratio 1.20)
-#     -nsnap  9   ->  1 of 9     (snapshot 9 at 0.32)
-#     -nsnap 16   ->  1 of 15    (snapshot 15 at 0.43)
+# NSNAP=8 doubles the augmentation for ~4.5 GB rather than ~2.5 GB. Unlike under
+# the old ladder, raising it now buys deployment-relevant samples rather than
+# early-iteration ones: measured at 32^2/Re=2 with diagnostics/nsnap_choice.sh,
+# snapshots within 3x the converged term balance in lap(c) = (zet_dp - zet_sp) - r_sp
+# went from 0 of 4 (old ladder) to 2 of 8 (ring, ratio 1.4).
 #
-# Quadrupling the count buys ONE extra near-converged sample. The thresholds are
-# spread uniformly in log space between the first iteration's error and `tol`, so
-# the last rung sits at fraction N/(N+1) of the way down -- 0.80 at N=4, 0.94 at
-# N=16 -- while the ratio only approaches its converged value in the last fraction
-# of a decade, because r_sp bottoms out at the SP fixed-point residual while
-# ||dzet|| keeps falling. The lever is the SPACING, not the count: anchoring the
-# ladder near `tol` would do what raising N cannot. Not done, and deliberately so
-# -- it is a solver change and the augmentation's value is an empirical question
-# the conditioning input exists to answer.
+# One property worth knowing: spacing is now identical across runs and grids, so
+# snapshot k always sits at 1.4^(nsnap-k) times that run's FINAL error. Under the
+# old ladder each grid had its own thresholds and samples were not comparable
+# across runs.
 #
-# So treat these as samples of a RELATED operator at larger amplitude, not as
-# extra deployment cases. That is why the recorded error is fed to the model as a
-# conditioning input (cfd_resnet.derive_params) and why validation stays
-# converged-only (create_cfd_dataset.apply_snapshot_policy).
+# These are still samples of a RELATED operator, not extra deployment cases --
+# which is why the recorded error is a conditioning input
+# (cfd_resnet.derive_params) and validation stays converged-only
+# (create_cfd_dataset.apply_snapshot_policy).
 #
-# n = 1 run, one grid, one Reynolds number. Re-run nsnap_choice.sh before leaning
-# on the exact ratios.
-#
-# DP gets none. The thresholds are set from the error actually observed at the
-# first iteration, so the ladder follows the run rather than the iteration cap.
+# DP gets none.
 #
 # NOTE the interaction with RESUME: the skip test below is on psi_<nrun>.dat, the
 # converged field, so raising NSNAP from 0 in an OUTROOT that already has SP
 # results produces NO snapshots for those runs. Snapshots need a fresh sweep.
-NSNAP=4
+NSNAP=8
+SNAPRATIO=1.4
 
 # Window width for -convmode window, at scale 1. Scaled as N^2 per run below.
 #
@@ -328,6 +324,7 @@ export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run her
   echo "windowsize  : $WINDOWSIZE_BASE at scale<=16, x(scale/16)^2 above  # passed with -windowsize"
   echo "v_infill    : $V_INFILL           # passed with -v, not the solver default"
   echo "nsnap       : $NSNAP              # reduced precision only; 0 = no snapshots"
+  echo "snapratio   : $SNAPRATIO            # error falls by this between snapshots"
   echo "compiler    : $COMPILER (ftn wrapper)"
   echo "git_commit  : $GIT_COMMIT"
   echo "git_dirty   : $GIT_DIRTY"
@@ -389,7 +386,7 @@ for pi in "${!PREC_ARR[@]}"; do
       # converged DP field would be a target nothing wants to predict.
       snap_args=()
       if [[ "$prec" != "double" && "$NSNAP" -gt 0 ]]; then
-        snap_args=(-nsnap "$NSNAP")
+        snap_args=(-nsnap "$NSNAP" -snapratio "$SNAPRATIO")
       fi
 
       # Window width, proportional to N^2 above 512^2 and floored below it. See
