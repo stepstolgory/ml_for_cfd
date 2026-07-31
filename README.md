@@ -282,10 +282,16 @@ python collect_runs.py
 helps, at or above 1.0 it is making the field worse. `relL2` is computed on the
 normalised shape and cannot express this.
 
-**Not every sweep is trustworthy.** Three of the four datasets generated so far have
-a convergence defect that invalidates the absolute numbers of anything trained on
-them — the Datasets sheet of `docs/ml_run_log.xlsx` records which, and why. Train on
-`dataset_spdpconv`.
+**Not every sweep is trustworthy.** Five of the seven datasets generated so far have a
+defect that invalidates the absolute numbers of anything trained on them — three a
+convergence bug, two a snapshot-dump bug. The Datasets sheet of `docs/ml_run_log.xlsx`
+records which and why, and `docs/HANDOFF.md`, "Dataset lineage", is the short version.
+**Train on `dataset_spdpconv`**, or on **`dataset_snap8`** if you need the vorticity dump
+or the convergence snapshots — its converged half is bit-identical to `dataset_spdpconv`,
+so the two are comparable by construction.
+
+Check any new sweep with `machine_learning/diagnostics/sweep_acceptance.py` before
+training on it. Both of the snapshot-dump defects above would have been caught on the day.
 
 `docs/HANDOFF.md` is the working document: current state and what to do next, and
 nothing else — once work is finished its narrative moves to `docs/HISTORY.md`, so

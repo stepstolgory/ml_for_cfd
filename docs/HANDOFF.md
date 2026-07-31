@@ -145,54 +145,35 @@ ever removing it by hand.
 
 ---
 
-## Where things stand — 2026-07-30
+## Where things stand — 2026-07-31
 
 **Train on `dataset_spdpconv`. Use width 128. Level 1 is met, at 0.62.**
 
 | | |
 |---|---|
-| **Dataset** | `dataset_spdpconv` for anything comparable to past runs. **`dataset_snap4ws` is built, indexed and usable** — same 102 pairs plus 363 snapshot rows and ζ at every Re. `dataset_snap4` is dead (windowsize bug). |
+| **Dataset** | `dataset_spdpconv` for anything comparable to past runs. **`dataset_snap8` is built, indexed and checked** — same 102 pairs plus **816 snapshot rows** (102 × 8, every run its full ladder) and ζ at every Re. Its converged SP half is *bit-identical* to `dataset_spdpconv`, so it is a superset rather than a different sweep. `dataset_snap4ws` (v1 ladder, 363 rows) and `dataset_snap4` (windowsize bug) are both superseded. |
 | **Level 1** | **MET.** Leave-one-Re-out at width 128 (job 14562431): plateau **0.6240**, 95 % CI **[0.504, 0.744]**, and **0 of 15 folds above 1.0** — every Reynolds number improves. The width-64 run (14551869) gave 0.8307 and is superseded. |
 | **Capacity** | Width **128**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds. 128 → 256 is −0.0768, CI [−0.197, +0.043], **not separated** — the ladder ends at 128. |
 | **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 is resolvable.** Paired, the floor is **σ = 0.019** — measured directly by re-running one configuration twice (14567818 vs 14562431), so it is GPU non-determinism alone. Pair everything that shares folds. |
-| **Solver** | `-nsnap` and the ζ dump are in `F-MPI`, tested, and `dataset_snap4ws` is a clean sweep with both. |
+| **Solver** | `-nsnap`, `-snapratio` and the ζ dump are in `F-MPI`, tested, and `dataset_snap8` is a clean sweep with all three. |
 | **Branch** | `zeta_field` carries the ζ/snapshot work; `machine_learning` is the fallback. |
 
-> ### `dataset_snap4` reproduced a bug that had already been fixed once — do not train on it
+> ### Two dead snapshot sweeps, and the one live rule that came out of them
 >
-> `scripts/submit_archer2.slurm` never passed `-windowsize`, so every grid ran at the
-> compile-time default of 10000. The stopping threshold grows as N², and at 1024² the
-> margin against the float32 floor is **0.56×** — the window test fires while the error
-> is still *decaying*. Result, in `dataset_snap4`:
+> `dataset_snap4` ran every grid at the compile-time `windowsize` of 10000 and reproduced
+> the five-early-stopper defect exactly. `dataset_snap4ws` fixed that but ran the v1
+> threshold ladder and wrote 3 of 4 snapshots on 45 of 51 runs at ≥256². **Neither is
+> trainable; both are superseded by `dataset_snap8`.** The full diagnosis of each is in
+> `docs/HISTORY.md`, "The two dead snapshot sweeps".
 >
-> ```
-> Re = 0.5, 1.0, 1.5, 2.5, 3.7   ->  250k-430k iterations
-> the other twelve                ->  660k-1220k
-> ```
->
-> **The same five Reynolds numbers and the same iteration range as the original
-> `dataset_dpconv` defect.** Verified against `dataset_spdpconv`, where the twelve good
-> runs agree to four significant figures (run 114 reads `0.3390E-04` in both) and only
-> those five differ. `-windowsize` was made a runtime flag in `d075c0b` and wired into
-> `submit_archer2_sp32.slurm` to repair them — but never into the main sweep script.
->
-> Note a lower reported error does **not** mean a better field: run 126 stops at 360k
-> with `2.856E-06` against `1.213E-04` at 1.28M in `dataset_spdpconv`. The recorded error
-> is a step norm that wanders, and the early stop catches a dip. The control run settled
-> which is right: `‖new − control‖/‖control‖ = 8.63e-6` against `8.17e-2`.
->
-> **Fixed 2026-07-30** — the sweep now computes `windowsize` per run (10000 through 512²,
-> 40000 at 1024², 160000 at 2048²) and `run_conditions.txt` records the value used rather
-> than a hardcoded literal. **Re-run the sweep into a fresh `OUTROOT`**; `RESUME=1` will
-> not backfill, since the skip test is on the converged `psi_<nrun>.dat`.
->
-> Re-running beats repair-and-merge here: one script change against three,
-> one provenance record against two, and `merge_sp_repair.py` copies only
-> `psi_<run>.dat` — it would pair a repaired ψ with the old ζ and snapshots, silently.
-> ~3 h on the standard queue, which does not contend with the GPU QoS.
->
-> This also blocks the Poisson question: those five runs' `zet_<run>.dat` is dumped from
-> the same under-converged state, and ζ_sp is exactly what `r_sp = ∇²ψ_sp − ζ_sp` needs.
+> **The rule worth carrying forward: a lower reported error does not mean a better
+> field.** In `dataset_snap4`, run 126 stopped at 360k with `2.856E-06` against
+> `1.213E-04` at 1.28M in `dataset_spdpconv` — and the *later, higher-error* run was the
+> correct one. The recorded error is a step norm that wanders, and an early stop catches a
+> dip. A control run settled it: `‖new − control‖/‖control‖ = 8.63e-6` against `8.17e-2`.
+> This is why `diagnostics/sweep_acceptance.py --fields` compares fields and not just
+> metadata, and why the same caution now applies to reading `snap_error` (see
+> `diagnostics/README.md`, "`snap_error` orders a run's own ladder").
 
 Every job's numbers, and the reasoning that produced them, are in `docs/HISTORY.md`. This
 file carries only what is true now and what to do next.
@@ -212,6 +193,13 @@ for the trained ResNet — four orders of magnitude, in closed form, with no tra
 
 `CFD_DATASET=dataset_snap4 python poisson_check.py`, all 17 Reynolds values. Two results,
 and the second retracts a claim this file used to lead with.
+
+> **Re-derive this on `dataset_snap8` before quoting it in the write-up.** It was measured
+> on `dataset_snap4`, which is dead — five 1024² runs were under-converged, and the
+> measurement *found* them (see the detector note below) rather than being spoiled by
+> them, so the conclusion stands. But the clean sweep now exists and the re-run is one
+> command, so there is no reason to publish a number from a retired dataset:
+> `CFD_DATASET=dataset_snap8 ../../.venv/bin/python poisson_check.py`.
 
 **The physics is confirmed.** `ident` is **1e-5 to 1e-7** at every Re and every grid, so the
 identity holds for rotational runs too — which also validates the ζ dump, the sign
@@ -264,7 +252,10 @@ under "What to do next".
 | `dataset_5e6` | tol 5e-6. Coarse-grid residuals are genuine white rounding noise. Historical. |
 | `dataset_converged` | **DP never converged at ≥512²**; at 1024² it sits 3.7× further from truth than the SP→DP gap it defines. Absolute numbers from it are void. |
 | `dataset_dpconv` | DP fixed. **5 of 17 SP runs at 1024² stopped 3–5× early** on a window-mode plateau. |
-| **`dataset_spdpconv`** | **both fixed. This is the one.** |
+| **`dataset_spdpconv`** | **both fixed. The baseline** — every number in `ml_run_log.xlsx` is on it. No ζ, no snapshots. |
+| `dataset_snap4` | first snapshot sweep. Dead: reproduced the windowsize bug. |
+| `dataset_snap4ws` | windowsize fixed, but v1 ladder — 363 snapshots, 45 of 51 runs short at ≥256². Superseded. |
+| **`dataset_snap8`** | **v2 ring buffer. 102 pairs + 816 snapshots + ζ at every Re, and its converged SP half is bit-identical to `dataset_spdpconv`.** Use this for anything needing ζ or snapshots. |
 
 `dataset_spdpconv` was produced locally by `scripts/merge_sp_repair.py` from
 `dataset_dpconv` + `dataset_dpconv_sp32`. **Do not rsync 641 MB** — see "Building the
@@ -280,6 +271,7 @@ dataset on ARCHER2".
 | `machine_learning/diagnostics/README.md` | Every one-off analysis that produced a quoted number, with its dataset and whether it still stands. |
 | `diagnostics/cv_readout.py --job <id>` | Full reading of a CV sweep: selected vs plateau with CIs, γ, val/train, per-grid, fold correlations. |
 | `diagnostics/capacity_readout.py --job <id>` | Paired width comparison. Pairing is essential — unpaired, the noise floor hides everything. |
+| `diagnostics/sweep_acceptance.py` | Whether a *solver sweep* is sound: ladder length and spacing, the windowsize band, and the converged half against a trusted sweep. Run after `dataset.py index`, before training. |
 | `analyse_checkpoint.py <ckpt> --split both` | The shape-vs-amplitude oracle decomposition. This decides what to work on next; the per-epoch log cannot. |
 
 ---
@@ -293,7 +285,7 @@ Ordered by what the measurements support. Anything with an expected effect under
 
 | job | what | result |
 |---|---|---|
-| `14570115` | `-nsnap 4` sweep, windowsize fix | **`dataset_snap4ws`. PASS** — 0 runs in the early-stop band, qc clean, 102 pairs + 363 snapshots |
+| `14570115` | `-nsnap 4` sweep, windowsize fix | `dataset_snap4ws`. Windowsize fix held, but the v1 ladder wrote 363 of 408 snapshots — **superseded by `dataset_snap8`** (job 14578373), §1 |
 | `14567821` | width **256**, 5 folds | **Capacity has plateaued.** Paired against width 128: −0.0768, CI [−0.197, +0.043], 4/5. Not separated |
 | `14570159` | **`--laplacian`**, 15 folds, width 128 | **No effect.** Paired against 14562431: +0.0125, CI [−0.004, +0.030], 5/15 better |
 | `14567818` | width 128, 15 folds, **no** laplacian | A *third* stale-script casualty — but it turned into the most useful run of the four. See below |
@@ -321,102 +313,59 @@ allocation. Check within the first minute:
 grep -m2 -E '^\[cv\]|^\[config\]' machine_learning/logs/cfd-cv-gpu-<JOBID>.out
 ```
 
-### 1. DONE — `dataset_snap4ws` is built, indexed and usable
+### 1. DONE — `dataset_snap8` is built, indexed and checked (job 14578373)
 
-`102 matched pair(s), 204 run(s) checked, 0 problem(s) found`, plus **363 snapshot rows**.
-The windowsize fix held: SP at 1024² now runs 920k–1480k iterations with **nothing** in the
-250k–430k early-stop band, and run 126 (Re = 0.5) reads `0.1213E-03` at 1.28M — the exact
-value `dataset_spdpconv` has for that run, against `2.856E-06` at 360k in `dataset_snap4`.
+The v2 ring buffer sweep. Extracted, indexed and put through the acceptance checks on
+2026-07-31; **nothing here is left to do.**
 
-> **363 snapshots, not 408, and the shortfall is structural.** Every run at ≤128² took all
-> 4; **45 of 51 runs at ≥256² took 3**. The rung lost is always the *last* one — the most
-> converged, and the only one anywhere near the deployment regime.
->
-> The solver compares the **instantaneous** error against each threshold, but single
-> precision stops on the **rolling average**. So the run terminates with rungs uncrossed.
-> Confirmed 45 of 45, no exceptions: every short run's final instantaneous error is above
-> its estimated rung-4 threshold. At 1024² the run stops at 1.6e-05–1.9e-04 while rung 4
-> sits at ~3.1e-07 — **two decades below where the error ever reaches.**
->
-> This is the same root cause as the deferred spacing question and sharper evidence for
-> it: the ladder is anchored between the first iteration's error and `tol`, but at large
-> grids in window mode the run never gets within three decades of `tol`, so the bottom of
-> the ladder is in territory the run does not visit. **Anchoring the ladder to the
-> achievable floor rather than `tol` would recover the rung that matters most.** Still
-> deferred — it is a solver change, and see the `-nsnap` section for why the augmentation's
-> value is an empirical question first.
->
-> `dataset.py qc` reports this now. It could not before: a short ladder has neither field
-> nor index entry, so nothing was inconsistent and it passed as "0 problems".
-
-**The ladder was rewritten on 2026-07-31 and the sweep needs re-running to use it** —
-`-nsnap 8 -snapratio 1.4`, a ring buffer of the most converged states, which gives every
-run exactly 8 and puts 2 of them in the deployment regime against 0 of 4 before. See
-"Convergence snapshots". `dataset_snap4ws` remains usable as it stands if you would rather
-start training now; the difference is the augmentation's quality, not its validity.
-
-```bash
-cd /work/e609/e609/smikoyan && sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_snap8 scripts/submit_archer2.slurm
+```
+102 matched pair(s), 204 run(s) checked, 0 problem(s) found
+102 run(s) with snapshots, 816 indexed snapshot(s), 960 zet field(s)
+102 matched pair(s) + 816 snapshot row(s)  ->  dataset_index.csv
 ```
 
-**Sync `F-MPI` first** — the ring buffer is a solver change, and a stale copy produces the
-old unequal ladder while looking entirely normal.
+**816 = 102 × 8: every run got its full ladder**, against 363 with 45 of 51 short under
+v1. The 960 ζ fields decompose exactly as they should — 96 DP + 96 SP converged + 768 SP
+snapshots, rotational only, since Re = −1 has ζ ≡ 0 and nothing to dump.
 
-> **Do not check this from the job log early on — you cannot.** The sweep runs
-> `PRECISIONS="double single"`, so **all 102 double runs come first** and the
-> single-precision ones start at `nrun=103`, hours in. Every early line reads `nsnap=0`,
-> which is *correct*: DP deliberately gets no snapshots. A `grep -m2` therefore shows two
-> double runs and tells you nothing about the snapshot path.
->
-> Worse, the log cannot settle it even later, on its own: the solver's argument parser has
-> **no `case default`**, so an unrecognised flag is silently ignored. A stale binary would
-> take `-snapratio`, drop it, and run the v1 ladder without a word.
+`diagnostics/sweep_acceptance.py` passes every check:
 
-**Check the binary and the script instead, both available the moment the job starts.**
-The solver is rebuilt from the synced source inside the job, so this is what will actually
-run:
+| check | result |
+|---|---|
+| ladder length | 102 runs, all 8 of 8 |
+| spacing ≥ `-snapratio` | 714 gaps, min **1.400**, median 1.401; 0 below |
+| span retained | 10.6× median against the 1.4⁷ = 10.5× floor |
+| spacing uniform across grids | 1.418 / 1.405 / 1.402 / 1.400 / 1.400 / 1.400 — flat, which v1 was not (~30× per rung) |
+| snapshots precede the converged state | 0 violations in 102 runs |
+| windowsize band at 1024² | **empty**; 920k–1480k iterations |
 
-```bash
-strings /work/e609/e609/smikoyan/F-MPI/build/cfd_single.exe | grep -c 'keeping the last'
-```
-
-**1 means the ring buffer is in; 0 means the sync did not land.** The complementary test is
-`grep -c 'thresholds from'`, which should be **0** — that is the v1 banner. Checking for the
-*absence* of the old string as well as the presence of the new one is the point: a partial
-sync can leave both. Same test against the source if the build has not run yet:
+**The strongest check is the one against a sweep already trusted.** Converged SP metadata
+is *identical* to `dataset_spdpconv` on all 102 runs (iteration ratio min = median =
+max = 1.000), and the 1024² fields are **bit-identical** — relative ‖d‖ = 0.00e+00, 17 of
+17. `inputs.dat` differs only in walltime, so this is not self-comparison. **The solver
+reproduced the trusted sweep exactly and added the ladder and the ζ dump on top**, which
+is what makes `dataset_snap8` a superset of `dataset_spdpconv` rather than a fourth sweep
+whose numbers need re-establishing.
 
 ```bash
-grep -c 'keeping the last' /work/e609/e609/smikoyan/F-MPI/cfd_mpi.f90
+CFD_DATASET=dataset_snap8 ../../.venv/bin/python sweep_acceptance.py --reference dataset_spdpconv --fields
 ```
 
-And for the sweep script's own settings, which are written before any solver runs:
+Run it against `dataset_snap4ws` to see it fail the way it should: `45 run(s) not at 4`.
 
-```bash
-grep -E 'nsnap|snapratio|windowsize' /work/e609/e609/smikoyan/data/datasets/dataset_snap8/run_conditions.txt
-```
+> **One caveat on the data, and it is narrow.** `snap_error` orders a run's *own* ladder
+> (monotone, 0 of 102 violations) but not convergence across runs — the buffer triggers on
+> falls, so it samples dips, and at 1024² every run's last rung records ~16× below its own
+> converged pair with the two populations overlapping. This is **not** a defect:
+> `derive_params` takes the regime flag from the index (`is_conv`), not by thresholding
+> the error. It means only: do not read `snap_error` as a graded depth comparable across
+> runs. Full measurement in `diagnostics/README.md`.
 
-Want `nsnap : 8` and `snapratio : 1.4`. Then, once the run reaches `nrun=103`, the log
-confirms it end to end — `SNAPSHOTS: keeping the last 8, one per fall of 1.4x` at the
-start of each SP run and `wrote 8 of 8` at the end of it. ~4.5 GB total.
-
-> **Worth fixing when the solver is next touched:** that missing `case default` means every
-> flag in this project fails silently when misspelled or unsupported. Three GPU allocations
-> have already been lost to stale scripts whose only symptom was a *missing* log field.
-> An `ERROR: unrecognised argument` abort would convert the whole class from silent to loud.
-
-**To rebuild it, or to run any future sweep**, the acceptance test is the part worth
-keeping — see "Checking a sweep" under "Running things" for the full sequence and, more
-importantly, for what each check can and cannot tell you. In short: the *binary* is
-checkable immediately, the *log* only once the single-precision runs begin at `nrun=103`.
-
-At the end, no SP run at 1024² should sit in the 250k–430k band. Then locally:
-
-```bash
-cd ~/summer_internship/scripts && python dataset.py qc ../data/datasets/dataset_snap4ws/inputs.dat && python dataset.py index ../data/datasets/dataset_snap4ws/inputs.dat
-```
-
-The archive is `~/cfd_data/archives/dataset_snap4ws.tar` (3.2 GB, rooted at
-`data/datasets/`); extract with `--strip-components=1 -C ~/cfd_data`.
+Local copy is at `data/datasets/dataset_snap8` (5.4 GB); the archive is
+`~/cfd_data/archives/dataset_snap8.tar` (5.7 GB, rooted at `data/datasets/`), extract with
+`--strip-components=1 -C ~/cfd_data`. For a future sweep, see "Checking a sweep" under
+"Running things" — the binary is checkable the moment the job starts, the log only once
+the single-precision runs begin at `nrun=103`, and `sweep_acceptance.py` closes it out.
 
 ### 2. DONE — leave-one-out at width 128 is the headline figure (job 14562431)
 
@@ -468,7 +417,7 @@ Nor does the gain concentrate anywhere: per grid the diffs are +0.006 / +0.043 /
 `dataset_spdpconv` the plane is `∇²ψ_sp = ζ_sp + r_sp`, i.e. **vorticity-dominated**, and
 the vorticity field is already implicit in ψ_sp for a network with a 257-pixel receptive
 field. It was never the true residual except on the 6 irrotational pairs. The real test is
-the `r_sp = ∇²ψ_sp − ζ_sp` channel, now available at every Re on `dataset_snap4ws` — see
+the `r_sp = ∇²ψ_sp − ζ_sp` channel, now available at every Re on `dataset_snap8` — see
 §4. But calibrate expectations down: the Poisson measurement already showed that inverting
 `r_sp` is useless at inference, and this shows that handing the network a
 vorticity-dominated proxy for it changes nothing.
@@ -517,9 +466,9 @@ harsher penalty for getting its low modes wrong — not a free win.
 spatial autocorrelation and spectrum of `dzet` against `c`, on data you already have:
 
 ```bash
-cd /work/e609/e609/smikoyan/machine_learning/diagnostics && CFD_DATASET=dataset_snap4ws python -c "
+cd /work/e609/e609/smikoyan/machine_learning/diagnostics && CFD_DATASET=dataset_snap8 python -c "
 import _paths, numpy as np
-_paths.use_dataset('dataset_snap4ws')
+_paths.use_dataset('dataset_snap8')
 from data import pairs_from_index
 for p in sorted([q for q in pairs_from_index() if q.both_converged and q.re >= 0], key=lambda q: (q.grid_nx, q.re))[:40]:
     sp, dp, c = p.load(); zs, zd = p.load_zet(); d = zd - zs
@@ -564,7 +513,7 @@ Caveat worth stating: n = 5 folds, so this rules out a *large* gain, not a small
 15-fold run at 256 could resolve ~0.06, but it would cost ~11 h to chase a difference
 already known to be under 0.08, and §2b is a better use of the slot.
 
-### 4. Once the snapshot data is trained on — three experiments on `dataset_snap4ws`
+### 4. Once the snapshot data is trained on — three experiments on `dataset_snap8`
 
 All at width 128, all cross-validated, all paired against the leave-one-out result on the
 same folds.
@@ -655,7 +604,9 @@ checking.
 
 ## Questions that are settled — do not re-open these
 
-- **Does the correction help?** Yes. Level 1 met, plateau 0.8307, CI [0.712, 0.949].
+- **Does the correction help?** Yes. Level 1 met, plateau **0.6240**, CI **[0.504, 0.744]**,
+  0 of 15 folds above 1.0 (job 14562431, width 128). The 0.8307 / [0.712, 0.949] this line
+  used to carry is the width-**64** run and is superseded.
 - **What width?** **128.** 64 → 128 is paired −0.2053, CI [−0.264, −0.147], 15/15 folds.
   128 → 256 is −0.0768 and does **not** separate at n = 5, so the ladder ends at 128 —
   4× the parameters for a difference the sweep cannot resolve. "Do NOT add capacity",
@@ -664,7 +615,7 @@ checking.
 - **Does `--laplacian` help?** No. +0.0125, CI [−0.004, +0.030], 5/15 folds better, against
   a measured re-run noise of ±0.0192. The plane is `ζ_sp + r_sp`, i.e. vorticity-dominated,
   and vorticity is already implicit in ψ_sp at a 257-pixel receptive field. The true
-  `r_sp` channel on `dataset_snap4ws` is still untested and is a different experiment.
+  `r_sp` channel on `dataset_snap8` is still untested and is a different experiment.
 - **What is the paired noise floor?** **σ = 0.019.** Two runs of an identical
   configuration (14567818, 14562431) differ by +0.0014 ± 0.0192 — GPU non-determinism.
   Any paired effect smaller than this is not a result.
@@ -741,8 +692,18 @@ luck, not design.
 **v2 removes the endpoint entirely.** A snapshot is taken each time the error falls by
 `-snapratio` since the last, into a ring of `-nsnap` slots, written when the run ends. So
 the kept snapshots are always the *N most converged*, every run gets exactly N, and — a
-property v1 never had — **the spacing is identical across runs and grids**: snapshot *k*
-always sits at `snapratio^(N−k)` times that run's own final error.
+property v1 never had — **the spacing is identical across runs and grids**. Measured on
+`dataset_snap8`: 714 gaps, min **1.400**, median 1.401, and per-grid medians 1.418 /
+1.405 / 1.402 / 1.400 / 1.400 / 1.400 against v1's ~30× per rung.
+
+> **One half of that design statement did not survive measurement.** This file used to add
+> "snapshot *k* always sits at `snapratio^(N−k)` times that run's own final error". The
+> *ratios between snapshots* hold exactly, but the anchor does not: the ring latches the
+> last N **crossings**, and the recorded error wanders and is sampled at dips, so the last
+> rung lands at 0.06–0.78× the final error depending on grid, not at 1.0×. The ladder is
+> anchored to the run's last crossing, not to its final error. See
+> `diagnostics/README.md`, "`snap_error` orders a run's own ladder", for the per-grid
+> table — it changes nothing about the fields, only how the column reads.
 
 `-snapratio` is now the lever that `-nsnap` used to be mistaken for.
 `diagnostics/nsnap_choice.sh` sweeps it at 32²/Re=2, counting snapshots within 3× the
@@ -768,10 +729,14 @@ snapshot 8 is 1.35×, which is a genuine range with a deployment-like near end.
 
 n = 1 run, one grid, one Re. Re-run `nsnap_choice.sh` before leaning on the exact ratios.
 
-**Two consequences for the design, both implemented.** The recorded convergence error is fed
-to the model as a conditioning input, because the model has to be told which regime a sample
-is from and cannot recover it from the field (`cfd_resnet.derive_params`, +2 planes, `in_ch`
-8 → 10). And **validation is converged-only** (`create_cfd_dataset.apply_snapshot_policy`),
+**Two consequences for the design, both implemented.** The model is told which regime a
+sample is from, because it cannot recover that from the field. `cfd_resnet.derive_params`
+adds **two** planes for it (`in_ch` 8 → 10): `log10(snap_error)` *and* `is_conv =
+(snapshot == 0)` read from the index, with a guard refusing the error unless the flag comes
+with it. **The flag is what separates the regimes, not the error** — measurement on
+`dataset_snap8` shows the two error populations overlapping at 1024², so a threshold on the
+error would not have worked and the guard is load-bearing. And **validation is
+converged-only** (`create_cfd_dataset.apply_snapshot_policy`),
 so the reported score stays the deployment case and remains readable against
 `ml_run_log.xlsx`. If training with snapshots improves the converged-only score, the
 augmentation is real; if it only improves a snapshot-inclusive score, it has learned an
@@ -788,6 +753,11 @@ Verified by `diagnostics/tests/test_snapshots.py` (30 checks including two delib
 failure injections) and against real solver output: a 32² run with `-nsnap 8 -snapratio
 1.4` writes exactly 8 of 8 from 43 crossings, spaced by 1.4× as designed
 (6.81e-07 → 5.53e-08), and `-snapratio 1.0` aborts rather than silently writing nothing.
+
+**And now at sweep scale.** `dataset_snap8` is 102 runs × 8 of 8 across six grids and 17
+Reynolds numbers, with the spacing flat to three digits and 0 monotonicity violations —
+`diagnostics/sweep_acceptance.py`, §1. The design holds at every grid, not just the 32²
+one it was tuned on.
 
 ---
 
@@ -887,6 +857,7 @@ treat the log as end-to-end confirmation later rather than as the early alarm:
 | once at `nrun=103` | `grep -m2 'SNAPSHOTS:' <JOB>.out` | `keeping the last 8, one per fall of 1.4x` |
 | at the end | `grep -c 'wrote 8 of 8' <JOB>.out` | 102 |
 | after | `dataset.py qc <OUTROOT>/inputs.dat` | 0 problems, and no short-ladder note |
+| after indexing | `CFD_DATASET=<sweep> python diagnostics/sweep_acceptance.py --reference dataset_spdpconv --fields` | 0 failed. This is the one that would have caught both defects the project shipped; run it before anything trains on the sweep |
 
 **Test for the absence of the old string as well as the presence of the new one.** A
 partial sync can leave both, and only the pair of checks catches that. The build happens
@@ -901,7 +872,8 @@ grep -c 'keeping the last' /work/e609/e609/smikoyan/F-MPI/cfd_mpi.f90
 
 The windowsize acceptance test is separate and only readable at the end: no SP run at 1024²
 should sit at 250k–430k iterations. Re = 0.5, 1.0, 1.5, 2.5 and 3.7 were the five early
-stoppers; `dataset_snap4ws` put them at 920k–1480k alongside the other twelve.
+stoppers; `dataset_snap4ws` and `dataset_snap8` both put them at 920k–1480k alongside the
+other twelve. `sweep_acceptance.py` runs this check, so it no longer has to be done by eye.
 
 > **Worth fixing when the solver is next touched.** That missing `case default` means every
 > flag in this project fails silently when misspelled or unsupported, and stale scripts have
@@ -1098,7 +1070,7 @@ command above is written for Machine B.
 ## Reading order for a new session
 
 1. **"Where things stand" at the top of this file.** Train on `dataset_spdpconv`, use
-   width 128, Level 1 is met at plateau 0.8307. Then **"What to do next"** — the ordered
+   width 128, Level 1 is met at plateau 0.6240. Then **"What to do next"** — the ordered
    queue, with the commands.
 2. `docs/model_fixes_explained.md` — why each change was made, with the transferable rule
    behind it. **§0 first**: it lists which of this project's conclusions were wrong. Then

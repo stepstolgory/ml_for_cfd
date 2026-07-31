@@ -896,3 +896,68 @@ One note from it that still stands: the solver's per-iteration `error` is a *ste
 norm (`‖ψ_{k+1} − ψ_k‖/bnorm`), not a distance to the fixed point, so conditioning on it is
 weaker than the original sketch assumed. The PDE residual `r_sp` is the quantity that
 actually measures distance to the fixed point.
+
+---
+
+## The two dead snapshot sweeps (2026-07-30 → 31)
+
+Three sweeps were run to get the convergence-snapshot data. The first two are dead. Both
+are worth keeping because each failed in a way the *next* check was built to catch, and
+because the second failure is a cleaner example of the lesson than the first.
+
+`dataset_snap8` (job 14578373) is the live one — 102 pairs, 816 snapshots, ζ at every Re,
+converged half bit-identical to `dataset_spdpconv`. See `docs/HANDOFF.md` §1.
+
+### `dataset_snap4` — the windowsize bug, reproduced after being fixed once
+
+`scripts/submit_archer2.slurm` never passed `-windowsize`, so every grid ran at the
+compile-time default of 10000. The stopping threshold grows as N², and at 1024² the margin
+against the float32 floor is **0.56×** — the window test fires while the error is still
+*decaying*:
+
+```
+Re = 0.5, 1.0, 1.5, 2.5, 3.7   ->  250k-430k iterations
+the other twelve                ->  660k-1220k
+```
+
+**The same five Reynolds numbers and the same iteration range as the original
+`dataset_dpconv` defect.** Verified against `dataset_spdpconv`, where the twelve good runs
+agree to four significant figures (run 114 reads `0.3390E-04` in both) and only those five
+differ. `-windowsize` had been made a runtime flag in `d075c0b` and wired into
+`submit_archer2_sp32.slurm` to repair exactly this — but never into the main sweep script.
+
+Note a lower reported error does **not** mean a better field: run 126 stops at 360k with
+`2.856E-06` against `1.213E-04` at 1.28M in `dataset_spdpconv`. The recorded error is a
+step norm that wanders, and the early stop catches a dip. The control run settled which is
+right: `‖new − control‖/‖control‖ = 8.63e-6` against `8.17e-2`. **That rule is still live**
+and is why `sweep_acceptance.py --fields` compares fields and not only metadata.
+
+Fixed 2026-07-30 — the sweep computes `windowsize` per run (10000 through 512², 40000 at
+1024², 160000 at 2048²) and `run_conditions.txt` records the value used rather than a
+hardcoded literal. Re-running beat repair-and-merge: one script change against three, one
+provenance record against two, and `merge_sp_repair.py` copies only `psi_<run>.dat` — it
+would have paired a repaired ψ with the old ζ and snapshots, silently.
+
+### `dataset_snap4ws` — windowsize fixed, but the v1 ladder wrote 363 of 408
+
+Every run at ≤128² took all 4 rungs; **45 of 51 at ≥256² took 3**. The rung lost is always
+the *last* one — the most converged, and the only one anywhere near the deployment regime.
+
+The solver compared the **instantaneous** error against each threshold, but single
+precision stops on the **rolling average**, so runs terminated with rungs uncrossed.
+Confirmed 45 of 45, no exceptions. At 1024² the run stops at 1.6e-05–1.9e-04 while rung 4
+sits at ~3.1e-07 — **two decades below where the error ever reaches.**
+
+Root cause: the ladder was anchored between the first iteration's error and `tol`, but
+`tolerance` means two different things (an error level in point mode, a plateau width in
+window mode), so in window mode the bottom of the ladder sat in error territory the run
+never visits. The small grids got their rungs by luck, not design. The v2 ring buffer
+removes the endpoint entirely; see `docs/HANDOFF.md`, "Convergence snapshots".
+
+**Two things about how this was caught, both more transferable than the bug.** `dataset.py
+qc` could not see it: a short ladder has neither field nor index entry, so nothing was
+inconsistent and it passed as "0 problems" — the check was structurally blind to a
+*missing* thing, which is the same shape as the stale-script failures whose only symptom is
+a missing log field. And the fix for the count was initially sought in `-nsnap` when the
+parameter that controls placement is the *spacing*; see `model_fixes_explained.md` §0,
+"most of X is not useful" does not imply "take less X".
