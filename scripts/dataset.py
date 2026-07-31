@@ -68,6 +68,7 @@ Examples (run from the repository root):
 from __future__ import annotations
 
 import argparse
+import collections
 import glob
 import os
 import re as _re
@@ -502,6 +503,27 @@ def _qc_snapshots(runs_root: str, files: Dict[tuple[str, int, int], str],
                 print(f"  SHAPE MISMATCH run {nrun} snapshot {k}: "
                       f"{psi_shape(path)} vs converged {psi_shape(converged)}")
                 problems += 1
+
+    # A SHORT ladder is consistent -- no field and no index entry, so none of the
+    # checks above can see it -- and it is not harmless. The solver compares the
+    # INSTANTANEOUS error against each threshold but stops single precision on the
+    # ROLLING AVERAGE, so a run can terminate with rungs uncrossed. The rungs lost
+    # are always the last ones, i.e. the most converged and the only ones anywhere
+    # near the deployment regime. Measured on dataset_snap4ws: every grid <= 128
+    # got all 4, while 45 of 51 runs at >= 256 got 3, all of them stopping with the
+    # final instantaneous error ABOVE the last threshold (45 of 45, no exceptions).
+    # Report it rather than fail: the dataset is still usable, just thinner where it
+    # matters most, and that is a fact about the run, not a corruption.
+    counts = collections.Counter(len(snapidx.get(r, {})) for r in snap_runs)
+    if len(counts) > 1:
+        full = max(counts)
+        short = sum(n for k, n in counts.items() if k < full)
+        print(f"  NOTE {short} of {len(snap_runs)} run(s) took fewer than {full} "
+              f"snapshots: " + ", ".join(f"{n} run(s) x {k}"
+                                         for k, n in sorted(counts.items())))
+        print(f"       Expected when single precision stops on a rolling average "
+              f"before the instantaneous error reaches the last rung. The rungs "
+              f"lost are the most converged ones.")
 
     n_zet = sum(1 for (f, _r, _k) in files if f == "zet")
     print(f"  {len(snap_runs)} run(s) with snapshots, "

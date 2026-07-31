@@ -47,11 +47,36 @@ def sd(v):
     return math.sqrt(sum((x - m) ** 2 for x in v) / (len(v) - 1))
 
 
-def load(job: str) -> dict[int, dict]:
-    """Per-fold metrics for one CV job, keyed by fold index."""
-    dirs = sorted(glob.glob(os.path.join(ML, "runs", f"{job}_cv*f*")))
+def load(job: str, tag: str | None = None) -> dict[int, dict]:
+    """Per-fold metrics for one CV job, keyed by fold index.
+
+    Two run-directory conventions exist and both must be matched:
+        14562431_cv15f0            correction_cv_gpu.slurm
+        14551943_w128_cv5f0        capacity_sweep_gpu.slurm, which tags the width
+    The second is why the glob is not `{job}_cv*`: that silently found nothing for a
+    capacity job, and "no run directories" reads like the job is missing rather than
+    like the pattern is wrong.
+
+    A capacity job holds SEVERAL widths, so `tag` selects one (`--baseline-tag w128`).
+    Without it a multi-width job would collapse 20 directories onto 5 fold indices,
+    with whichever width sorted last silently winning.
+    """
+    mid = f"_{tag}_" if tag else "_*"
+    dirs = sorted(glob.glob(os.path.join(ML, "runs", f"{job}{mid}cv*f*")))
     if not dirs:
-        raise SystemExit(f"No run directories for job {job} under {ML}/runs")
+        raise SystemExit(
+            f"No run directories for job {job}"
+            + (f" with tag {tag!r}" if tag else "")
+            + f" under {ML}/runs")
+
+    # Refuse to average across widths in one job -- see the docstring.
+    tags = {m.group(1) for d in dirs
+            if (m := re.match(rf"{job}_(.+)_cv\d+f\d+$", os.path.basename(d)))}
+    if len(tags) > 1:
+        raise SystemExit(
+            f"Job {job} holds several configurations {sorted(tags)}. Pass "
+            f"--baseline-tag/--candidate-tag to pick one, e.g. --baseline-tag "
+            f"{sorted(tags)[0]}.")
 
     held, config = {}, None
     for pat in (f"cfd-cv-gpu-{job}.out", f"cfd-capacity-gpu-{job}.out",
@@ -61,7 +86,15 @@ def load(job: str) -> dict[int, dict]:
             continue
         fold = None
         for ln in open(path, errors="replace"):
+            # Two banner formats, and missing the second is not harmless: without a
+            # fold number the held-out Re never gets recorded, the partition check
+            # below degrades to "cannot check", and a capacity job is exactly the
+            # case where the comparison spans two sweeps and most needs checking.
+            #     [cv] fold 3/14                      correction_cv_gpu.slurm
+            #     [cap] width 256  fold 3  elapsed    capacity_sweep_gpu.slurm
             if m := re.search(r"\[cv\] fold (\d+)/", ln):
+                fold = int(m.group(1))
+            elif m := re.search(r"\[cap\] width \S+\s+fold (\d+)\s", ln):
                 fold = int(m.group(1))
             if (m := re.search(r"holding out Re=\[([^\]]*)\]", ln)) and fold is not None:
                 held[fold] = tuple(round(float(x), 6) for x in m.group(1).split(","))
@@ -101,9 +134,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--baseline", required=True, help="job id to compare against")
     ap.add_argument("--candidate", required=True, help="job id under test")
+    ap.add_argument("--baseline-tag", default=None,
+                    help="run-directory tag when the baseline job holds several "
+                         "configurations, e.g. w128 for a capacity sweep")
+    ap.add_argument("--candidate-tag", default=None,
+                    help="the same, for the candidate job")
     a = ap.parse_args(argv)
 
-    base, cand = load(a.baseline), load(a.candidate)
+    base = load(a.baseline, a.baseline_tag)
+    cand = load(a.candidate, a.candidate_tag)
     bf, cf = base["folds"], cand["folds"]
     folds = sorted(set(bf) & set(cf))
     if not folds:

@@ -151,11 +151,11 @@ ever removing it by hand.
 
 | | |
 |---|---|
-| **Dataset** | `dataset_spdpconv`, 102 pairs, QC clean, `--min-side 64`. Both solver convergence bugs fixed and merged. **`dataset_snap4` is NOT usable — see the box below.** |
+| **Dataset** | `dataset_spdpconv` for anything comparable to past runs. **`dataset_snap4ws` is built, indexed and usable** — same 102 pairs plus 363 snapshot rows and ζ at every Re. `dataset_snap4` is dead (windowsize bug). |
 | **Level 1** | **MET.** Leave-one-Re-out at width 128 (job 14562431): plateau **0.6240**, 95 % CI **[0.504, 0.744]**, and **0 of 15 folds above 1.0** — every Reynolds number improves. The width-64 run (14551869) gave 0.8307 and is superseded. |
-| **Capacity** | Width **128**, not 64. Within the capacity sweep, paired −0.3032, CI [−0.506, −0.100], 5/5 folds. Confirmed independently at leave-one-out: paired **−0.2053**, CI [−0.264, −0.147], **15/15 folds**. Monotonic, no plateau. |
-| **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 is resolvable.** Pair every comparison that shares folds — on 64-vs-128 that was worth a factor of 2, and the difference would not have resolved otherwise. |
-| **Solver** | `-nsnap` and the ζ dump are in `F-MPI`, tested, and one sweep has run (`dataset_snap4`). |
+| **Capacity** | Width **128**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds. 128 → 256 is −0.0768, CI [−0.197, +0.043], **not separated** — the ladder ends at 128. |
+| **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 is resolvable.** Paired, the floor is **σ = 0.019** — measured directly by re-running one configuration twice (14567818 vs 14562431), so it is GPU non-determinism alone. Pair everything that shares folds. |
+| **Solver** | `-nsnap` and the ζ dump are in `F-MPI`, tested, and `dataset_snap4ws` is a clean sweep with both. |
 | **Branch** | `zeta_field` carries the ζ/snapshot work; `machine_learning` is the fallback. |
 
 > ### `dataset_snap4` reproduced a bug that had already been fixed once — do not train on it
@@ -289,69 +289,88 @@ dataset on ARCHER2".
 Ordered by what the measurements support. Anything with an expected effect under ~0.4
 **cannot be resolved by running it** unless the comparison is paired.
 
-### In flight as of 2026-07-30 evening — record the job IDs here when they land
+### All four in-flight jobs landed 2026-07-31 — read, and here is what they said
 
-| what | where | why | on landing |
-|---|---|---|---|
-| `-nsnap 4` sweep with the **windowsize fix** | standard (CPU) | replaces `dataset_snap4`, whose 1024² SP runs early-stopped | §1 below |
-| **width 256**, 5 folds | GPU, running | does capacity plateau above 128? | §3 |
-| **`--laplacian`**, 15 folds, width 128 | GPU, queued | first real test of a physics input channel | §4 |
+| job | what | result |
+|---|---|---|
+| `14570115` | `-nsnap 4` sweep, windowsize fix | **`dataset_snap4ws`. PASS** — 0 runs in the early-stop band, qc clean, 102 pairs + 363 snapshots |
+| `14567821` | width **256**, 5 folds | **Capacity has plateaued.** Paired against width 128: −0.0768, CI [−0.197, +0.043], 4/5. Not separated |
+| `14570159` | **`--laplacian`**, 15 folds, width 128 | **No effect.** Paired against 14562431: +0.0125, CI [−0.004, +0.030], 5/15 better |
+| `14567818` | width 128, 15 folds, **no** laplacian | A *third* stale-script casualty — but it turned into the most useful run of the four. See below |
 
-The CPU sweep does not contend with the GPU QoS, so all three progress together. The two
-GPU jobs fill `MaxSubmitJobsPerUser = 2`, so nothing else can be submitted until one ends.
+**`14567818` is an accidental replication control, and it is the reference number this
+project did not have.** It was meant to be the laplacian run; ARCHER2 again had a stale
+`correction_cv_gpu.slurm`, so it silently ran the plain width-128 configuration — the same
+one as `14562431`, same seed, same data, same folds. Paired against it:
 
-**Read the first minute of every job.** The `[cv]`/`[config]` banners record every knob,
-and a *missing field* — not merely a wrong value — means the code that ran is not the code
-you have. That is how the first `LAPLACIAN=1` attempt was caught after five wasted GPU
-hours. For the CPU sweep the equivalent is `windowsize=` and `SNAPSHOTS:`.
-
-### 1. Re-run the sweep with `-nsnap 4` — this gates three separate threads
-
-The solver change and the whole ingestion path are done and tested. It unblocks the
-physics-loss re-test, the snapshot augmentation, and the `r_sp` input channel.
-
-**`dataset_snap4` must be replaced, not extended** — see the box in "Where things stand".
-Use a fresh `OUTROOT`:
-
-```bash
-cd /work/e609/e609/smikoyan && sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_snap4ws scripts/submit_archer2.slurm
+```
+robust  +0.0014 +- 0.0192   95% CI [-0.0092, +0.0120]   8/15 better
 ```
 
-**A fresh `OUTROOT` is required.** `RESUME=1` will not backfill — the skip test is on the
-converged `psi_<nrun>.dat`, so every finished run is skipped and you would get an
-`inputs.dat` spanning two solver versions. Expect ~2.5 GB (from 641 MB) and roughly 3 h
-against the 12 h wall.
+**So identical configurations re-run differ by σ = 0.019 paired**, from GPU
+non-determinism alone. That is the true floor for any paired comparison on this
+hardware, and every result above has to be read against it — which is exactly what makes
+the laplacian verdict safe rather than merely unresolved.
 
-Check within the first minutes, then again at the end:
+**How to spot it next time:** `14567818`'s `[cv]` banner has no `laplacian=` field and its
+`[config]` line has no `snapshots=` field. `14570159` has both. A *missing field* — not a
+wrong value — is the signature, and this is now the **third** time it has cost a GPU
+allocation. Check within the first minute:
+
+```bash
+grep -m2 -E '^\[cv\]|^\[config\]' machine_learning/logs/cfd-cv-gpu-<JOBID>.out
+```
+
+### 1. DONE — `dataset_snap4ws` is built, indexed and usable
+
+`102 matched pair(s), 204 run(s) checked, 0 problem(s) found`, plus **363 snapshot rows**.
+The windowsize fix held: SP at 1024² now runs 920k–1480k iterations with **nothing** in the
+250k–430k early-stop band, and run 126 (Re = 0.5) reads `0.1213E-03` at 1.28M — the exact
+value `dataset_spdpconv` has for that run, against `2.856E-06` at 360k in `dataset_snap4`.
+
+> **363 snapshots, not 408, and the shortfall is structural.** Every run at ≤128² took all
+> 4; **45 of 51 runs at ≥256² took 3**. The rung lost is always the *last* one — the most
+> converged, and the only one anywhere near the deployment regime.
+>
+> The solver compares the **instantaneous** error against each threshold, but single
+> precision stops on the **rolling average**. So the run terminates with rungs uncrossed.
+> Confirmed 45 of 45, no exceptions: every short run's final instantaneous error is above
+> its estimated rung-4 threshold. At 1024² the run stops at 1.6e-05–1.9e-04 while rung 4
+> sits at ~3.1e-07 — **two decades below where the error ever reaches.**
+>
+> This is the same root cause as the deferred spacing question and sharper evidence for
+> it: the ladder is anchored between the first iteration's error and `tol`, but at large
+> grids in window mode the run never gets within three decades of `tol`, so the bottom of
+> the ladder is in territory the run does not visit. **Anchoring the ladder to the
+> achievable floor rather than `tol` would recover the rung that matters most.** Still
+> deferred — it is a solver change, and see the `-nsnap` section for why the augmentation's
+> value is an empirical question first.
+>
+> `dataset.py qc` reports this now. It could not before: a short ladder has neither field
+> nor index entry, so nothing was inconsistent and it passed as "0 problems".
+
+The remaining reason to re-run a sweep is the ladder anchoring, not the data — this
+dataset is usable as it stands for the physics-loss re-test, the snapshot augmentation and
+the true `r_sp` channel.
+
+**To rebuild it, or to run the next sweep**, the acceptance test is the part worth
+keeping. Check within the first minutes:
 
 ```bash
 grep -m6 -E 'windowsize=|SNAPSHOTS' /work/e609/e609/smikoyan/cfd_dataset_<JOBID>.out
 ```
 
-```bash
-awk -F, '$11==32 && $1>102 {printf "%-5s Re=%-6s iters=%-9s err=%s\n", $1,$8,$10,$14}' /work/e609/e609/smikoyan/data/datasets/dataset_snap4ws/inputs.dat
-```
-
-Want `windowsize=10000` at scales 1–16 and `40000` at scale 32; and at the end **no run
-sitting at 250k–430k iterations**. Re = 0.5, 1.0, 1.5, 2.5 and 3.7 were the five early
-stoppers; if they now land near the other twelve (~1.2M) the fix worked. Then:
+Want `windowsize=10000` at scales 1–16 and `40000` at scale 32, and
+`SNAPSHOTS: 4 thresholds from … down to …` — that line only prints when `-nsnap` reached
+the solver, so it is the fastest check that the rsync carried `F-MPI`. At the end, no SP
+run at 1024² should sit in the 250k–430k band. Locally:
 
 ```bash
-cd /work/e609/e609/smikoyan && module -q load pytorch/2.9.1a0 && source pyenvs/cfd-ml/bin/activate && python scripts/dataset.py qc data/datasets/dataset_snap4ws/inputs.dat && python scripts/dataset.py index data/datasets/dataset_snap4ws/inputs.dat
+cd ~/summer_internship/scripts && python dataset.py qc ../data/datasets/dataset_snap4ws/inputs.dat && python dataset.py index ../data/datasets/dataset_snap4ws/inputs.dat
 ```
 
-Confirm `SNAPSHOTS: 4 thresholds from … down to …` appears early in the output — that line
-only prints when `-nsnap` reached the solver, so it is the fastest check that the rsync
-carried `F-MPI`.
-
-Then, locally:
-
-```bash
-cd ~/summer_internship/scripts && python dataset.py qc ../data/datasets/dataset_snap4/inputs.dat && python dataset.py index ../data/datasets/dataset_snap4/inputs.dat
-```
-
-Expect 102 pairs, 102 runs with snapshots, 408 indexed snapshots, 204 zet fields; then
-102 pairs + 408 snapshot rows from `index`.
+The archive is `~/cfd_data/archives/dataset_snap4ws.tar` (3.2 GB, rooted at
+`data/datasets/`); extract with `--strip-components=1 -C ~/cfd_data`.
 
 ### 2. DONE — leave-one-out at width 128 is the headline figure (job 14562431)
 
@@ -381,31 +400,32 @@ pattern again.
 **Pairing was necessary, not decorative.** Unpaired σ is 0.2135, so the resolution limit
 is ~0.43 and a difference of 0.205 would **not** have resolved. Paired σ is 0.1059.
 
-> **The `--laplacian` run has NOT happened.** It was submitted as
-> `--export=ALL,...,LAPLACIAN=1`, but ARCHER2 had a pre-`58a8463` copy of
-> `correction_cv_gpu.slurm` with no code reading that variable, so it was silently
-> ignored: the `[cv]` banner has no `laplacian=` field and `[config]` says
-> `laplacian=False in_ch=8`. **14562431 is therefore a clean width-128 baseline**, which
-> is what makes the pairing above valid — but the laplacian experiment is still owed.
-> Re-sync first (see "Syncing"), then:
->
-> ```bash
-> cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,CV_FOLDS=15,WIDTH=128,LAPLACIAN=1 archer2/correction_cv_gpu.slurm
-> ```
->
-> Check within the first minute that `[cv] … laplacian=1` and `[config] … in_ch=9
-> laplacian=True`. A missing *field* means a stale script; `in_ch=8` means the flag did
-> not reach the model.
->
-> When it lands, pair it against the clean width-128 baseline on the same folds:
->
-> ```bash
-> cd /work/e609/e609/smikoyan/machine_learning_gpu && python diagnostics/paired_cv.py --baseline 14562431 --candidate <NEWJOBID>
-> ```
->
-> Expect any gain to concentrate on the **irrotational** pairs: on `dataset_spdpconv` the
-> `--laplacian` plane is `ζ_sp + r_sp` for Re ≥ 0 and only exactly `r_sp` at Re = −1.
-> Once `dataset_snap4ws` is indexed the true `r_sp` channel becomes available everywhere.
+### 2a. DONE — `--laplacian` does nothing (job 14570159)
+
+15 folds, width 128, `in_ch=9 laplacian=True`. Paired against the clean baseline on
+identical folds:
+
+```
+robust  +0.0125 +- 0.0307   95% CI [-0.0044, +0.0295]   5/15 better   NOT SEPARATED
+damped  -0.0096 +- 0.0490   95% CI [-0.0367, +0.0176]   7/15 better   NOT SEPARATED
+```
+
+The point estimate is slightly *worse*, and the interval spans zero. **Read it against the
+replication control**: two runs of the identical configuration differ by +0.0014 ± 0.0192
+(`14567818` vs `14562431`), so the laplacian effect is barely outside pure re-run noise.
+That control is what makes this a verdict rather than "unresolved".
+
+Nor does the gain concentrate anywhere: per grid the diffs are +0.006 / +0.043 / −0.043 /
+−0.016 / +0.073, and 1024² — where it is *worst*, 3/15 — is the grid with the most signal.
+
+**Why this is not surprising in hindsight, and what it does not condemn.** On
+`dataset_spdpconv` the plane is `∇²ψ_sp = ζ_sp + r_sp`, i.e. **vorticity-dominated**, and
+the vorticity field is already implicit in ψ_sp for a network with a 257-pixel receptive
+field. It was never the true residual except on the 6 irrotational pairs. The real test is
+the `r_sp = ∇²ψ_sp − ζ_sp` channel, now available at every Re on `dataset_snap4ws` — see
+§4. But calibrate expectations down: the Poisson measurement already showed that inverting
+`r_sp` is useless at inference, and this shows that handing the network a
+vorticity-dominated proxy for it changes nothing.
 
 ### 2b. AVENUE TO EXPLORE — retarget the network at `ζ_dp − ζ_sp`
 
@@ -475,20 +495,30 @@ The same run also gives the second half of the trade for free: print
 `np.linalg.norm(dzet)` alongside, and compare the *relative* accuracy the model would need
 on `dzet` against what it currently achieves on `c`.
 
-### 3. Width 256, 5 folds — does capacity plateau?
+### 3. DONE — capacity has plateaued at 128 (job 14567821)
 
-~6.7 h (cost is quadratic in width). 128 is the largest width tested, so the optimum is
-unbounded above. **Memory at 256 is untested** — at 1024² the batch cap is already 2. An
-MI210 has 64 GB so it will probably hold; if it OOMs it does so on the first 1024² batch
-within minutes rather than six hours in.
+Width 256, 5 folds, 7168k parameters. Paired against width 128 on the identical 5-fold
+partition (verified: both logged the same `all folds:` line):
 
 ```bash
-cd /work/e609/e609/smikoyan/machine_learning_gpu && WIDTHS="256" sbatch --export=ALL,WIDTHS archer2/capacity_sweep_gpu.slurm
+python diagnostics/paired_cv.py --baseline 14551943 --baseline-tag w128 --candidate 14567821 --candidate-tag w256
 ```
 
-**If time is short, drop this rather than (2).** "Big enough" is already satisfied by 128.
+```
+robust  -0.0768 +- 0.0966   95% CI [-0.1967, +0.0432]   4/5 better   NOT SEPARATED
+damped  -0.0670 +- 0.1464   95% CI [-0.2488, +0.1148]   4/5 better   NOT SEPARATED
+```
 
-### 4. Once the snapshot sweep lands — three experiments on the new data
+**So the ladder ends here**: 64 → 128 was −0.205 with 15/15 folds agreeing, 128 → 256 is
+−0.077 and does not separate at n = 5. `val/train` is 1.58 at 256 against 1.64 at 128 — still
+not over-parameterised, but no longer buying anything. **Use width 128.** 256 costs 4× the
+parameters and ~2× the walltime for a difference this sweep cannot resolve.
+
+Caveat worth stating: n = 5 folds, so this rules out a *large* gain, not a small one. A
+15-fold run at 256 could resolve ~0.06, but it would cost ~11 h to chase a difference
+already known to be under 0.08, and §2b is a better use of the slot.
+
+### 4. Once the snapshot data is trained on — three experiments on `dataset_snap4ws`
 
 All at width 128, all cross-validated, all paired against the leave-one-out result on the
 same folds.
@@ -580,8 +610,18 @@ checking.
 ## Questions that are settled — do not re-open these
 
 - **Does the correction help?** Yes. Level 1 met, plateau 0.8307, CI [0.712, 0.949].
-- **What width?** **128**, not 64. Paired −0.3032, CI [−0.506, −0.100], 5/5 folds agree.
-  "Do NOT add capacity", carried in this file until 2026-07-30, was **wrong**.
+- **What width?** **128.** 64 → 128 is paired −0.2053, CI [−0.264, −0.147], 15/15 folds.
+  128 → 256 is −0.0768 and does **not** separate at n = 5, so the ladder ends at 128 —
+  4× the parameters for a difference the sweep cannot resolve. "Do NOT add capacity",
+  carried in this file until 2026-07-30, was wrong; "keep adding capacity" would now be
+  wrong too.
+- **Does `--laplacian` help?** No. +0.0125, CI [−0.004, +0.030], 5/15 folds better, against
+  a measured re-run noise of ±0.0192. The plane is `ζ_sp + r_sp`, i.e. vorticity-dominated,
+  and vorticity is already implicit in ψ_sp at a 257-pixel receptive field. The true
+  `r_sp` channel on `dataset_snap4ws` is still untested and is a different experiment.
+- **What is the paired noise floor?** **σ = 0.019.** Two runs of an identical
+  configuration (14567818, 14562431) differ by +0.0014 ± 0.0192 — GPU non-determinism.
+  Any paired effect smaller than this is not a result.
 - **Is the model over-parameterised?** No. `val/train` is flat across a factor of 8 in
   width (1.85/1.60/1.70/1.64) and worst at the *smallest* model, so it was never evidence
   about model size.
