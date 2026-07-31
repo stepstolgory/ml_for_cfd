@@ -58,7 +58,7 @@ from scipy.fft import dstn, idstn
 import _paths  # noqa: F401  -- repo-relative sys.path, CFD_DATASET override
 import config
 
-_paths.use_dataset("dataset_converged")
+_paths.use_dataset("dataset_snap4ws")
 
 from data import pairs_from_index  # noqa: E402
 
@@ -100,7 +100,10 @@ def psi_halo(field, scale):
 def lap(padded):
     """5-point Laplacian on the interior of a haloed array, h = 1 (solver units)."""
     return (
-        padded[2:, 1:-1] + padded[:-2, 1:-1] + padded[1:-1, 2:] + padded[1:-1, :-2]
+        padded[2:, 1:-1]
+        + padded[:-2, 1:-1]
+        + padded[1:-1, 2:]
+        + padded[1:-1, :-2]
         - 4.0 * padded[1:-1, 1:-1]
     )
 
@@ -139,18 +142,27 @@ for p in pairs:
     else:
         missing.append(p)
 
-print(f"{len(usable)} usable pair(s)"
-      + (f", {len(missing)} rotational pair(s) skipped for lack of a zet dump"
-         if missing else ""))
+print(
+    f"{len(usable)} usable pair(s)"
+    + (
+        f", {len(missing)} rotational pair(s) skipped for lack of a zet dump"
+        if missing
+        else ""
+    )
+)
 if missing:
     res = sorted({float(p.re) for p in missing})
     print(f"  no vorticity at Re = {res}")
-    print("  Re-run the sweep with the 2026-07-30 solver, or set CFD_DATASET to one\n"
-          "  that has zet_<run>.dat (e.g. dataset_snap4).")
+    print(
+        "  Re-run the sweep with the 2026-07-30 solver, or set CFD_DATASET to one\n"
+        "  that has zet_<run>.dat (e.g. dataset_snap4)."
+    )
 print()
 
-print(f"{'grid':>6} {'re':>6} {'ident':>10} {'dzet/r_sp':>10} {'edge':>9} "
-      f"{'solve r_sp':>11} {'solve full':>11} {'corr':>7}")
+print(
+    f"{'grid':>6} {'re':>6} {'ident':>10} {'dzet/r_sp':>10} {'edge':>9} "
+    f"{'solve r_sp':>11} {'solve full':>11} {'corr':>7}"
+)
 
 for p in sorted(usable, key=lambda q: (q.grid_nx, q.re)):
     sp, dp, c = p.load()
@@ -163,9 +175,9 @@ for p in sorted(usable, key=lambda q: (q.grid_nx, q.re)):
     else:
         zet_sp, zet_dp = p.load_zet()
 
-    r_sp = lap(psi_halo(sp, scale)) - zet_sp   # the SP field's PDE residual
-    dzet = zet_dp - zet_sp                     # NOT available at inference time
-    lap_c = lap(np.pad(c, 1))                  # c's halo is 0 -- see the docstring
+    r_sp = lap(psi_halo(sp, scale)) - zet_sp  # the SP field's PDE residual
+    dzet = zet_dp - zet_sp  # NOT available at inference time
+    lap_c = lap(np.pad(c, 1))  # c's halo is 0 -- see the docstring
 
     # 1. the identity, now with every term present rather than assumed zero
     ident = rel(lap_c, dzet - r_sp)
@@ -187,8 +199,10 @@ for p in sorted(usable, key=lambda q: (q.grid_nx, q.re)):
     #     so it is an upper bound on 4a and a check on the halo handling, not a method.
     solve_full = rel(poisson_dirichlet(dzet - r_sp), c)
 
-    print(f"{p.grid_nx:>6} {p.re:>6.2f} {ident:>10.3e} {balance:>10.3f} "
-          f"{edge_ratio:>9.2e} {solve_rsp:>11.4f} {solve_full:>11.4f} {corr:>7.4f}")
+    print(
+        f"{p.grid_nx:>6} {p.re:>6.2f} {ident:>10.3e} {balance:>10.3f} "
+        f"{edge_ratio:>9.2e} {solve_rsp:>11.4f} {solve_full:>11.4f} {corr:>7.4f}"
+    )
 
 print(
     "\nident       ||lap(c) - [(zet_dp - zet_sp) - r_sp]|| / ||r_sp||  -- 0 = identity exact\n"

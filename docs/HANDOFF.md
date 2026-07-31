@@ -359,28 +359,57 @@ start training now; the difference is the augmentation's quality, not its validi
 cd /work/e609/e609/smikoyan && sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_snap8 scripts/submit_archer2.slurm
 ```
 
-**Sync `F-MPI` first** — the ring buffer is a solver change, and a stale copy would produce
-the old unequal ladder while looking entirely normal. Confirm in the first minute:
+**Sync `F-MPI` first** — the ring buffer is a solver change, and a stale copy produces the
+old unequal ladder while looking entirely normal.
+
+> **Do not check this from the job log early on — you cannot.** The sweep runs
+> `PRECISIONS="double single"`, so **all 102 double runs come first** and the
+> single-precision ones start at `nrun=103`, hours in. Every early line reads `nsnap=0`,
+> which is *correct*: DP deliberately gets no snapshots. A `grep -m2` therefore shows two
+> double runs and tells you nothing about the snapshot path.
+>
+> Worse, the log cannot settle it even later, on its own: the solver's argument parser has
+> **no `case default`**, so an unrecognised flag is silently ignored. A stale binary would
+> take `-snapratio`, drop it, and run the v1 ladder without a word.
+
+**Check the binary and the script instead, both available the moment the job starts.**
+The solver is rebuilt from the synced source inside the job, so this is what will actually
+run:
 
 ```bash
-grep -m2 -E 'SNAPSHOTS:|windowsize=' /work/e609/e609/smikoyan/cfd_dataset_<JOBID>.out
+strings /work/e609/e609/smikoyan/F-MPI/build/cfd_single.exe | grep -c 'keeping the last'
 ```
 
-Want `SNAPSHOTS: keeping the last 8, one per fall of 1.4x` — the *wording* is the check.
-The v1 line read `SNAPSHOTS: N thresholds from … down to …`, so seeing that means the
-solver on ARCHER2 is stale. At the end every run should report `wrote 8 of 8`; ~4.5 GB.
-
-**To rebuild it, or to run the next sweep**, the acceptance test is the part worth
-keeping. Check within the first minutes:
+**1 means the ring buffer is in; 0 means the sync did not land.** The complementary test is
+`grep -c 'thresholds from'`, which should be **0** — that is the v1 banner. Checking for the
+*absence* of the old string as well as the presence of the new one is the point: a partial
+sync can leave both. Same test against the source if the build has not run yet:
 
 ```bash
-grep -m6 -E 'windowsize=|SNAPSHOTS' /work/e609/e609/smikoyan/cfd_dataset_<JOBID>.out
+grep -c 'keeping the last' /work/e609/e609/smikoyan/F-MPI/cfd_mpi.f90
 ```
 
-Want `windowsize=10000` at scales 1–16 and `40000` at scale 32, and
-`SNAPSHOTS: 4 thresholds from … down to …` — that line only prints when `-nsnap` reached
-the solver, so it is the fastest check that the rsync carried `F-MPI`. At the end, no SP
-run at 1024² should sit in the 250k–430k band. Locally:
+And for the sweep script's own settings, which are written before any solver runs:
+
+```bash
+grep -E 'nsnap|snapratio|windowsize' /work/e609/e609/smikoyan/data/datasets/dataset_snap8/run_conditions.txt
+```
+
+Want `nsnap : 8` and `snapratio : 1.4`. Then, once the run reaches `nrun=103`, the log
+confirms it end to end — `SNAPSHOTS: keeping the last 8, one per fall of 1.4x` at the
+start of each SP run and `wrote 8 of 8` at the end of it. ~4.5 GB total.
+
+> **Worth fixing when the solver is next touched:** that missing `case default` means every
+> flag in this project fails silently when misspelled or unsupported. Three GPU allocations
+> have already been lost to stale scripts whose only symptom was a *missing* log field.
+> An `ERROR: unrecognised argument` abort would convert the whole class from silent to loud.
+
+**To rebuild it, or to run any future sweep**, the acceptance test is the part worth
+keeping — see "Checking a sweep" under "Running things" for the full sequence and, more
+importantly, for what each check can and cannot tell you. In short: the *binary* is
+checkable immediately, the *log* only once the single-precision runs begin at `nrun=103`.
+
+At the end, no SP run at 1024² should sit in the 250k–430k band. Then locally:
 
 ```bash
 cd ~/summer_internship/scripts && python dataset.py qc ../data/datasets/dataset_snap4ws/inputs.dat && python dataset.py index ../data/datasets/dataset_snap4ws/inputs.dat
@@ -834,6 +863,51 @@ ls /work/e609/e609/smikoyan/data/datasets/dataset_spdpconv/dataset_index.csv
 `config.py` resolves `DATA_DIR` as `<repo root>/data`, and on ARCHER2 the "repo root" is
 `/work/e609/e609/smikoyan`. If that path is missing, the job dies at `[data]` with a
 `FileNotFoundError`.
+
+### Checking a sweep — what is verifiable when
+
+The GPU jobs announce their whole configuration in the first minute. **A solver sweep does
+not**, and assuming otherwise wastes the run. Two facts drive everything below:
+
+1. **`PRECISIONS="double single"`, so all 102 double runs come first.** Single precision
+   starts at `nrun=103`, hours in. Every early banner line reads `nsnap=0`, which is
+   *correct* — DP deliberately gets no snapshots — so a `grep -m2` on a fresh log shows two
+   double runs and says nothing about the snapshot path.
+2. **The solver's argument parser has no `case default`**, so an unrecognised flag is
+   silently ignored. A stale binary accepts `-snapratio`, drops it, and runs the old ladder
+   without a word. The log alone cannot distinguish that from success.
+
+So check the **binary** and the **script**, both available the moment the job starts, and
+treat the log as end-to-end confirmation later rather than as the early alarm:
+
+| when | check | want |
+|---|---|---|
+| immediately | `grep -E 'nsnap\|snapratio\|windowsize' <OUTROOT>/run_conditions.txt` | `nsnap : 8`, `snapratio : 1.4` — the sweep script's own settings, written before any solver runs |
+| immediately | `strings F-MPI/build/cfd_single.exe \| grep -c 'keeping the last'` | **1**. And `grep -c 'thresholds from'` → **0** |
+| once at `nrun=103` | `grep -m2 'SNAPSHOTS:' <JOB>.out` | `keeping the last 8, one per fall of 1.4x` |
+| at the end | `grep -c 'wrote 8 of 8' <JOB>.out` | 102 |
+| after | `dataset.py qc <OUTROOT>/inputs.dat` | 0 problems, and no short-ladder note |
+
+**Test for the absence of the old string as well as the presence of the new one.** A
+partial sync can leave both, and only the pair of checks catches that. The build happens
+inside the job from the synced source, so `strings` on the executable is what will actually
+run — not what you hope was copied.
+
+If the build has not started yet, the same test works on the source:
+
+```bash
+grep -c 'keeping the last' /work/e609/e609/smikoyan/F-MPI/cfd_mpi.f90
+```
+
+The windowsize acceptance test is separate and only readable at the end: no SP run at 1024²
+should sit at 250k–430k iterations. Re = 0.5, 1.0, 1.5, 2.5 and 3.7 were the five early
+stoppers; `dataset_snap4ws` put them at 920k–1480k alongside the other twelve.
+
+> **Worth fixing when the solver is next touched.** That missing `case default` means every
+> flag in this project fails silently when misspelled or unsupported, and stale scripts have
+> now cost three GPU allocations whose only symptom was a *missing* log field. An
+> `ERROR: unrecognised argument` abort would convert the whole class from silent to loud,
+> and it is a dozen lines.
 
 ### Building the dataset on ARCHER2
 
