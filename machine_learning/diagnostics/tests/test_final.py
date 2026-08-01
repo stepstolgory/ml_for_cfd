@@ -83,13 +83,13 @@ print(f"  pairs (min_side 64):        {len(pairs)}")
 # Compose is the bit that used to come from torchvision -- exercise it for real.
 ds = create_dataset(identity, dim=None, pairs=pairs[:4])
 sample = ds[0]
-# CFDCorrectionDataset returns image_sp / image_dp / residual, not "image" -- the
-# latter is CFDClassifierDataset's key, and using it here made this test abort with a
+# CFDCorrectionDataset returns psi_sp / psi_dp / residual, not "image" -- the latter
+# is CFDClassifierDataset's key, and using it here made this test abort with a
 # KeyError partway through, AFTER the import checks printed OK. So the import guard
 # (the part the GPU jobs depend on) was passing while the end-to-end half never ran.
-print(f"  Compose -> ToTensor gives:  {type(sample['image_sp']).__name__} "
-      f"{tuple(sample['image_sp'].shape)}, params {tuple(sample['run_params'].shape)}")
-for _k in ("image_sp", "image_dp", "residual"):
+print(f"  Compose -> ToTensor gives:  {type(sample['psi_sp']).__name__} "
+      f"{tuple(sample['psi_sp'].shape)}, params {tuple(sample['run_params'].shape)}")
+for _k in ("psi_sp", "psi_dp", "residual"):
     assert torch.is_tensor(sample[_k]), f"Compose did not run ToTensor on {_k}"
 
 held = pick_held_out_re(pairs, 4)

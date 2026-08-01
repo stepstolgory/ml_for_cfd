@@ -68,6 +68,40 @@ a script, `import _paths` and use `_paths.use_dataset("...")` rather than an abs
 
 | `paired_cv.py` | any two CV jobs | Pairs two **separate** sweeps fold by fold, which `capacity_readout.py` cannot (it pairs widths inside one job). Refuses to pair if the two held out different Re on the same fold index. Key results: 64 → 128 at leave-one-out **−0.2053, CI [−0.264, −0.147], 15/15**; 128 → 256 at 5 folds **−0.0768, not separated**; `--laplacian` **+0.0125, not separated**; and the replication control **+0.0014 ± 0.0192**, which is the paired noise floor. **Fixed 2026-07-31:** the run-directory glob was `{job}_cv*`, which silently matched nothing for capacity jobs (`14567821_w256_cv5f0`), and the fold banner regex only knew `[cv] fold N/`, so for a capacity job the partition check degraded to "cannot check" — on exactly the job type whose comparisons span two sweeps. Multi-width jobs now require `--baseline-tag`/`--candidate-tag` rather than silently collapsing 20 directories onto 5 folds | Yes |
 
+## The halo and the stencil moved to `data.py` (2026-08-01)
+
+`psi_halo`, `lap5` and the hole geometry used to live in `poisson_check.py`, with
+`dp_quality.py`, `poisson_why.py` and `verify_fix.py` importing them from there. They are
+now in `machine_learning/data.py` alongside `Pair.load_r_sp()`, so the `--r-sp` training
+channel and these diagnostics form `r_sp = ∇²ψ_sp − ζ_sp` from **one** implementation
+rather than two that can drift.
+
+Two behaviour changes came with the move, neither of which alters a number here:
+
+- the hole geometry is read **per pair from the key** (`geometry_from_key`) instead of the
+  hardcoded `WRBASE/HBASE/WBBASE/BBASE/V_INFILL` block, so the construction survives the
+  Level 3 geometry change;
+- the zero-width-hole divide in the floor ramp is guarded, so a *removed* hole no longer
+  raises `ZeroDivisionError`.
+
+**Verified inert.** `poisson_check.py` output is byte-identical across the move at all 17
+Re and on the irrotational-only branch; `dp_quality.py` and `poisson_why.py` likewise.
+`Pair.load_r_sp()` matches the old inline `lap(psi_halo(sp, scale)) - zet_sp` **exactly on
+all 102 pairs of `dataset_snap8`**, rotational and irrotational. `verify_fix.py` was
+updated but cannot be run — its `/tmp` inputs are long gone, as the table above records.
+
+`diagnostics/tests/test_r_sp.py` covers the whole path in 22 checks — the key parser, the
+stencil against analytic cases (`lap(x²+y²) = 4`, rather than only against the code it was
+ported from), the batch plumbing, `in_ch` 8 → 9, and two failure injections.
+
+> **A pre-existing bug this surfaced, still unfixed.** Importing `poisson_check` runs its
+> module body, including `_paths.use_dataset(...)`, which **overrides the dataset the
+> importing script already chose**. `dp_quality.py` selects `dataset_converged` on line 24
+> and loses it on line 27. So the "dataset" column above may not be the sweep those three
+> scripts actually read — pin `CFD_DATASET` explicitly when re-deriving any of their
+> numbers. Fix by moving each `use_dataset` call below the import, or by giving
+> `poisson_check` a `__main__` guard.
+
 ## `snap_error` orders a run's own ladder, not convergence across runs
 
 *Measured on `dataset_snap8` by `sweep_acceptance.py`, 2026-07-31. A caveat on how to

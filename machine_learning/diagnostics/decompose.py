@@ -91,7 +91,7 @@ rows = []
 with torch.no_grad():
     for batch in loader:
         x = make_input(batch, DEV, DTYPE, args, rp_stats)
-        sp = batch["image_sp"].to(DEV)          # float64
+        sp = batch["psi_sp"].to(DEV)          # float64
         res_true = batch["residual"].to(DEV)    # float64
         shape_p, amp_p = model(x)
 

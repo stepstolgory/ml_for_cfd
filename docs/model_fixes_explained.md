@@ -500,7 +500,7 @@ both width-64 runs, 0.8022 → 0.7542.
 ### 3.11 Make sure your tests test the real objective
 
 `smoke_test.py:117` runs the classic "can it overfit one batch?" check — but on
-`image_sp → image_dp`, the *field*, not the residual. Since ψ_dp ≈ ψ_sp to ~7 decimal
+`psi_sp → psi_dp`, the *field*, not the residual. Since ψ_dp ≈ ψ_sp to ~7 decimal
 places, that's a near-identity map: trivially learnable, and it passes whatever the
 state of the real objective. **The guarantee everyone was relying on had never actually
 been established for the task being trained.**

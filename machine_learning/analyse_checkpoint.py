@@ -64,7 +64,7 @@ def correction_variants(model, batch, device, dtype, args, rp_stats, amp_mean, a
     from cfd_resnet import _rms, make_input, reconstruct
 
     x = make_input(batch, device, dtype, args, rp_stats)
-    sp = batch["image_sp"].to(device=device)  # float64
+    sp = batch["psi_sp"].to(device=device)  # float64
     res_true = batch["residual"].to(device=device)
     shape_p, amp_p = model(x)
 
@@ -326,10 +326,12 @@ def main(argv=None):
     # attribute access raises. Set it back onto `args` too, since make_input() reads it
     # from there.
     args.use_laplacian = a.get("use_laplacian", False)
+    args.use_r_sp = a.get("use_r_sp", False)
 
     in_ch = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
     in_ch += (5 if args.use_convergence else 3) if args.use_params else 0
     in_ch += 1 if args.use_laplacian else 0
+    in_ch += 1 if args.use_r_sp else 0
     dil = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
     # Checkpoints written before --padding-mode existed were all trained with zero
     # padding, which is no longer the default. Without this fallback every run up to
@@ -337,7 +339,7 @@ def main(argv=None):
     pad = a.get("padding_mode", "zeros")
     model = CorrectionResNet(in_ch, args.width, dil, pad).to(dtype)
     print(f"  rebuilt: in_ch={in_ch} width={args.width} depth={args.depth} "
-          f"padding={pad} laplacian={args.use_laplacian} "
+          f"padding={pad} laplacian={args.use_laplacian} r_sp={args.use_r_sp} "
           f"convergence={args.use_convergence}")
     model.load_state_dict(ck["model"])
     model.eval()

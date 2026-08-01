@@ -113,6 +113,114 @@ def load_field(psi_path: str) -> np.ndarray:
     return field
 
 
+# The geometry tokens every pair key carries. This is a contract with the key
+# BUILDER at scripts/dataset.py:124 -- the two have to change together and nothing
+# enforces that mechanically, which is the shape of drift docs/HISTORY.md records
+# six of. v_infill is deliberately not here: dataset.py only emits its token when it
+# differs from the default, so it is optional by construction (OPTIONAL_KEY_COLUMNS).
+REQUIRED_GEOMETRY = ("rw", "rl", "bw", "bl")
+
+
+def geometry_from_key(key: str) -> dict[str, float]:
+    """The hole geometry encoded in a pair key, e.g. nr32_s1_re-1_rw5_rl15_bw5_bl10.
+
+    Returns r_width, r_loc, b_width and b_loc as ints -- they index the boundary ring
+    in psi_halo, and floats cannot subscript -- plus v_infill as a float, defaulted to
+    1.0 when the key carries no `vi` token.
+
+    Absence is signalled by a token being MISSING, never by a zero value. A hole of
+    width 0 is a legitimate geometry -- it is what "remove a hole" means for the Level
+    3 transfer test -- so guarding on the value would reject the one case this parser
+    exists to support. Hence the empty dict, and the presence check after the loop
+    rather than a sentinel in it.
+    """
+    geometry: dict[str, float] = {}
+    for col in key.split("_"):
+        for prefix in (*REQUIRED_GEOMETRY, "vi"):
+            if col.startswith(prefix):
+                text = col[len(prefix) :]
+                geometry[prefix] = float(text) if prefix == "vi" else int(text)
+                break
+
+    missing = [p for p in REQUIRED_GEOMETRY if p not in geometry]
+    if missing:
+        raise ValueError(
+            f"{key}: missing geometry token(s) {missing}; "
+            f"expected each of {REQUIRED_GEOMETRY}"
+        )
+
+    # After the guard, so a default can never stand in for an absent required token.
+    geometry.setdefault("vi", 1.0)
+    return geometry
+
+
+def psi_halo(field: np.ndarray, scale: int, geom: dict[str, float]) -> np.ndarray:
+    """Re-attach the Dirichlet boundary ring that the solver applied but did not write.
+
+    psi_<n>.dat stores only the interior 1:m,1:n, so lap(psi) at the first ring needs
+    the boundary values back. They are deterministic -- boundarypsi
+    (F-MPI/boundary_mpi.f90) builds them from integer geometry times v_infill -- so
+    they are reconstructed exactly here rather than approximated.
+
+    Mirrors boundarypsi: flux = v_infill*wr is carried along the floor past the inlet
+    and up the right wall below the outlet, with linear ramps across each hole.
+    Everything else is zero, as the arrays are zeroed at allocation.
+
+    `field` is [y, x] with y increasing upward (load_psi's convention, matching the
+    solver's j index), so row 0 of the padded array is the j=0 floor. Getting that
+    upside down produces a field that still looks plausible, which is why it is
+    stated here rather than left to the reader.
+
+    Returns an (n+2, m+2) array with the interior at [1:-1, 1:-1].
+    """
+    n, m = field.shape
+    b, h = geom["bl"] * scale, geom["rl"] * scale
+    wr, wb = geom["rw"] * scale, geom["bw"] * scale
+    flux = geom["vi"] * wr
+    # slope_b is computed only where it is used. A hole of width 0 means "no hole"
+    # (the Level 3 transfer geometry, which geometry_from_key deliberately accepts),
+    # and there the ramp loop below is empty -- so the divide is not merely unsafe,
+    # it is unnecessary. wr = 0 needs no such care: it makes flux 0 and its own loop
+    # empty, with nothing dividing by it.
+    slope_r = geom["vi"]
+    slope_b = geom["vi"] * wr / wb if wb else 0.0
+
+    out = np.zeros((n + 2, m + 2), dtype=np.float64)
+    out[1:-1, 1:-1] = field
+
+    # Floor, j = 0. Fortran i runs 1..m -> padded column index i.
+    for i in range(b + 1, b + wb):
+        out[0, i] = slope_b * (i - b)
+    out[0, b + wb : m + 1] = flux
+
+    # Right wall, i = m+1.
+    out[1 : h + 1, m + 1] = flux
+    for j in range(h + 1, h + wr):
+        out[j, m + 1] = slope_r * (h + wr - j)
+    return out
+
+
+def lap5(padded: np.ndarray) -> np.ndarray:
+    """5-point Laplacian on the interior of a haloed array, h = 1 (solver units).
+
+    The stencil the solver's Jacobi step relaxes. There is no 1/h^2 factor because
+    the solver has none: it iterates psi = 0.25*(4-neighbour sum - zet), so at the
+    fixed point lap(psi) = zet in these units and r_sp = lap(psi) - zet is directly
+    comparable with the vorticity field as dumped.
+
+    Takes the (n+2, m+2) output of psi_halo and returns the (n, m) interior, so the
+    result lines up cell-for-cell with zet_<run>.dat, which the solver writes on the
+    interior only.
+    """
+    return (
+        padded[2:, 1:-1]
+        + padded[:-2, 1:-1]
+        + padded[1:-1, 2:]
+        + padded[1:-1, :-2]
+        - 4.0 * padded[1:-1, 1:-1]
+    )
+
+
 @dataclass
 class Pair:
     key: str
@@ -175,6 +283,34 @@ class Pair:
             raise ValueError(f"{self.key}: zet SP {sp.shape} != DP {dp.shape}")
         return sp, dp
 
+    def load_r_sp(self) -> np.ndarray:
+        """The SP field's PDE residual, r_sp = lap(psi_sp) - zet_sp.
+
+        This is the source term of the Poisson problem whose solution is the
+        correction: the solver's fixed point is lap(psi) = zet, so r_sp measures how
+        far the single-precision field is from solving its own equation, and the
+        identity lap(c) = (zet_dp - zet_sp) - r_sp makes it the half of that source
+        computable at inference.
+
+        zet is taken as zeros ONLY when re < 0, where the flow is irrotational, zet is
+        identically zero by construction, and the solver therefore writes no file --
+        the same branch poisson_check.py takes. Everywhere else load_zet() raises
+        rather than substituting zeros; see its docstring, and note that a sweep
+        predating the 2026-07-30 dump will raise here for every rotational pair, which
+        is the intended way to find out that the sweep cannot support --r-sp.
+        """
+        psi_sp = load_field(self.single_psi)
+        lap = lap5(psi_halo(psi_sp, self.scale, geometry_from_key(self.key)))
+        if self.re < 0:
+            return lap
+        zet_sp, _ = self.load_zet()
+        if zet_sp.shape != lap.shape:
+            raise ValueError(
+                f"{self.key}: zet {zet_sp.shape} != psi {lap.shape}. The solver "
+                f"writes both on the interior only, so they cannot legitimately differ."
+            )
+        return lap - zet_sp
+
 
 def _opt_float(value: object) -> float:
     text = str(value).strip()
@@ -229,7 +365,9 @@ def pairs_from_index(
     return out
 
 
-def prime_cache(pairs: list[Pair] | None = None, include_snapshots: bool = True) -> None:
+def prime_cache(
+    pairs: list[Pair] | None = None, include_snapshots: bool = True
+) -> None:
     """Parse every field once so training does not pay the text-parse cost.
 
     Defaults to including snapshots -- unlike pairs_from_index, where the default

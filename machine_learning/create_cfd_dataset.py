@@ -27,6 +27,7 @@ class CFDCorrectionDataset(Dataset):
         pairs: list[Pair] | None = None,
         transform: Callable | None = None,
         converged_only: bool = True,
+        want_r_sp: bool = False,
     ):
         if pairs is None:
             pairs = pairs_from_index()
@@ -34,6 +35,11 @@ class CFDCorrectionDataset(Dataset):
             pairs = [p for p in pairs if p.both_converged]
         self.pairs = pairs
         self.transform = transform
+        # Off by default so the emitted keys -- and therefore in_channels -- do not
+        # move for any caller that has not asked for the plane. Pair.load_r_sp raises
+        # on a rotational pair with no zet dump rather than substituting zeros, so a
+        # sweep that cannot support this fails here rather than training on nonsense.
+        self.want_r_sp = want_r_sp
 
     def __len__(self) -> int:
         return len(self.pairs)
@@ -58,7 +64,19 @@ class CFDCorrectionDataset(Dataset):
         # is linear, so it commutes with the dp - sp difference).
         out = {}
         rp = run_params
-        fields = (("image_sp", sp_arr), ("image_dp", dp_arr), ("residual", res_arr))
+        # Keys are named after the QUANTITY, not "image": psi_sp/psi_dp leave room for
+        # zeta_sp/zeta_dp alongside them, which "image_sp"/"image_dp" did not. The
+        # inner transform dict still uses a generic "image" key -- it handles one
+        # field at a time and does not know or care which quantity it is holding.
+        fields = (("psi_sp", sp_arr), ("psi_dp", dp_arr), ("residual", res_arr))
+        if self.want_r_sp:
+            # r_sp = lap(psi_sp) - zet_sp, built at NATIVE resolution in data.py
+            # because the exact Dirichlet halo needs the per-pair hole geometry, which
+            # lives in the key and never reaches make_input. Routed through the same
+            # transform as the other three: a no-op under `fcn`, and under `expand` it
+            # upsamples an already-correct r_sp rather than taking a Laplacian of an
+            # upsampled field, which is what --laplacian does at cfd_resnet.py:307.
+            fields += (("r_sp", p.load_r_sp()),)
         for name, arr in fields:
             sample = {"image": arr, "run_params": run_params}
             if self.transform is not None:
@@ -344,9 +362,11 @@ def argument_parser(argv=None):
     return args
 
 
-def create_dataset(func, dim, pairs=None):
+def create_dataset(func, dim, pairs=None, want_r_sp=False):
     return CFDCorrectionDataset(
-        pairs=pairs, transform=Compose([partial(func, dim=dim), ToTensor()])
+        pairs=pairs,
+        transform=Compose([partial(func, dim=dim), ToTensor()]),
+        want_r_sp=want_r_sp,
     )
 
 

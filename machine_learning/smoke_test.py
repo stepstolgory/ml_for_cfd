@@ -5,7 +5,7 @@ These do NOT check that the model is *good* -- only that the plumbing works and 
 the network can learn the objective it is actually trained on.
 
 That last clause is the point. The previous version of this file overfit
-``image_sp -> image_dp``: since psi_dp and psi_sp agree to ~7 decimal places, that is a
+``psi_sp -> psi_dp``: since psi_dp and psi_sp agree to ~7 decimal places, that is a
 near-identity map, trivially learnable, and it passed regardless of the state of the
 real SP->residual objective. The guarantee everyone relied on had never been
 established for the task being trained.

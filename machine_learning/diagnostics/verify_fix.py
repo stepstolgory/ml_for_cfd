@@ -30,9 +30,9 @@ import config
 
 _paths.use_dataset("dataset_converged")
 
-from data import pairs_from_index  # noqa: E402
+from data import geometry_from_key, lap5, pairs_from_index, psi_halo  # noqa: E402
 from plotter import load_psi  # noqa: E402
-from poisson_check import lap, poisson_dirichlet, psi_halo  # noqa: E402
+from poisson_check import poisson_dirichlet  # noqa: E402
 
 SCALE = 8
 GRID = 32 * SCALE
@@ -52,7 +52,7 @@ print(f"{'stopping rule':>34} {'rms lap(psi)':>14} {'||dp-true||':>13} {'ratio t
 res = {}
 for name, path in runs.items():
     psi = load_psi(path).astype(np.float64)
-    r = lap(psi_halo(psi, SCALE))
+    r = lap5(psi_halo(psi, SCALE, geometry_from_key(pair.key)))
     err = float(np.linalg.norm(poisson_dirichlet(r)))
     res[name] = err
     print(f"{name:>34} {np.sqrt((r**2).mean()):>14.4e} {err:>13.4e} {err / gap:>13.4f}")

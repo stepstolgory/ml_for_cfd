@@ -86,6 +86,16 @@ LAPLACIAN=${LAPLACIAN:-0}
 LAP_ARG=""
 if [ "${LAPLACIAN}" != "0" ]; then LAP_ARG="--laplacian"; fi
 
+# Add r_sp = lap(psi_sp) - zet_sp as an input plane -- the REAL version of LAPLACIAN,
+# which is only r_sp on the 6 irrotational runs and measured at no effect (+0.0125,
+# CI [-0.004, +0.030], against a paired noise floor of 0.019). Needs a sweep with the
+# 2026-07-30 vorticity dump; on an older one the job aborts in its first seconds with
+# the Re that lack it, rather than assuming zeros.
+#     sbatch --export=ALL,DATASET=dataset_snap8,CV_FOLDS=15,WIDTH=128,R_SP=1 archer2/correction_cv_gpu.slurm
+R_SP=${R_SP:-0}
+RSP_ARG=""
+if [ "${R_SP}" != "0" ]; then RSP_ARG="--r-sp"; fi
+
 # Must match #SBATCH --time above. RESERVE leaves room for the final fold to write its
 # checkpoint and for the shrink calibration that runs after the last epoch.
 WALL_SECONDS=${WALL_SECONDS:-43200}
@@ -95,7 +105,7 @@ cd "${SLURM_SUBMIT_DIR}"
 
 echo "[cv] dataset=${DATASET} folds=${CV_FOLDS} from=${FOLD_START} width=${WIDTH}" \
      "depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING} loss=${LOSS}" \
-     "laplacian=${LAPLACIAN}"
+     "laplacian=${LAPLACIAN} r_sp=${R_SP}"
 echo "[cv] walltime budget ${WALL_SECONDS}s, reserving ${RESERVE}s"
 
 # --- sanity check: is a GPU actually visible? --------------------------------
@@ -146,6 +156,7 @@ for f in $(seq "${FOLD_START}" $((CV_FOLDS - 1))); do
             --depth         "${DEPTH}" \
             --padding-mode  "${PADDING}" \
             ${LAP_ARG} \
+            ${RSP_ARG} \
             --batch-size    16 \
             --epochs        "${EPOCHS}" \
             --lr            "${LR}" \

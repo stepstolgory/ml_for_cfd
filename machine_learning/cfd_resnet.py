@@ -266,9 +266,13 @@ def make_input(batch, device, dtype, cfg, rp_stats):
                    normalised coordinates the inlet/outlet holes sit in the same
                    place at every resolution.
       params    -- derive_params(), tiled as constant planes.
-      laplacian -- lap(psi_sp). See the note below; this is the physics channel.
+      laplacian -- lap(psi_sp). The physics channel that does NOT need a zet dump, and
+                   is only r_sp on the irrotational runs. Measured at no effect.
+      r_sp      -- lap(psi_sp) - zet_sp, the true PDE residual at every Re. Built in
+                   data.py at native resolution, because the exact Dirichlet halo needs
+                   per-pair hole geometry that never reaches this function.
     """
-    x = batch["image_sp"].to(device=device)  # float64
+    x = batch["psi_sp"].to(device=device)  # float64
     mean = x.mean(dim=(1, 2, 3), keepdim=True)
     std = x.std(dim=(1, 2, 3), keepdim=True) + 1e-30
     chans = [((x - mean) / std).to(dtype)]
@@ -307,6 +311,31 @@ def make_input(batch, device, dtype, cfg, rp_stats):
         lap = _laplacian(x)
         chans.append((lap / (_rms(lap) + 1e-30)).to(dtype))
 
+    if getattr(cfg, "use_r_sp", False):
+        # The real version of the plane above: r_sp = lap(psi_sp) - zet_sp, the SP
+        # field's actual PDE residual at EVERY Re rather than only the irrotational 6.
+        #
+        # Three differences from --laplacian, all of which matter:
+        #   * the vorticity is subtracted, so this is the source term of
+        #     lap(c) = (zet_dp - zet_sp) - r_sp and not a vorticity-dominated proxy;
+        #   * the Laplacian is taken against the EXACT Dirichlet boundary ring rather
+        #     than replicate padding, so the first ring -- where the inlet/outlet flux
+        #     enters -- is right rather than approximated;
+        #   * it comes from the batch, computed in data.Pair.load_r_sp at native
+        #     resolution, because the halo needs the per-pair hole geometry from the
+        #     key and that never reaches make_input.
+        #
+        # Calibrate the expectation DOWN. Inverting r_sp alone scores 0.27-7.98 at
+        # Re >= 0 -- worse than predicting nothing -- because grad^-2 amplifies the
+        # neglected (zet_dp - zet_sp) by up to (N/pi)^2 (diagnostics/poisson_check.py).
+        # That does not condemn it as an INPUT, since a network is not obliged to
+        # invert it, but a large gain is not the prediction.
+        #
+        # RMS-normalised per sample, exactly as the laplacian plane is, and for the
+        # same reason: the raw magnitude carries the residual's own N^2 growth.
+        r_sp = batch["r_sp"].to(device=device)
+        chans.append((r_sp / (_rms(r_sp) + 1e-30)).to(dtype))
+
     n, _, h, w = x.shape
     if cfg.use_coords:
         ys = torch.linspace(0, 1, h, device=device, dtype=dtype)
@@ -334,7 +363,7 @@ def make_target(batch, device, dtype, amp_stats):
     Every factor on the right is available from psi_sp alone -- which is the point.
     """
     res = batch["residual"].to(device=device)  # float64
-    sp = batch["image_sp"].to(device=device)
+    sp = batch["psi_sp"].to(device=device)
     rms_res, rms_sp = _rms(res), _rms(sp)
     shape = (res / (rms_res + 1e-300)).to(dtype)
     amp = torch.log10(rms_res.flatten() / (rms_sp.flatten() + 1e-300) + 1e-300)
@@ -394,7 +423,7 @@ def improvement_ratio(shape_pred, amp_pred, batch, device, amp_stats, shrink=1.0
     DP; at or above 1.0 it is making things worse. relative-L2 on the normalised shape
     cannot express this, because it never reconstitutes a field.
     """
-    sp = batch["image_sp"].to(device=device)
+    sp = batch["psi_sp"].to(device=device)
     res_true = batch["residual"].to(device=device)
     res_hat = reconstruct(shape_pred, amp_pred, _rms(sp), amp_stats, shrink)
     n = sp.shape[0]
@@ -416,7 +445,7 @@ def physics_residual(shape_pred, amp_pred, batch, device, amp_stats):
     Those samples are therefore masked out. This is a real limitation of the physics
     term, not a simplification -- extending it means dumping zet from the solver.
     """
-    sp = batch["image_sp"].to(device=device)
+    sp = batch["psi_sp"].to(device=device)
     res_hat = reconstruct(shape_pred, amp_pred, _rms(sp), amp_stats)
     lap = _laplacian(sp + res_hat)[:, :, 1:-1, 1:-1]  # drop the replicate-padded border
 
@@ -438,7 +467,17 @@ def physics_residual(shape_pred, amp_pred, batch, device, amp_stats):
 
 def build_loader(pairs, args, shuffle):
     transform = expand_transform if args.size_mode == "expand" else identity
-    dataset = create_dataset(transform, dim=config.MAX_SIDE_LENGTH, pairs=pairs)
+    # getattr for the same reason make_input uses it: build_loader is handed ad-hoc
+    # namespaces by diagnostics/decompose.py, analyse_checkpoint.py (rebuilt from a
+    # checkpoint that predates the flag) and diagnostics/tests/test_final.py. A bare
+    # args.use_r_sp raises on all three -- which is exactly how 58a8463 broke two of
+    # them. Any NEW loader-affecting flag goes through getattr here.
+    dataset = create_dataset(
+        transform,
+        dim=config.MAX_SIDE_LENGTH,
+        pairs=pairs,
+        want_r_sp=getattr(args, "use_r_sp", False),
+    )
     if args.size_mode == "expand":
         loader = DataLoader(
             dataset,
@@ -567,7 +606,7 @@ def calibrate_shrink(model, loader, device, dtype, args, rp_stats, amp_stats, ga
     for batch in loader:
         x = make_input(batch, device, dtype, args, rp_stats)
         shape_p, amp_p = model(x)
-        sp = batch["image_sp"].to(device=device)
+        sp = batch["psi_sp"].to(device=device)
         res_true = batch["residual"].to(device=device)
         # Unit-gamma correction; scaling it is exact, so no re-forward is needed.
         res_hat = reconstruct(shape_p, amp_p, _rms(sp), amp_stats, 1.0)
@@ -687,6 +726,19 @@ def parse_args():
         "change rather than a silent shift in the baseline.",
     )
     p.add_argument(
+        "--r-sp",
+        dest="use_r_sp",
+        action="store_true",
+        default=False,
+        help="Add r_sp = lap(psi_sp) - zet_sp as an input plane: the SP field's true "
+        "PDE residual at EVERY Reynolds number, and the source term of the Poisson "
+        "problem whose solution is the target. This is the real version of "
+        "--laplacian, which is only r_sp on the 6 irrotational runs and measured at no "
+        "effect (+0.0125, CI [-0.004, +0.030]) against a paired noise floor of 0.019. "
+        "REQUIRES a sweep with the 2026-07-30 vorticity dump (dataset_snap8 or later); "
+        "on an older sweep every rotational pair aborts rather than assuming zeros.",
+    )
+    p.add_argument(
         "--snapshots",
         choices=["none", "train", "both"],
         default="none",
@@ -755,6 +807,30 @@ def main():
         )
     if not pairs:
         raise SystemExit("[data] no runs left after filtering")
+
+    if args.use_r_sp:
+        # r_sp = lap(psi_sp) - zet_sp needs the 2026-07-30 vorticity dump. Without it
+        # Pair.load_r_sp raises -- correctly, since a zero zet on a rotational run is a
+        # different equation, not an approximation -- but it raises from a DataLoader
+        # worker partway into epoch 1, after [config] and [data] have printed a
+        # healthy-looking startup. On a 12 h allocation that is minutes of GPU time and
+        # a traceback that names data.py rather than the cause. Checked here, before
+        # the split and the loaders, it is a named abort in the first seconds.
+        #
+        # Irrotational runs are exempt by construction: zet IS identically zero there
+        # and the solver writes no file, which is the one case load_r_sp fills in.
+        no_zet = sorted({float(p.re) for p in pairs
+                         if p.re >= 0 and not (p.single_zet and p.double_zet)})
+        if no_zet:
+            raise SystemExit(
+                f"[data] --r-sp needs a vorticity dump and {config.DATASET_NAME} has "
+                f"none at Re = {no_zet}. Sweeps before 2026-07-30 carry no zet_<run>."
+                f"dat; use dataset_snap8 or later, or re-run scripts/dataset.py index "
+                f"if the files exist but the index predates the zet columns."
+            )
+        n_irrot = sum(1 for p in pairs if p.re < 0)
+        print(f"[data] --r-sp: vorticity present for all {len(pairs) - n_irrot} "
+              f"rotational pair(s); {n_irrot} irrotational pair(s) use zet == 0")
 
     if args.held_out_re_values:
         # Named Re, checked against what is present. pick_held_out_re and cv_folds_re
@@ -870,6 +946,7 @@ def main():
     in_channels = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
     in_channels += (5 if args.use_convergence else 3) if args.use_params else 0
     in_channels += 1 if args.use_laplacian else 0
+    in_channels += 1 if args.use_r_sp else 0
     if args.use_convergence and not args.use_params:
         raise SystemExit(
             "[config] the convergence feature rides in the conditioning params "
@@ -888,6 +965,7 @@ def main():
         f"in_ch={in_channels} params={n_params / 1e3:.0f}k "
         f"receptive_field={model.receptive_field} loss={args.loss} "
         f"padding={args.padding_mode} laplacian={args.use_laplacian} "
+        f"r_sp={args.use_r_sp} "
         f"snapshots={args.snapshots} convergence={args.use_convergence}"
     )
 

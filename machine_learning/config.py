@@ -33,7 +33,7 @@ RESULTS_DIR = os.path.join(PROJECT_ROOT, "results")
 # incident described above -- anything reaching config without passing --dataset (a bare
 # `python data.py` cache warm, a diagnostic, a notebook) would have silently used a
 # sweep whose absolute numbers are not quotable. Move this whenever the sweep moves.
-DEFAULT_DATASET = "dataset_spdpconv"
+DEFAULT_DATASET = "dataset_snap8"
 DATASET_NAME = os.environ.get("CFD_DATASET", DEFAULT_DATASET)
 DATASET_DIR = os.path.join(DATA_DIR, "datasets", DATASET_NAME)
 INDEX_CSV = os.path.join(DATASET_DIR, "dataset_index.csv")
@@ -62,6 +62,7 @@ def set_dataset(name: str) -> None:
 def describe_dataset() -> str:
     """One-line provenance string -- print it into every run's log."""
     return f"dataset={DATASET_NAME} dir={DATASET_DIR}"
+
 
 # Reproducibility
 SEED = 0

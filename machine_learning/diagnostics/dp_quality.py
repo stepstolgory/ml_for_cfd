@@ -23,8 +23,14 @@ import config
 
 _paths.use_dataset("dataset_converged")
 
-from data import load_index, pairs_from_index  # noqa: E402
-from poisson_check import lap, poisson_dirichlet, psi_halo  # noqa: E402
+from data import (  # noqa: E402
+    geometry_from_key,
+    lap5,
+    load_index,
+    pairs_from_index,
+    psi_halo,
+)
+from poisson_check import poisson_dirichlet  # noqa: E402
 
 MBASE = 32
 rows = {r["key"]: r for r in load_index()}
@@ -46,8 +52,9 @@ for p in sorted(pairs, key=lambda q: q.grid_nx):
     sp, dp, c = p.load()
     s = p.grid_nx // MBASE
 
-    dp_err = poisson_dirichlet(lap(psi_halo(dp, s)))   # psi_dp - psi_true
-    sp_err = poisson_dirichlet(lap(psi_halo(sp, s)))   # psi_sp - psi_true
+    geom = geometry_from_key(p.key)
+    dp_err = poisson_dirichlet(lap5(psi_halo(dp, s, geom)))   # psi_dp - psi_true
+    sp_err = poisson_dirichlet(lap5(psi_halo(sp, s, geom)))   # psi_sp - psi_true
 
     nc = float(np.linalg.norm(c))
     nd = float(np.linalg.norm(dp_err))

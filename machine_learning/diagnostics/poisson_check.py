@@ -44,7 +44,8 @@ vorticity difference and no amount of model capacity substitutes for it.
 Halo handling. psi_<n>.dat stores only the interior 1:m,1:n, so laplacian(psi) at the
 first ring needs the boundary values back. They are deterministic -- boundarypsi
 (F-MPI/boundary_mpi.f90) builds them from integer geometry times v_infill -- so they are
-reconstructed exactly here rather than approximated. c needs no such treatment: psi_sp and
+reconstructed exactly in data.psi_halo rather than approximated. c needs no such
+treatment: psi_sp and
 psi_dp are given the SAME boundary values (same formula, differing only by the wp cast),
 so c's halo is zero to ~1e-7 relative.
 """
@@ -58,54 +59,19 @@ from scipy.fft import dstn, idstn
 import _paths  # noqa: F401  -- repo-relative sys.path, CFD_DATASET override
 import config
 
-_paths.use_dataset("dataset_snap4ws")
+_paths.use_dataset("dataset_snap8")
 
-from data import pairs_from_index  # noqa: E402
+from data import lap5, pairs_from_index  # noqa: E402
 
-# Base geometry, from dataset_converged/inputs.dat (identical for every run).
-WRBASE, HBASE, WBBASE, BBASE, V_INFILL, MBASE = 5, 15, 5, 10, 1.0, 32
-
-
-def psi_halo(field, scale):
-    """Re-attach the Dirichlet boundary ring that the solver applied but did not write.
-
-    Mirrors boundarypsi (F-MPI/boundary_mpi.f90): flux = v_infill*wr is carried along the
-    floor past the inlet and up the right wall below the outlet, with linear ramps across
-    each hole. Everything else is zero, as the arrays are zeroed at allocation.
-
-    `field` is [y, x] with y increasing upward (load_psi's convention, matching the
-    solver's j index), so row 0 of the padded array is the j=0 floor.
-    """
-    n, m = field.shape
-    b, h = BBASE * scale, HBASE * scale
-    wr, wb = WRBASE * scale, WBBASE * scale
-    flux = V_INFILL * wr
-    slope_r, slope_b = V_INFILL, V_INFILL * wr / wb
-
-    out = np.zeros((n + 2, m + 2), dtype=np.float64)
-    out[1:-1, 1:-1] = field
-
-    # Floor, j = 0. Fortran i runs 1..m -> padded column index i.
-    for i in range(b + 1, b + wb):
-        out[0, i] = slope_b * (i - b)
-    out[0, b + wb : m + 1] = flux
-
-    # Right wall, i = m+1.
-    out[1 : h + 1, m + 1] = flux
-    for j in range(h + 1, h + wr):
-        out[j, m + 1] = slope_r * (h + wr - j)
-    return out
-
-
-def lap(padded):
-    """5-point Laplacian on the interior of a haloed array, h = 1 (solver units)."""
-    return (
-        padded[2:, 1:-1]
-        + padded[:-2, 1:-1]
-        + padded[1:-1, 2:]
-        + padded[1:-1, :-2]
-        - 4.0 * padded[1:-1, 1:-1]
-    )
+# psi_halo, lap5 and the hole geometry moved into data.py on 2026-08-01, so the
+# training path (--r-sp) and this diagnostic form r_sp from ONE implementation rather
+# than two copies that can drift. Two things changed with the move and neither alters
+# a number here: the geometry is read per-pair from the key instead of the hardcoded
+# WRBASE/HBASE/... block that used to sit here, which is what lets the construction
+# survive a change of geometry (Level 3 transfer); and the zero-width-hole divide is
+# guarded. Verified inert -- the full 17-Re output is byte-identical across the move,
+# and Pair.load_r_sp matches the old `lap(psi_halo(sp, scale)) - zet_sp` exactly on
+# all 102 pairs of dataset_snap8.
 
 
 def poisson_dirichlet(f):
@@ -166,18 +132,18 @@ print(
 
 for p in sorted(usable, key=lambda q: (q.grid_nx, q.re)):
     sp, dp, c = p.load()
-    scale = p.grid_nx // MBASE
 
-    # zet lives on the interior only, and so does lap(psi_halo(...)), so no halo is
+    # zet lives on the interior only, and so does lap5(psi_halo(...)), so no halo is
     # needed for the vorticity: the source term is only ever evaluated in the bulk.
+    # Still needed here for dzet, which load_r_sp has no reason to return.
     if p.re < 0:
         zet_sp = zet_dp = np.zeros_like(c)
     else:
         zet_sp, zet_dp = p.load_zet()
 
-    r_sp = lap(psi_halo(sp, scale)) - zet_sp  # the SP field's PDE residual
+    r_sp = p.load_r_sp()  # the SP field's PDE residual; same re < 0 branch internally
     dzet = zet_dp - zet_sp  # NOT available at inference time
-    lap_c = lap(np.pad(c, 1))  # c's halo is 0 -- see the docstring
+    lap_c = lap5(np.pad(c, 1))  # c's halo is 0 -- see the docstring
 
     # 1. the identity, now with every term present rather than assumed zero
     ident = rel(lap_c, dzet - r_sp)

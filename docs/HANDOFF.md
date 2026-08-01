@@ -361,9 +361,16 @@ Run it against `dataset_snap4ws` to see it fail the way it should: `45 run(s) no
 > the error. It means only: do not read `snap_error` as a graded depth comparable across
 > runs. Full measurement in `diagnostics/README.md`.
 
-Local copy is at `data/datasets/dataset_snap8` (5.4 GB); the archive is
-`~/cfd_data/archives/dataset_snap8.tar` (5.7 GB, rooted at `data/datasets/`), extract with
-`--strip-components=1 -C ~/cfd_data`. For a future sweep, see "Checking a sweep" under
+The archive is `dataset_snap8.tar` (5.4 GB, rooted at `data/datasets/`) under whichever
+`archives/` directory the machine's `data` symlink points at — `~/cfd_data/archives` on
+Machine B, `~/projects/data/ml_in_cfd/archives` on Machine A. Extract with
+`--strip-components=1 -C <that data dir>`, which lands it at `data/datasets/dataset_snap8`
+(5.4 GB). **The archive carries `inputs.dat` but no `dataset_index.csv`**, so run
+`scripts/dataset.py qc` then `index` after extracting; expect `102 matched pair(s), 204
+run(s) checked, 0 problem(s)` and `102 matched pair(s) + 816 snapshot row(s)`. Extracted
+and re-checked on Machine A 2026-08-01: `sweep_acceptance.py --reference dataset_spdpconv
+--fields` passes every check, 1024² fields bit-identical, 17 of 17. For a future sweep,
+see "Checking a sweep" under
 "Running things" — the binary is checkable the moment the job starts, the log only once
 the single-precision runs begin at `nrun=103`, and `sweep_acceptance.py` closes it out.
 
@@ -518,9 +525,42 @@ already known to be under 0.08, and §2b is a better use of the slot.
 All at width 128, all cross-validated, all paired against the leave-one-out result on the
 same folds.
 
-- **`r_sp` as an input channel.** `r_sp = ∇²ψ_sp − ζ_sp` for every Re — the real version of
-  the `--laplacian` flag, which is `ζ_sp + r_sp` for Re ≥ 0 and only exactly `r_sp` on the
+- **`r_sp` as an input channel. BUILT 2026-08-01, not yet trained** — `--r-sp`, see the
+  flag reference. `r_sp = ∇²ψ_sp − ζ_sp` for every Re, the real version of the
+  `--laplacian` flag, which is `ζ_sp + r_sp` for Re ≥ 0 and only exactly `r_sp` on the
   irrotational runs.
+
+  The construction is shared with `poisson_check.py` rather than reimplemented:
+  `data.psi_halo` / `lap5` / `Pair.load_r_sp` are now the single source, and the
+  diagnostic imports them. Verified exact against the old inline construction on **all
+  102 pairs of `dataset_snap8`**, and `poisson_check.py`'s output is byte-identical
+  across the move at all 17 Re. Two differences from `--laplacian` that matter: the
+  Laplacian is taken against the **exact Dirichlet halo** rather than replicate padding,
+  so the first ring — where the inlet/outlet flux enters — is right; and the hole
+  geometry is read **per pair from the key**, not hardcoded, so it survives the Level 3
+  geometry change. `diagnostics/tests/test_r_sp.py` covers it, 22 checks including two
+  failure injections.
+
+  **The run to do, with the commands.** 15 folds, width 128, `--r-sp`, on
+  `dataset_snap8`, paired against `14562431`. That baseline is valid across the two
+  sweeps because snap8's converged SP half is bit-identical to `dataset_spdpconv` —
+  state that assumption in the write-up rather than leaving it implicit.
+
+  Local checks first (all pass as of 2026-08-01; re-run after any edit to the path):
+
+  ```bash
+  cd machine_learning/diagnostics/tests && ../../../.venv/bin/python test_r_sp.py && ../../../.venv/bin/python test_final.py && ../../../.venv/bin/python test_snapshots.py
+  ```
+
+  A 2-epoch local smoke run, which should print `in_ch=9` and `r_sp=True`:
+
+  ```bash
+  cd machine_learning && ../.venv/bin/python cfd_resnet.py --dataset dataset_snap8 --size-mode fcn --min-side 64 --max-side 128 --width 16 --epochs 2 --batch-size 4 --num-workers 0 --held-out-re 2 --r-sp --out-dir runs/_rsp_smoke
+  ```
+
+  Then sync (**all three**, from the repo root — the destinations are independent) and
+  submit; the full sequence including the banner check is under "Running things" →
+  "Submitting the `--r-sp` CV run".
 
   > Keep the expectation calibrated: **inverting `r_sp` is now known to fail at Re ≥ 0**
   > (0.27–7.98, mostly worse than predicting nothing). That does not condemn it as an
@@ -834,6 +874,72 @@ ls /work/e609/e609/smikoyan/data/datasets/dataset_spdpconv/dataset_index.csv
 `/work/e609/e609/smikoyan`. If that path is missing, the job dies at `[data]` with a
 `FileNotFoundError`.
 
+### Submitting the `--r-sp` CV run
+
+The full sequence, 2026-08-01. **Run the rsyncs yourself** — ARCHER2 needs
+keyboard-interactive auth and cannot be automated.
+
+```bash
+cd ~/projects/ml_in_cfd && rsync -avz --progress --exclude='__pycache__/' --exclude='*.pyc' --exclude='build/' --exclude='_cache/' --exclude='tutorial_data/' --exclude='runs/' --exclude='logs/' --exclude='*.pdf' --exclude='*.dat' --exclude='*.pt' F-MPI F-SER machine_learning scripts docs smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/
+```
+
+```bash
+cd ~/projects/ml_in_cfd && rsync -avz --include='archer2/' --include='archer2/correction_gpu.slurm' --include='archer2/correction_cv_gpu.slurm' --include='archer2/capacity_sweep_gpu.slurm' --include='cfd_resnet.py' --include='config.py' --include='create_cfd_dataset.py' --include='data.py' --include='ml_plotter.py' --include='analyse_checkpoint.py' --include='diagnose_residuals.py' --include='summarise_cv.py' --include='collect_runs.py' --exclude='*' machine_learning/ smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/machine_learning_gpu/
+```
+
+```bash
+cd ~/projects/ml_in_cfd && rsync -avz scripts/plotter.py smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/scripts/
+```
+
+**The second one is the one that matters here** and is the easiest to skip: `data.py`,
+`create_cfd_dataset.py`, `cfd_resnet.py` and `correction_cv_gpu.slurm` all changed for
+`--r-sp`, and only that rsync carries them to the GPU path. Confirm the knob landed, and
+that snap8 is indexed there — want `4` and the path:
+
+```bash
+ssh smikoyan@login.archer2.ac.uk 'grep -c R_SP /work/e609/e609/smikoyan/machine_learning_gpu/archer2/correction_cv_gpu.slurm; ls /work/e609/e609/smikoyan/data/datasets/dataset_snap8/dataset_index.csv'
+```
+
+If the index is absent, run `scripts/dataset.py qc` then `index` on that sweep's
+`inputs.dat` there first — the sweep was built on ARCHER2 but the index may never have
+been written. Then warm the cache on the login node, or the `amp_stats` pre-pass parses
+raw text on a compute node:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu && module -q load pytorch/2.9.1a0 && CFD_DATASET=dataset_snap8 python data.py
+```
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,DATASET=dataset_snap8,CV_FOLDS=15,WIDTH=128,R_SP=1 archer2/correction_cv_gpu.slurm
+```
+
+`DATASET` is **not** optional: it defaults to `dataset_spdpconv`, which has no ζ, and
+`R_SP=1` against it aborts at startup (correctly, but it wastes the queue slot).
+
+**Read the banners within the first minute.** A *missing* field, not a wrong value, is the
+stale-sync signature, and skipping this has cost three allocations:
+
+```bash
+grep -m2 -E '^\[cv\]|^\[config\]|^\[data\] --r-sp' /work/e609/e609/smikoyan/machine_learning_gpu/logs/cfd-cv-gpu-<JOBID>.out
+```
+
+Want `r_sp=1` in `[cv]`, `r_sp=True` and `in_ch=9` in `[config]`, and a
+`[data] --r-sp: vorticity present for all N rotational pair(s)` line. No `r_sp=` field in
+`[cv]` at all means the second rsync did not take — cancel and re-run it.
+
+When it lands:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning && python diagnostics/paired_cv.py --baseline 14562431 --candidate <JOBID>
+```
+
+**Read it against σ = 0.019**, the measured paired re-run noise. Ask for the per-grid and
+per-Re breakdown as well as the mean: if `r_sp` helps, the gain should **not** concentrate
+on the irrotational pairs, since those are the only ones where `--r-sp` and `--laplacian`
+are the same quantity. And keep the expectation calibrated — inverting `r_sp` is already
+known to be useless at inference (0.27–7.98 at Re ≥ 0), so a large gain is not the
+prediction.
+
 ### Checking a sweep — what is verifiable when
 
 The GPU jobs announce their whole configuration in the first minute. **A solver sweep does
@@ -1045,10 +1151,12 @@ command above is written for Machine B.
   Use `bash -c`, not `bash -lc`: the login shell re-runs the profile and eats shell
   variable assignments made in the command string. Prefer literal paths over variables,
   and use `<<PYEOF` heredocs rather than nested quotes for Python.
-- **Python:** `.venv/bin/python` — **3.14.4**, numpy 2.3.5, pandas 2.3.3, torch
-  2.12.1+cu130. Invoking it as `../.venv/bin/python` from `machine_learning/` prints two
-  harmless `sys.prefix` RuntimeWarnings; they are cosmetic, not a broken venv. The
-  Windows-side Pythons have no numpy/torch at all.
+- **Python:** `.venv/bin/python`, and **the version differs by machine** — see the table
+  above, which is authoritative: **3.14.4 / torch 2.12.1+cu130 on Machine B**, **3.12.3 /
+  torch 2.13.0+cu130 on Machine A** (confirmed 2026-08-01). numpy 2.3.5 on both. Invoking
+  it as `../.venv/bin/python` from `machine_learning/` prints two harmless `sys.prefix`
+  RuntimeWarnings; they are cosmetic, not a broken venv. The Windows-side Pythons have no
+  numpy/torch at all.
 - **Do not confuse `.venv/` with `ML/.venv/`.** Both exist; the correction pipeline uses
   the repo-root `.venv`.
 - **`*.slurm` is no longer blanket-ignored** (fixed in `7bc4f65`). `archer2/*.slurm` and
@@ -1189,3 +1297,42 @@ that default is load-bearing rather than cautious. Every consumer in the repo fi
 was just written on the way there. Returning them by default would have added samples to
 `poisson_check.py`, `amp_bound.py`, `dp_quality.py`, the SVC and every other diagnostic,
 changing published numbers with no edit to any of those files.
+
+### Flags added 2026-08-01 — the true PDE residual as an input
+
+| flag | default | what it does |
+|---|---|---|
+| `--r-sp` | off | Add `r_sp = ∇²ψ_sp − ζ_sp` as an input plane, RMS-normalised per sample. `in_ch` 8 → 9. The real version of `--laplacian`: the vorticity is subtracted, so this is the source term of `∇²c = (ζ_dp − ζ_sp) − r_sp` rather than a vorticity-dominated proxy, and the Laplacian is taken against the **exact Dirichlet halo** rather than replicate padding. **Requires a sweep with the ζ dump**; on an older one the trainer aborts in its first seconds listing the Re that lack it, rather than assuming zeros. Slurm: `--export=ALL,DATASET=dataset_snap8,R_SP=1`. |
+
+**`config.DEFAULT_DATASET` moved to `dataset_snap8`** in the same commit. That is what a bare
+`python data.py`, a diagnostic, or a notebook reads when `CFD_DATASET` is unset — so anything
+re-derived without an explicit dataset now lands on snap8 rather than `dataset_spdpconv`. The
+two agree on the converged half by construction, but pin `CFD_DATASET` when reproducing an
+older number.
+
+**The batch keys were renamed in the same commit**: `image_sp`/`image_dp` → **`psi_sp`/`psi_dp`**,
+so `zeta_sp`/`zeta_dp` can join them for §2b without a second rename. The new plane's key is
+`r_sp`. The transform's *internal* `sample["image"]` is unchanged and should stay that way —
+it handles one field at a time and does not know which quantity it holds, which is what lets
+one transform serve all of them.
+
+Three things about the construction, because the obvious reading is wrong on each:
+
+- **It is built in `data.py`, not `make_input`.** The exact halo needs the per-pair hole
+  geometry, which lives in the *key* and never reaches `make_input` — the batch carries only
+  `run_params` (re, scale), `grid_nx`, `snap_error` and `snapshot`.
+- **The geometry is parsed from the key, not hardcoded.** `geometry_from_key` reads
+  `rw`/`rl`/`bw`/`bl` (and optional `vi`), so the channel stays correct under the Level 3
+  geometry change. A hole of **width 0 is legitimate** — that is what "remove a hole" means —
+  so the guard is on a token being *absent*, never on a value being zero.
+- **`poisson_check.py`, `dp_quality.py`, `poisson_why.py` and `verify_fix.py` now import the
+  shared helpers** instead of carrying their own copies. All four outputs verified unchanged.
+
+> **A pre-existing bug surfaced while doing this and is NOT fixed.** Importing
+> `poisson_check` executes its module body, including `_paths.use_dataset(...)`, which
+> **overrides the dataset the importing script just chose**. `dp_quality.py` sets
+> `dataset_converged` on line 24 and then loses it on line 27. So those three diagnostics
+> have been running against whatever `poisson_check`'s default was, not the sweep
+> `diagnostics/README.md` records for them. The fix is to move each script's `use_dataset`
+> call below the import, or give `poisson_check` a `__main__` guard — left alone because it
+> changes which sweep three published-number diagnostics read. **Decide before the write-up.**

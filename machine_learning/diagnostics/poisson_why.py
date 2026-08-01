@@ -32,8 +32,8 @@ import config
 
 _paths.use_dataset("dataset_converged")
 
-from data import pairs_from_index  # noqa: E402
-from poisson_check import lap, poisson_dirichlet, psi_halo, rel  # noqa: E402
+from data import geometry_from_key, lap5, pairs_from_index, psi_halo  # noqa: E402
+from poisson_check import poisson_dirichlet, rel  # noqa: E402
 
 MBASE = 32
 
@@ -55,7 +55,8 @@ print(f"{'grid':>6} {'rms lap(psi_dp)':>16} {'rms lap(psi_sp)':>16} {'ratio':>8}
 for p in sorted(pairs, key=lambda q: q.grid_nx):
     sp, dp, _c = p.load()
     s = p.grid_nx // MBASE
-    ld, ls = lap(psi_halo(dp, s)), lap(psi_halo(sp, s))
+    geom = geometry_from_key(p.key)
+    ld, ls = lap5(psi_halo(dp, s, geom)), lap5(psi_halo(sp, s, geom))
     rd, rs = float(np.sqrt((ld**2).mean())), float(np.sqrt((ls**2).mean()))
     print(f"{p.grid_nx:>6} {rd:>16.4e} {rs:>16.4e} {rd / rs:>8.3f}")
 
@@ -65,7 +66,7 @@ print(f"{'grid':>6}" + "".join(f"{'keep ' + str(k):>11}" for k in KEEPS))
 for p in sorted(pairs, key=lambda q: q.grid_nx):
     sp, _dp, c = p.load()
     s = p.grid_nx // MBASE
-    r_sp = lap(psi_halo(sp, s))
+    r_sp = lap5(psi_halo(sp, s, geometry_from_key(p.key)))
     row = []
     for k in KEEPS:
         src = -r_sp if k >= 1.0 else -lowpass(r_sp, k)
