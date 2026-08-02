@@ -67,7 +67,8 @@ asking it to learn the extrapolation.
 > **This file is current state and forward instructions only.** Everything settled,
 > superseded or retracted lives in `docs/HISTORY.md` — the 2026-07-27 diagnosis, the
 > DP-reference and SP-window-mode arc, the full result arc of jobs 14545701 / 14550702 /
-> 14551869 / 14551943, the CPU-era cost and amplitude analysis, and the six silent drifts
+> 14551869 / 14551943, the r_sp input channel and why it lost, the CPU-era cost and
+> amplitude analysis, and the six silent drifts
 > between this repo and the ARCHER2 build. Go there for *why*; nothing in it is current.
 >
 > **Keep it that way.** When something here is finished, move the narrative across rather
@@ -525,91 +526,14 @@ already known to be under 0.08, and §2b is a better use of the slot.
 All at width 128, all cross-validated, all paired against the leave-one-out result on the
 same folds.
 
-- **`r_sp` as an input channel — DONE 2026-08-01, and the answer is NO (job 14597201).**
-  `--r-sp`, 15 folds, width 128, `dataset_snap8`. Paired against `14562431` on identical
-  folds:
-
-  ```
-  robust  +0.0478 +- 0.0564   95% CI [+0.0166, +0.0791]   2/15 better   WORSE
-  damped  +0.0307 +- 0.0627   95% CI [-0.0040, +0.0654]   4/15 better   not separated
-  ```
-
-  **This is a genuine small negative, not an unresolved one.** The robust interval
-  excludes zero and +0.048 is ~2.5× the measured paired re-run floor of σ = 0.019. It is
-  worse at *every* grid, and worst at 1024² (+0.079, better in 3/15) — the grid with the
-  most signal, which is the same pattern `--laplacian` showed. Standalone it still works:
-  plateau **0.6597**, CI [0.550, 0.770], 1/15 folds above 1.0. So Level 1 survives; the
-  channel just costs a little. Damped does not separate, so the honest one-line summary is
-  "no benefit, and probably a small cost".
-
-  **Why, and it is not what I first guessed** (`diagnostics/r_sp_content.py`). The
-  hypothesis was that r_sp is float32 rounding amplified by the Laplacian. **Refuted**:
-  rms(r_sp) is 0.81× the rounding floor at 32² but **87.8×** it at 1024², so r_sp is real
-  signal. The actual finding is spectral —
-
-  ```
-  grid    ratio to rounding floor    ac(r_sp)    ac(c)
-    32              0.81              -0.4232   0.9504
-   128              3.64              -0.7083   0.9935
-   512             14.62              -0.9465   0.9997
-  1024             87.78              -0.9626   0.9995
-  ```
-
-  — lag-1 autocorrelation of **−0.96** against **+0.9995** for the correction. Negative
-  lag-1 means sign alternating cell to cell: the Laplacian is a high-pass operator, so
-  r_sp is concentrated at the **grid scale** while `c` is the globally smooth mode that
-  forced a 257-pixel receptive field. Bridging them *is* the inverse Laplacian — the
-  operation `poisson_check.py` already measured failing at inference through `(N/π)²`
-  amplification. The network was handed the right physics at the wrong end of the
-  spectrum.
-
-  **This strengthens §2b rather than damaging it**: it is direct evidence for doing the
-  inversion **exactly** instead of hoping the network learns it implicitly.
-
-  The build notes below stand — the plumbing is correct and tested, the result is simply
-  negative. `--r-sp` defaults off, so nothing needs reverting.
-
-  `r_sp = ∇²ψ_sp − ζ_sp` for every Re, the real version of the `--laplacian` flag, which
-  is `ζ_sp + r_sp` for Re ≥ 0 and only exactly `r_sp` on the irrotational runs.
-
-  The construction is shared with `poisson_check.py` rather than reimplemented:
-  `data.psi_halo` / `lap5` / `Pair.load_r_sp` are now the single source, and the
-  diagnostic imports them. Verified exact against the old inline construction on **all
-  102 pairs of `dataset_snap8`**, and `poisson_check.py`'s output is byte-identical
-  across the move at all 17 Re. Two differences from `--laplacian` that matter: the
-  Laplacian is taken against the **exact Dirichlet halo** rather than replicate padding,
-  so the first ring — where the inlet/outlet flux enters — is right; and the hole
-  geometry is read **per pair from the key**, not hardcoded, so it survives the Level 3
-  geometry change. `diagnostics/tests/test_r_sp.py` covers it, 22 checks including two
-  failure injections.
-
-  **The run — DONE as job 14597201; result above. Commands kept because they are the
-  template for the next CV sweep.** 15 folds, width 128, `--r-sp`, on
-  `dataset_snap8`, paired against `14562431`. That baseline is valid across the two
-  sweeps because snap8's converged SP half is bit-identical to `dataset_spdpconv` —
-  state that assumption in the write-up rather than leaving it implicit.
-
-  Local checks first (all pass as of 2026-08-01; re-run after any edit to the path):
-
-  ```bash
-  cd machine_learning/diagnostics/tests && ../../../.venv/bin/python test_r_sp.py && ../../../.venv/bin/python test_final.py && ../../../.venv/bin/python test_snapshots.py
-  ```
-
-  A 2-epoch local smoke run, which should print `in_ch=9` and `r_sp=True`:
-
-  ```bash
-  cd machine_learning && ../.venv/bin/python cfd_resnet.py --dataset dataset_snap8 --size-mode fcn --min-side 64 --max-side 128 --width 16 --epochs 2 --batch-size 4 --num-workers 0 --held-out-re 2 --r-sp --out-dir runs/_rsp_smoke
-  ```
-
-  Then sync (**all three**, from the repo root — the destinations are independent) and
-  submit; the full sequence including the banner check is under "Running things" →
-  "Submitting the `--r-sp` CV run".
-
-  > Keep the expectation calibrated: **inverting `r_sp` is now known to fail at Re ≥ 0**
-  > (0.27–7.98, mostly worse than predicting nothing). That does not condemn it as an
-  > *input* — a network is not obliged to invert it, and it is still the source term of the
-  > right equation — but the case for a large gain is much weaker than it was this morning.
-  > §2b is the stronger use of the same measurement.
+- ~~**`r_sp` as an input channel.**~~ **DONE 2026-08-01 — the answer is no.** Job 14597201,
+  paired +0.0478, CI [+0.0166, +0.0791], 2/15 folds better: a real small *cost*, at ~2.5×
+  the σ = 0.019 floor. Do not re-propose it; see "Questions that are settled". The reason
+  is spectral and it **strengthens §2b** — full narrative in `docs/HISTORY.md`, "The r_sp
+  input channel". The flag, the shared `data.py` construction and
+  `diagnostics/tests/test_r_sp.py` all stay; `--r-sp` defaults off, so nothing needs
+  reverting, and the submit sequence under "Running things" is the template for the next
+  CV sweep.
 - **Snapshot augmentation.** `--snapshots train`, which validates on converged pairs only.
   Compare paired against the same folds unaugmented; it has to beat them on the
   *unaugmented* test set to count.

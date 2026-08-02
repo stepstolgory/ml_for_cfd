@@ -961,3 +961,97 @@ inconsistent and it passed as "0 problems" — the check was structurally blind 
 a missing log field. And the fix for the count was initially sought in `-nsnap` when the
 parameter that controls placement is the *spacing*; see `model_fixes_explained.md` §0,
 "most of X is not useful" does not imply "take less X".
+
+---
+
+## The r_sp input channel (2026-08-01) — built, tested, and a measured negative
+
+HANDOFF §4's first experiment. Built, run as job 14597201, and the answer is no. The flag
+and its plumbing remain in the repo — `--r-sp` defaults off — so this is a recorded result
+rather than something to revert.
+
+### What it was
+
+`r_sp = ∇²ψ_sp − ζ_sp` is the SP field's true PDE residual and the source term of
+`∇²c = (ζ_dp − ζ_sp) − r_sp`, whose solution is the correction. It is the real version of
+`--laplacian`, which is `ζ_sp + r_sp` at Re ≥ 0 and only exactly `r_sp` on the 6
+irrotational runs. `dataset_snap8` dumps ζ at every Re, so the true quantity became
+formable for the first time.
+
+Two things were done properly and are worth knowing if the code is revisited:
+
+- **One construction, not two.** `psi_halo`, `lap5` and the hole geometry moved out of
+  `diagnostics/poisson_check.py` into `machine_learning/data.py` beside the new
+  `Pair.load_r_sp()`, and the four diagnostics that used them now import from there.
+  Verified exact against the old inline construction on **all 102 pairs of
+  `dataset_snap8`**, with `poisson_check.py`'s output byte-identical across the move at
+  all 17 Re and on the irrotational-only branch.
+- **Geometry from the key, not constants.** `geometry_from_key` reads `rw`/`rl`/`bw`/`bl`
+  (and optional `vi`), so the channel survives the Level 3 geometry change. A hole of
+  width 0 is legitimate — it is what "remove a hole" means — so absence is signalled by a
+  *missing token*, never by a zero value.
+
+The Laplacian is also taken against the **exact Dirichlet halo** rather than replicate
+padding, so the first ring, where the inlet/outlet flux enters, is right rather than
+approximated. `diagnostics/tests/test_r_sp.py` covers the path in 22 checks including two
+deliberate failure injections.
+
+### The result — job 14597201
+
+15 folds, width 128, `dataset_snap8`, paired against `14562431` on identical folds
+(partitions matched 15/15; same width, depth, epochs, padding and loss; `in_ch` 8 → 9 the
+only difference):
+
+```
+robust  +0.0478 +- 0.0564   95% CI [+0.0166, +0.0791]   2/15 better   WORSE
+damped  +0.0307 +- 0.0627   95% CI [-0.0040, +0.0654]   4/15 better   not separated
+```
+
+**A genuine small negative, not an unresolved one.** The robust interval excludes zero at
+roughly 2.5× the measured paired re-run floor of σ = 0.019. Worse at every grid, worst at
+1024² (+0.079, better in 3/15) — the grid with the most signal, and the same pattern
+`--laplacian` showed. Standalone the model still works: plateau **0.6597**, CI [0.550,
+0.770], 1/15 folds above 1.0, so Level 1 was never in danger. Damped does not separate, so
+the fair summary is "no benefit, probably a small cost".
+
+### Why — and the first explanation was wrong
+
+`diagnostics/r_sp_content.py` was written to test the hypothesis that r_sp is float32
+rounding amplified by the Laplacian. **Its own first column refutes that**, and the
+refutation is kept rather than quietly rewritten:
+
+```
+grid    ratio to rounding floor    ac(r_sp)    ac(c)
+  32              0.81              -0.4232   0.9504
+  64              2.11              -0.5686   0.9772
+ 128              3.64              -0.7083   0.9935
+ 256              7.00              -0.8885   0.9987
+ 512             14.62              -0.9465   0.9997
+1024             87.78              -0.9626   0.9995
+```
+
+`rms(r_sp)` against the rounding floor `sqrt(20)·eps·rms(ψ_sp)` runs 0.81 at 32² but
+**87.8 at 1024²**. r_sp is real signal, not rounding.
+
+**The actual explanation is spectral.** Lag-1 autocorrelation of r_sp is −0.42 at 32²
+falling to **−0.96** at 1024², against **+0.95 to +0.9995** for the correction `c`.
+Negative lag-1 means the field alternates sign cell to cell: the Laplacian is a high-pass
+operator, so r_sp is concentrated at the **grid scale**, while the target is the globally
+smooth mode that forced a 257-pixel receptive field in the first place. Bridging the two
+*is* the inverse Laplacian — precisely the operation `poisson_check.py` measured failing
+at inference through `(N/π)²` amplification. **The network was handed the right physics at
+the wrong end of the spectrum.**
+
+### What it settles, and what it does not
+
+- **Settled:** do not feed r_sp to the network as an input plane. Together with the
+  `--laplacian` null this closes the "give it more physics as a channel" line.
+- **Not settled, and strengthened:** §2b's proposal to retarget the network at
+  `ζ_dp − ζ_sp` and recover ψ through an *exact* Poisson solve. This result is evidence
+  **for** doing the inversion explicitly rather than hoping a convolutional network learns
+  it implicitly, which is the whole premise of §2b.
+- **The transferable rule.** A quantity being the physically correct one does not make it
+  a useful input. Check where it sits in the spectrum relative to the target first — one
+  autocorrelation column, an afternoon, against a five-hour GPU sweep. That check now
+  exists as `r_sp_content.py` and should be run *before* the next "add the physics as a
+  channel" idea.
