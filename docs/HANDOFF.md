@@ -525,10 +525,52 @@ already known to be under 0.08, and §2b is a better use of the slot.
 All at width 128, all cross-validated, all paired against the leave-one-out result on the
 same folds.
 
-- **`r_sp` as an input channel. BUILT 2026-08-01, not yet trained** — `--r-sp`, see the
-  flag reference. `r_sp = ∇²ψ_sp − ζ_sp` for every Re, the real version of the
-  `--laplacian` flag, which is `ζ_sp + r_sp` for Re ≥ 0 and only exactly `r_sp` on the
-  irrotational runs.
+- **`r_sp` as an input channel — DONE 2026-08-01, and the answer is NO (job 14597201).**
+  `--r-sp`, 15 folds, width 128, `dataset_snap8`. Paired against `14562431` on identical
+  folds:
+
+  ```
+  robust  +0.0478 +- 0.0564   95% CI [+0.0166, +0.0791]   2/15 better   WORSE
+  damped  +0.0307 +- 0.0627   95% CI [-0.0040, +0.0654]   4/15 better   not separated
+  ```
+
+  **This is a genuine small negative, not an unresolved one.** The robust interval
+  excludes zero and +0.048 is ~2.5× the measured paired re-run floor of σ = 0.019. It is
+  worse at *every* grid, and worst at 1024² (+0.079, better in 3/15) — the grid with the
+  most signal, which is the same pattern `--laplacian` showed. Standalone it still works:
+  plateau **0.6597**, CI [0.550, 0.770], 1/15 folds above 1.0. So Level 1 survives; the
+  channel just costs a little. Damped does not separate, so the honest one-line summary is
+  "no benefit, and probably a small cost".
+
+  **Why, and it is not what I first guessed** (`diagnostics/r_sp_content.py`). The
+  hypothesis was that r_sp is float32 rounding amplified by the Laplacian. **Refuted**:
+  rms(r_sp) is 0.81× the rounding floor at 32² but **87.8×** it at 1024², so r_sp is real
+  signal. The actual finding is spectral —
+
+  ```
+  grid    ratio to rounding floor    ac(r_sp)    ac(c)
+    32              0.81              -0.4232   0.9504
+   128              3.64              -0.7083   0.9935
+   512             14.62              -0.9465   0.9997
+  1024             87.78              -0.9626   0.9995
+  ```
+
+  — lag-1 autocorrelation of **−0.96** against **+0.9995** for the correction. Negative
+  lag-1 means sign alternating cell to cell: the Laplacian is a high-pass operator, so
+  r_sp is concentrated at the **grid scale** while `c` is the globally smooth mode that
+  forced a 257-pixel receptive field. Bridging them *is* the inverse Laplacian — the
+  operation `poisson_check.py` already measured failing at inference through `(N/π)²`
+  amplification. The network was handed the right physics at the wrong end of the
+  spectrum.
+
+  **This strengthens §2b rather than damaging it**: it is direct evidence for doing the
+  inversion **exactly** instead of hoping the network learns it implicitly.
+
+  The build notes below stand — the plumbing is correct and tested, the result is simply
+  negative. `--r-sp` defaults off, so nothing needs reverting.
+
+  `r_sp = ∇²ψ_sp − ζ_sp` for every Re, the real version of the `--laplacian` flag, which
+  is `ζ_sp + r_sp` for Re ≥ 0 and only exactly `r_sp` on the irrotational runs.
 
   The construction is shared with `poisson_check.py` rather than reimplemented:
   `data.psi_halo` / `lap5` / `Pair.load_r_sp` are now the single source, and the
@@ -541,7 +583,8 @@ same folds.
   geometry change. `diagnostics/tests/test_r_sp.py` covers it, 22 checks including two
   failure injections.
 
-  **The run to do, with the commands.** 15 folds, width 128, `--r-sp`, on
+  **The run — DONE as job 14597201; result above. Commands kept because they are the
+  template for the next CV sweep.** 15 folds, width 128, `--r-sp`, on
   `dataset_snap8`, paired against `14562431`. That baseline is valid across the two
   sweeps because snap8's converged SP half is bit-identical to `dataset_spdpconv` —
   state that assumption in the write-up rather than leaving it implicit.
@@ -654,8 +697,17 @@ checking.
   wrong too.
 - **Does `--laplacian` help?** No. +0.0125, CI [−0.004, +0.030], 5/15 folds better, against
   a measured re-run noise of ±0.0192. The plane is `ζ_sp + r_sp`, i.e. vorticity-dominated,
-  and vorticity is already implicit in ψ_sp at a 257-pixel receptive field. The true
-  `r_sp` channel on `dataset_snap8` is still untested and is a different experiment.
+  and vorticity is already implicit in ψ_sp at a 257-pixel receptive field.
+- **Does `--r-sp` help — the *true* residual, at every Re?** **No, and it costs a little.**
+  +0.0478, CI [+0.0166, +0.0791], 2/15 folds better (job 14597201, width 128, 15 folds,
+  `dataset_snap8`, paired on identical folds). The interval excludes zero at ~2.5× the
+  σ = 0.019 re-run floor; damped is +0.0307 and does not separate. **Do not re-propose
+  feeding r_sp to the network as an input.** The reason is spectral and measured
+  (`diagnostics/r_sp_content.py`): lag-1 autocorrelation −0.96 at 1024² against +0.9995
+  for the correction, so r_sp lives at the grid scale while the target is the global
+  mode, and the bridge between them is the inverse Laplacian that `poisson_check.py`
+  already showed failing at inference. The earlier guess that r_sp was rounding noise is
+  **wrong** — it is 87.8× the rounding floor at 1024².
 - **What is the paired noise floor?** **σ = 0.019.** Two runs of an identical
   configuration (14567818, 14562431) differ by +0.0014 ± 0.0192 — GPU non-determinism.
   Any paired effect smaller than this is not a result.
