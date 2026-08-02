@@ -964,9 +964,10 @@ parameter that controls placement is the *spacing*; see `model_fixes_explained.m
 
 ---
 
-## The r_sp input channel (2026-08-01) — built, tested, and a measured negative
+## The r_sp input channel (2026-08-01 → 02) — built, tested, and a measured negative
 
-HANDOFF §4's first experiment. Built, run as job 14597201, and the answer is no. The flag
+HANDOFF §4's first experiment. Built 2026-08-01, run as job 14597201 overnight, read
+2026-08-02, and the answer is no. The flag
 and its plumbing remain in the repo — `--r-sp` defaults off — so this is a recorded result
 rather than something to revert.
 

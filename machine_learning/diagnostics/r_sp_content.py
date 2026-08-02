@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Is r_sp informative structure, or the Laplacian of float32 rounding noise?
 
-Written 2026-08-01 to explain job 14597201, where --r-sp came out PAIRED WORSE than
+Written 2026-08-02 to explain job 14597201, where --r-sp came out PAIRED WORSE than
 the same configuration without it (+0.0478, 95% CI [+0.0166, +0.0791], 2/15 folds
 better) rather than merely unresolved.
 

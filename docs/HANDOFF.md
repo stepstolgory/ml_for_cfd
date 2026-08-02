@@ -146,18 +146,20 @@ ever removing it by hand.
 
 ---
 
-## Where things stand — 2026-07-31
+## Where things stand — 2026-08-02
 
-**Train on `dataset_spdpconv`. Use width 128. Level 1 is met, at 0.62.**
+**Train on `dataset_spdpconv`. Use width 128. Level 1 is met, at 0.62. Adding physics as
+an input plane is a closed line — both attempts failed.**
 
 | | |
 |---|---|
-| **Dataset** | `dataset_spdpconv` for anything comparable to past runs. **`dataset_snap8` is built, indexed and checked** — same 102 pairs plus **816 snapshot rows** (102 × 8, every run its full ladder) and ζ at every Re. Its converged SP half is *bit-identical* to `dataset_spdpconv`, so it is a superset rather than a different sweep. `dataset_snap4ws` (v1 ladder, 363 rows) and `dataset_snap4` (windowsize bug) are both superseded. |
+| **Dataset** | `dataset_spdpconv` for anything comparable to past runs. **`dataset_snap8` is built, indexed and checked** — same 102 pairs plus **816 snapshot rows** (102 × 8, every run its full ladder) and ζ at every Re. Its converged SP half is *bit-identical* to `dataset_spdpconv`, so it is a superset rather than a different sweep. **Extracted and re-verified on Machine A 2026-08-01**; `sweep_acceptance.py --reference dataset_spdpconv --fields` passes every check. `dataset_snap4ws` (v1 ladder, 363 rows) and `dataset_snap4` (windowsize bug) are both superseded. |
 | **Level 1** | **MET.** Leave-one-Re-out at width 128 (job 14562431): plateau **0.6240**, 95 % CI **[0.504, 0.744]**, and **0 of 15 folds above 1.0** — every Reynolds number improves. The width-64 run (14551869) gave 0.8307 and is superseded. |
 | **Capacity** | Width **128**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds. 128 → 256 is −0.0768, CI [−0.197, +0.043], **not separated** — the ladder ends at 128. |
+| **Physics as an input** | **Closed, both ways.** `--laplacian` +0.0125, CI [−0.004, +0.030], not separated. `--r-sp` — the *true* residual at every Re — **+0.0478, CI [+0.0166, +0.0791], 2/15 folds better**, i.e. a real small *cost* (job 14597201, 2026-08-02). The reason is spectral and is measured: r_sp has lag-1 autocorrelation **−0.96** at 1024² against **+0.9995** for the correction, so it lives at the grid scale while the target is the global mode. **It points at §2b**, which does the inversion exactly rather than implicitly. |
 | **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 is resolvable.** Paired, the floor is **σ = 0.019** — measured directly by re-running one configuration twice (14567818 vs 14562431), so it is GPU non-determinism alone. Pair everything that shares folds. |
 | **Solver** | `-nsnap`, `-snapratio` and the ζ dump are in `F-MPI`, tested, and `dataset_snap8` is a clean sweep with all three. |
-| **Branch** | `zeta_field` carries the ζ/snapshot work; `machine_learning` is the fallback. |
+| **Branch** | **`machine_learning` carries everything** through the r_sp work — the ζ/snapshot arc was merged into it 2026-08-02 and the `zeta_field` / `r_sp_input` branch is retired. `main` is the fallback. Note the remote may still lag: `origin/machine_learning` was 22 commits behind at the time of the merge. |
 
 > ### Two dead snapshot sweeps, and the one live rule that came out of them
 >
@@ -281,6 +283,13 @@ dataset on ARCHER2".
 
 Ordered by what the measurements support. Anything with an expected effect under ~0.4
 **cannot be resolved by running it** unless the comparison is paired.
+
+> **Nothing is in flight as of 2026-08-02, and the queue is empty.** Everything below is
+> either DONE or unstarted, so the next action is a choice rather than a wait. **§2b is the
+> recommendation** — it is the one live idea the last two results both point at, and it
+> starts with a measurement costing an afternoon rather than a GPU allocation. §4's
+> snapshot augmentation and the physics-loss re-test are the other two untouched items on
+> `dataset_snap8`. **12 days to the 14 August freeze.**
 
 ### All four in-flight jobs landed 2026-07-31 — read, and here is what they said
 
@@ -526,7 +535,7 @@ already known to be under 0.08, and §2b is a better use of the slot.
 All at width 128, all cross-validated, all paired against the leave-one-out result on the
 same folds.
 
-- ~~**`r_sp` as an input channel.**~~ **DONE 2026-08-01 — the answer is no.** Job 14597201,
+- ~~**`r_sp` as an input channel.**~~ **DONE 2026-08-02 — the answer is no.** Job 14597201,
   paired +0.0478, CI [+0.0166, +0.0791], 2/15 folds better: a real small *cost*, at ~2.5×
   the σ = 0.019 floor. Do not re-propose it; see "Questions that are settled". The reason
   is spectral and it **strengthens §2b** — full narrative in `docs/HISTORY.md`, "The r_sp
