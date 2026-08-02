@@ -284,12 +284,12 @@ dataset on ARCHER2".
 Ordered by what the measurements support. Anything with an expected effect under ~0.4
 **cannot be resolved by running it** unless the comparison is paired.
 
-> **Nothing is in flight as of 2026-08-02, and the queue is empty.** Everything below is
-> either DONE or unstarted, so the next action is a choice rather than a wait. **§2b is the
-> recommendation** — it is the one live idea the last two results both point at, and it
-> starts with a measurement costing an afternoon rather than a GPU allocation. §4's
-> snapshot augmentation and the physics-loss re-test are the other two untouched items on
-> `dataset_snap8`. **12 days to the 14 August freeze.**
+> **Nothing is in flight as of 2026-08-02, and §2b is the chosen next piece of work** —
+> retarget the model at `ζ_dp − ζ_sp`, in four steps, ending with a full `dataset_snap8`
+> run at `--snapshots train`. It is the one live idea both of the last two results point
+> at, and it opens with a measurement costing an afternoon rather than a GPU allocation.
+> **12 days to the 14 August freeze**, and step 4 alone is 15–44 h of GPU depending on the
+> fold count, so start step 0 now and decide the fold count early.
 
 ### All four in-flight jobs landed 2026-07-31 — read, and here is what they said
 
@@ -439,9 +439,72 @@ the `r_sp = ∇²ψ_sp − ζ_sp` channel, now available at every Re on `dataset
 `r_sp` is useless at inference, and this shows that handing the network a
 vorticity-dominated proxy for it changes nothing.
 
-### 2b. AVENUE TO EXPLORE — retarget the network at `ζ_dp − ζ_sp`
+### 2b. THE PLAN — retarget the network at `ζ_dp − ζ_sp`
 
-*Proposed 2026-07-30, straight out of the Poisson measurement above. Not started.*
+*Proposed 2026-07-30 out of the Poisson measurement. **Chosen as the next piece of work
+2026-08-02**, after `--r-sp` failed as an input in exactly the way that argues for doing
+the inversion explicitly.*
+
+**The four steps, in order.** Details and traps under each; the rationale is the rest of
+this section, which is unchanged and still the argument for doing it.
+
+**1. Remove `r_sp` as an input.** Drop the `--r-sp` plane from the input stack — measured
+at +0.0478, a real cost (job 14597201). **Do not delete `Pair.load_r_sp()`**: the
+reconstruction below *needs* `r_sp` as half of the source term, so the construction stays,
+only its use as an input channel goes. Simplest route is to leave the flag in place and
+never pass it; if you do delete it, the flag, the `in_channels` line, the `make_input`
+block, `analyse_checkpoint`'s `a.get`, the slurm knob and `test_r_sp.py` all come out
+together, and `data.py` keeps everything.
+
+**2. Retarget the model at `dzet = ζ_dp − ζ_sp`.** The input becomes ψ_sp *and* ζ_sp, both
+available at inference; only the target moves. Then reconstruct:
+
+```
+lap(c) = dzet_hat - r_sp        (exact DST solve, homogeneous Dirichlet)
+psi_dp ~= psi_sp + c
+```
+
+Three traps, in descending order of how much time they will cost:
+
+- **`poisson_dirichlet()` uses `scipy.fft.dstn`.** It lives in
+  `diagnostics/poisson_check.py` and has to move *inside* `evaluate()`, which puts it on
+  the GPU training path — where the standing rule is that nothing heavyweight may be
+  importable (see "Layout on ARCHER2"; pandas already breaks the job at import). Decide
+  early: add scipy to the ARCHER2 venv and eat a CPU round-trip per batch, or
+  **reimplement DST-I in torch via FFT with an odd extension**, which stays on device and
+  is the better answer. Either way it is a change to the *training loop*, not a utility.
+- **The reported metric must stay the improvement ratio on ψ**, computed after the solve,
+  or nothing is comparable to `ml_run_log.xlsx` or to the 0.6240 plateau. The loss can be
+  on `dzet`; the metric cannot.
+- **The two heads were built for `c`.** `make_target` splits into unit-RMS shape and
+  log-amplitude relative to `rms(ψ_sp)`. For a `dzet` target the natural denominator is
+  `rms(ζ_sp)`, which is *not* defined on the 6 irrotational pairs where ζ ≡ 0. Decide what
+  happens there before training — dropping them silently would change the sample set.
+
+**3. Augment the analysis files.** `analyse_checkpoint.py`'s oracle decomposition assumes
+the prediction *is* the correction, so under the retarget "shape vs amplitude" is about
+`dzet` while the score is about ψ — the two are separated by the solve, and the marginal
+values it prints will mean something different. `cv_readout.py`, `paired_cv.py` and
+`collect_runs.py` read `best.json` and the improvement ratio, so they should survive
+unchanged **if** step 2's metric rule is honoured; check rather than assume.
+`ml_plotter.py`'s correction-breakdown figure will want a `dzet` panel.
+
+**4. Train on the full `dataset_snap8` with `--snapshots train`.** The knob now exists:
+`--export=ALL,DATASET=dataset_snap8,SNAPSHOTS=train`. **Budget it** — this takes the
+training set from 80 pairs to **720** (85 converged + 680 snapshot rows at `--min-side
+64`), so at 14597201's 13.6 s/epoch steady state expect **~2.9 h per fold**: ~44 h for 15
+folds, ~14.6 h for 5, against a 12 h wall. The fold loop stops cleanly and names the
+`FOLD_START` resume point, so plan for two or four submissions, or cut `EPOCHS` (60 epochs
+on 9× data is 9× the gradient steps of the baseline). Validation stays converged-only, so
+**it has to beat the unaugmented folds on the unaugmented test set to count**.
+
+> **Do step 0 first, and it is now nearly free.** The go/no-go measurement below compares
+> the autocorrelation of `dzet` against that of `c`. `diagnostics/r_sp_content.py` already
+> prints the `ac(c)` column per grid — **+0.9504 at 32² rising to +0.9995 at 1024²** — so
+> adding a `dzet` column is one edit to a script that already loads exactly the right
+> pairs. If `dzet` comes back materially lower at the large grids the reformulation is well
+> motivated; if it is also ~+1.0 the trade has no upside and you have learned that for an
+> afternoon rather than a 44 h sweep.
 
 The measurement says two things at once: given the full source the Poisson solve is
 **exact to 1e-3**, and the part of that source computable at inference is **useless on its
@@ -1287,7 +1350,8 @@ changing published numbers with no edit to any of those files.
 
 | flag | default | what it does |
 |---|---|---|
-| `--r-sp` | off | Add `r_sp = ∇²ψ_sp − ζ_sp` as an input plane, RMS-normalised per sample. `in_ch` 8 → 9. The real version of `--laplacian`: the vorticity is subtracted, so this is the source term of `∇²c = (ζ_dp − ζ_sp) − r_sp` rather than a vorticity-dominated proxy, and the Laplacian is taken against the **exact Dirichlet halo** rather than replicate padding. **Requires a sweep with the ζ dump**; on an older one the trainer aborts in its first seconds listing the Re that lack it, rather than assuming zeros. Slurm: `--export=ALL,DATASET=dataset_snap8,R_SP=1`. |
+| `SNAPSHOTS` (slurm) | `none` | *Added 2026-08-02.* Passes `--snapshots none\|train\|both` to the trainer from `sbatch` — it had no knob before, so `--export=ALL,SNAPSHOTS=train` was silently ignored. `train` takes the training set 80 → 720 at `--min-side 64` on `dataset_snap8`; budget ~2.9 h per fold. Banner field is `snapshots=`. |
+| `--r-sp` | off | **Measured a small negative (job 14597201); do not use as an input.** Add `r_sp = ∇²ψ_sp − ζ_sp` as an input plane, RMS-normalised per sample. `in_ch` 8 → 9. The real version of `--laplacian`: the vorticity is subtracted, so this is the source term of `∇²c = (ζ_dp − ζ_sp) − r_sp` rather than a vorticity-dominated proxy, and the Laplacian is taken against the **exact Dirichlet halo** rather than replicate padding. **Requires a sweep with the ζ dump**; on an older one the trainer aborts in its first seconds listing the Re that lack it, rather than assuming zeros. Slurm: `--export=ALL,DATASET=dataset_snap8,R_SP=1`. |
 
 **`config.DEFAULT_DATASET` moved to `dataset_snap8`** in the same commit. That is what a bare
 `python data.py`, a diagnostic, or a notebook reads when `CFD_DATASET` is unset — so anything

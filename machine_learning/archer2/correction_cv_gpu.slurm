@@ -96,6 +96,28 @@ R_SP=${R_SP:-0}
 RSP_ARG=""
 if [ "${R_SP}" != "0" ]; then RSP_ARG="--r-sp"; fi
 
+# Where the solver's -nsnap convergence snapshots are allowed. Unlike the flags above
+# this takes a VALUE: none | train | both.
+#   train  augments the training set and validates on CONVERGED PAIRS ONLY -- the only
+#          setting whose score is comparable with ml_run_log.xlsx and with the
+#          leave-one-out plateau. It has to beat the unaugmented folds on the
+#          unaugmented test set to count.
+#   both   also validates on snapshots, which measures a different and easier task.
+# Default none, so a sweep gaining snapshots cannot silently move the baseline.
+#
+# BUDGET, and it is the binding constraint. On dataset_snap8 at --min-side 64 this
+# takes the training set from 80 pairs to 720 (85 converged + 680 snapshot rows, less
+# the held-out Re), i.e. 9x. Job 14597201 ran 15 folds in 4.9 h at 13.6 s/epoch
+# steady state; at 9x that is ~2.9 h per fold, so 15 folds is ~44 h and even 5 folds
+# is ~14.6 h against a 12 h wall. The fold loop below stops cleanly and names the
+# FOLD_START resume point, so this degrades into several submissions rather than a
+# lost job -- but plan for that, or cut EPOCHS (60 epochs on 9x data is 9x the
+# gradient steps of the baseline).
+#     sbatch --export=ALL,DATASET=dataset_snap8,CV_FOLDS=5,WIDTH=128,SNAPSHOTS=train archer2/correction_cv_gpu.slurm
+SNAPSHOTS=${SNAPSHOTS:-none}
+SNAP_ARG=""
+if [ "${SNAPSHOTS}" != "none" ]; then SNAP_ARG="--snapshots ${SNAPSHOTS}"; fi
+
 # Must match #SBATCH --time above. RESERVE leaves room for the final fold to write its
 # checkpoint and for the shrink calibration that runs after the last epoch.
 WALL_SECONDS=${WALL_SECONDS:-43200}
@@ -105,7 +127,7 @@ cd "${SLURM_SUBMIT_DIR}"
 
 echo "[cv] dataset=${DATASET} folds=${CV_FOLDS} from=${FOLD_START} width=${WIDTH}" \
      "depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING} loss=${LOSS}" \
-     "laplacian=${LAPLACIAN} r_sp=${R_SP}"
+     "laplacian=${LAPLACIAN} r_sp=${R_SP} snapshots=${SNAPSHOTS}"
 echo "[cv] walltime budget ${WALL_SECONDS}s, reserving ${RESERVE}s"
 
 # --- sanity check: is a GPU actually visible? --------------------------------
@@ -157,6 +179,7 @@ for f in $(seq "${FOLD_START}" $((CV_FOLDS - 1))); do
             --padding-mode  "${PADDING}" \
             ${LAP_ARG} \
             ${RSP_ARG} \
+            ${SNAP_ARG} \
             --batch-size    16 \
             --epochs        "${EPOCHS}" \
             --lr            "${LR}" \
