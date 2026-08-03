@@ -60,7 +60,7 @@ a script, `import _paths` and use `_paths.use_dataset("...")` rather than an abs
 | `vinfill.py` | — | Confirmed `v_infill` had drifted between the repo and ARCHER2 | Yes |
 | `check_cv_boundary.py` | spdpconv | (a) the 5 CV folds and their held-out Re; (b) **the correction does NOT vanish on the boundary** — 7–9% of interior magnitude at 64², falling to 0.04% at 1024². Disproved a claim in the plan that `c = 0` on `∂Ω` exactly. | Yes — and it downgraded the W2.1 boundary mask from "free constraint" to "worth testing" |
 | `snap_target_check.py` | a matched SP/DP pair with `-nsnap` | **Answers "how do snapshots pair with a target": they all pair with the one converged DP field**, `target_k = psi_dp − psi_sp^(k)`. Then measures whether that is the *same* problem, via the term balance in `lap(c) = (zet_dp − zet_sp) − r_sp`. At 32²/Re=2 the converged pair has `‖Δzet‖/‖r_sp‖ = 0.18` (residual-dominated, so `c ≈ ∇⁻²(−r_sp)`) while the snapshots sit at **0.4–2.6**, where the two terms are comparable. Also finds the SP field's *closest* approach to DP happens before it converges. **Took hardcoded scratch paths until 2026-07-30 and could not be re-run at all**; now takes `--sp-dir/--sp-run/--dp-dir/--dp-run`. n = 1 run — re-run across grids and Re before leaning on it | Yes, but see the correction under `nsnap_choice.sh` |
-| `nsnap_choice.sh` | fresh 32² Re=2 runs it makes itself | **The evidence behind `NSNAP` and `SNAPRATIO` in `scripts/submit_archer2.slurm` — and this script's own conclusion has been overturned once, which is why it is kept re-runnable.** Under the v1 fixed ladder it swept `-nsnap` 4/9/16 and found **0 of 4, 1 of 9, 1 of 15** snapshots within 3× the converged term balance: raising the *count* barely helped, because the last rung sat at fraction N/(N+1) of the way to `tol` and the ladder's bottom was in error territory that window-mode SP never reaches. The solver now keeps the last `-nsnap` crossings of a geometric `-snapratio` in a ring buffer, so **the count no longer controls placement — the ratio does**, and the script sweeps that instead: **4 of 8 at ratio 1.2, 2 of 8 at 1.4, 1 of 8 at 2.0, 0 of 8 at 3.0**, retaining spans of 0.60 / 1.09 / 2.16 / 3.36 decades. 1.4 is the default because the worst run traverses only 1.54 decades, so guaranteeing 8 needs ratio ≤ 1.56, while tighter than ~1.3 makes the retained snapshots near-duplicates of the converged pair. n = 1 | Yes |
+| `nsnap_choice.sh` | fresh 32² Re=2 runs it makes itself | **The evidence behind `NSNAP` and `SNAPRATIO` in `scripts/submit_archer2.slurm` — and this script's own conclusion has been overturned once, which is why it is kept re-runnable.** Under the v1 fixed ladder it swept `-nsnap` 4/9/16 and found **0 of 4, 1 of 9, 1 of 15** snapshots within 3× the converged term balance: raising the *count* barely helped, because the last rung sat at fraction N/(N+1) of the way to `tol` and the ladder's bottom was in error territory that window-mode SP never reaches. The solver now keeps the last `-nsnap` crossings of a geometric `-snapratio` in a ring buffer, so **the count no longer controls placement — the ratio does**, and the script sweeps that instead: **4 of 8 at ratio 1.2, 2 of 8 at 1.4, 1 of 8 at 2.0, 0 of 8 at 3.0**, retaining spans of 0.60 / 1.09 / 2.16 / 3.36 decades. 1.4 is the default because the worst run traverses only 1.54 decades, so guaranteeing 8 needs ratio ≤ 1.56, while tighter than ~1.3 makes the retained snapshots near-duplicates of the converged pair. n = 1. **Re-run 2026-08-03 at `NSNAP=3`** for the sweep script's move to three rungs — see the section below | Yes |
 | `zet_dump_check.py` | any solver output | Verifies the 2026-07-30 solver change. **Settles the sign convention: `lap(psi) = +zet`**, so the PDE residual is `r_sp = lap(psi_sp) − zet_sp` (the wrong sign scores exactly 2.0, so the discrimination is unambiguous). At 32²/Re=2 the fixed-point residual is 2.1e-06 relative — small but nonzero, which is the quantity the correction is a Poisson solve of. Confirms `zet` is populated (not all zeros) and that the snapshots span **six orders of magnitude** of `rms r_sp`, 3.3e-01 down to 4.8e-07. Run it against any `-nsnap` output: `--dir <outdir> --nrun <n>` | Yes — run it after any solver change touching the dump |
 | `sweep_acceptance.py` | **snap8**, any sweep | The acceptance checks `docs/HANDOFF.md` describes in prose, as a script: ladder length, monotonicity, spacing against `-snapratio`, span retained, the windowsize early-stop band at the finest grid, and — with `--reference` — the converged SP metadata and fields against a sweep already trusted. Would have caught both defects this project shipped (`dataset_snap4`'s five early stoppers, `dataset_snap4ws`'s 45 short ladders). **On `dataset_snap8` (job 14578373): all checks pass.** 102 runs × 8 of 8 snapshots, 714 gaps with min ratio 1.400 and median 1.401, span 10.6× against a 1.4⁷ = 10.5× floor, 1024² SP at 920k–1480k with the early-stop band empty, and the converged SP metadata **identical to `dataset_spdpconv` on all 102 runs** with the 1024² fields **bit-identical** (relative ‖d‖ = 0.00e+00, 17/17). Also surfaces the `snap_error` ordering caveat below | Yes |
 | `ladder_fit.py` | spdpconv | Fits the N²·ε law properly rather than asserting it from six numbers. **Exponent 2.058, 95 % CI [1.922, 2.193]**, R² 0.916 on 85 pairs (0.994 on the 5 per-grid medians), grids ≥ 64. **N² is inside the interval**, so imposing it on the amplitude head and extrapolating past the trained range are both justified. Per-grid deviations from the fit are ≤ 0.065 dex. Predicts a 2048² median of **29 265 eps**, and the median should land in **[21 440, 39 947]** — check the sweep against *that*, not the much wider single-run interval. Writes `results/figs/ladder_fit.png` (gitignored; re-run to regenerate) | Yes — this is the gate on the 2048² sweep |
@@ -173,6 +173,37 @@ messages can be rechecked.
 | `tol_table.sh` | The solver tolerance / convergence-mode table |
 
 | `paired_cv.py` | any two CV sweeps sharing a partition | **Width 64 → 128 at leave-one-Re-out: paired −0.2053 ± 0.1059, 95 % CI [−0.264, −0.147], 15/15 folds better** (jobs 14551869 → 14562431). Unpaired σ is 0.2135, so that difference would **not** have resolved — pairing was worth a factor of 2. Refuses to report if the two jobs held out different Re on the same fold index, since `cv_folds_re`'s seed default (0) is not what the trainer passes (42) and a mismatch silently repartitions. | Yes — this is the standing tool for "did configuration B beat A", where `capacity_readout.py` only pairs *within* one job |
+
+## Three rungs keep the span; they only sample it more coarsely
+
+*Measured 2026-08-03, `NSNAP=3 ./nsnap_choice.sh 1.4 2.0 2.5 3.0` at 32²/Re = 2 — the same
+configuration the 8-rung numbers came from — for the move to `NSNAP=3` in
+`scripts/submit_archer2.slurm`. The counted quantity is the same one: snapshots whose term
+balance in `∇²c = (ζ_dp − ζ_sp) − r_sp` sits within 3× the converged pair's 0.18.*
+
+| `-snapratio` | crossings | in the deployment regime | correction range vs converged `\|c\|` |
+|---|---|---|---|
+| **1.4** | 43 | **2 of 3** | 47× → 1.35× |
+| 2.0 | 21 | 1 of 3 | 40× → 8.3× |
+| 2.5 | 16 | 0 of 3 | 42× → 12.5× |
+| 3.0 | 13 | 0 of 3 | 127× → 47× |
+
+**The question was whether three rungs shorten the ladder, and they do not.** At 1.4 the
+retained three span 47× down to 1.35× the converged correction, against the ~50× → 1.35×
+the eight-rung ladder covered. `‖c‖` is not monotone in crossing index, so the five extra
+rungs at `NSNAP=8` sampled the same interval more densely rather than reaching further
+back. What three costs is volume: 306 snapshot rows against 816, ~3.1 GB against
+`dataset_snap8`'s 5.4 GB.
+
+**And `-snapratio` should not be raised to compensate.** At three rungs every larger ratio
+loses the deployment-regime end without widening the correction range — the ring latches
+the last *crossing*, and a bigger ratio leaves the run further past it. The count guarantee
+is not the binding constraint at three: `1.4³ = 2.7×` overall against the 1.54 decades
+(~10 crossings) the worst run traverses.
+
+Same `n = 1` caveat as the row above, and the per-grid spread in the section above it —
+the last rung sits at iteration fraction 0.058 at 32² against 0.201 at 1024², which moves
+where the near end lands but not the ordering of these four ratios.
 
 ## Related, and living elsewhere
 
