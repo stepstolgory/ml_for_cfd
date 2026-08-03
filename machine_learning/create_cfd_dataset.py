@@ -453,9 +453,7 @@ def split_pairs(
     groups = sorted({p.group for p in pairs})
     n_val = int(round(len(groups) * val_frac))
     held = set(
-        np.asarray(groups)[
-            rng.choice(len(groups), size=n_val, replace=False)
-        ].tolist()
+        np.asarray(groups)[rng.choice(len(groups), size=n_val, replace=False)].tolist()
     )
     val_pairs = [p for p in pairs if p.group in held]
     train_pairs = [p for p in pairs if p.group not in held]
@@ -486,8 +484,10 @@ def apply_snapshot_policy(train_pairs, val_pairs, policy: str = "train"):
     if policy not in ("none", "train", "both"):
         raise ValueError(f"snapshot policy must be none|train|both, got {policy!r}")
     if policy == "none":
-        return ([p for p in train_pairs if not p.is_snapshot],
-                [p for p in val_pairs if not p.is_snapshot])
+        return (
+            [p for p in train_pairs if not p.is_snapshot],
+            [p for p in val_pairs if not p.is_snapshot],
+        )
     if policy == "train":
         return train_pairs, [p for p in val_pairs if not p.is_snapshot]
     return train_pairs, val_pairs

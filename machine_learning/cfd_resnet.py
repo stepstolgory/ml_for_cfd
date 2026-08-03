@@ -82,11 +82,19 @@ class ResidualBlock(nn.Module):
     ) -> None:
         super().__init__()
         self.conv1 = nn.Conv2d(
-            channels, channels, 3, padding=dilation, dilation=dilation,
+            channels,
+            channels,
+            3,
+            padding=dilation,
+            dilation=dilation,
             padding_mode=padding_mode,
         )
         self.conv2 = nn.Conv2d(
-            channels, channels, 3, padding=dilation, dilation=dilation,
+            channels,
+            channels,
+            3,
+            padding=dilation,
+            dilation=dilation,
             padding_mode=padding_mode,
         )
         self.relu = nn.ReLU(inplace=True)
@@ -130,9 +138,7 @@ class CorrectionResNet(nn.Module):
                 for d in dilations
             ]
         )
-        self.field_head = nn.Conv2d(
-            width, 1, 3, padding=1, padding_mode=padding_mode
-        )
+        self.field_head = nn.Conv2d(width, 1, 3, padding=1, padding_mode=padding_mode)
         self.amp_head = nn.Sequential(
             nn.AdaptiveAvgPool2d(1),
             nn.Flatten(),
@@ -218,7 +224,9 @@ def derive_params(re, scale, snap_error=None, snapshot=None):
 
     Works on numpy arrays or torch tensors.
     """
-    is_irrot = (re < 0).to(re.dtype) if torch.is_tensor(re) else (re < 0).astype(re.dtype)
+    is_irrot = (
+        (re < 0).to(re.dtype) if torch.is_tensor(re) else (re < 0).astype(re.dtype)
+    )
     lib = torch if torch.is_tensor(re) else np
     eff_re = lib.where(re < 0, lib.zeros_like(re), re / scale)
     log2_scale = lib.log2(scale)
@@ -226,17 +234,21 @@ def derive_params(re, scale, snap_error=None, snapshot=None):
 
     if snap_error is not None:
         if snapshot is None:
-            raise ValueError("derive_params: snap_error needs snapshot alongside it "
-                             "-- the converged flag comes from the index, not from "
-                             "thresholding the error")
-        is_conv = (snapshot == 0)
-        is_conv = (is_conv.to(re.dtype) if torch.is_tensor(re)
-                   else is_conv.astype(re.dtype))
+            raise ValueError(
+                "derive_params: snap_error needs snapshot alongside it "
+                "-- the converged flag comes from the index, not from "
+                "thresholding the error"
+            )
+        is_conv = snapshot == 0
+        is_conv = (
+            is_conv.to(re.dtype) if torch.is_tensor(re) else is_conv.astype(re.dtype)
+        )
         # Unrecorded errors (pre-2026-07-30 sweeps) land on the floor rather than
         # NaN, which would propagate through standardisation into every channel.
         finite = lib.isfinite(snap_error)
-        err = lib.where(finite, snap_error, lib.full_like(snap_error,
-                                                          CONVERGED_ERROR_FLOOR))
+        err = lib.where(
+            finite, snap_error, lib.full_like(snap_error, CONVERGED_ERROR_FLOOR)
+        )
         err = lib.clip(err, CONVERGED_ERROR_FLOOR, 1.0)
         feats += [lib.log10(err), is_conv]
 
@@ -279,7 +291,10 @@ def make_input(batch, device, dtype, cfg, rp_stats):
 
     if cfg.use_velocity:
         dy, dx = _grad(x)
-        chans += [(dy / (_rms(dy) + 1e-30)).to(dtype), (dx / (_rms(dx) + 1e-30)).to(dtype)]
+        chans += [
+            (dy / (_rms(dy) + 1e-30)).to(dtype),
+            (dx / (_rms(dx) + 1e-30)).to(dtype),
+        ]
 
     # getattr, not cfg.use_laplacian: make_input is deliberately called with ad-hoc
     # config objects that carry only the flags they care about -- smoke_test.py's
@@ -344,8 +359,7 @@ def make_input(batch, device, dtype, cfg, rp_stats):
         chans += [gy.expand(n, 1, h, w), gx.expand(n, 1, h, w)]
 
     if cfg.use_params:
-        rp = batch_params(batch, device, dtype,
-                          getattr(cfg, "use_convergence", False))
+        rp = batch_params(batch, device, dtype, getattr(cfg, "use_convergence", False))
         mean_p, std_p = rp_stats
         rp = (rp - mean_p) / std_p
         chans.append(rp.view(n, rp.shape[1], 1, 1).expand(n, rp.shape[1], h, w))
@@ -579,7 +593,9 @@ def evaluate(model, loader, device, dtype, args, rp_stats, amp_stats):
         "loss": tot["loss"] / n,
         "relL2": float(np.mean([v for d in per_grid.values() for v in d["rel"]])),
         "improvement": float(np.mean([v for d in per_grid.values() for v in d["imp"]])),
-        "improvement_robust": robust_aggregate({g: d["imp"] for g, d in per_grid.items()}),
+        "improvement_robust": robust_aggregate(
+            {g: d["imp"] for g, d in per_grid.items()}
+        ),
         "amp_log10": float(np.mean([v for d in per_grid.values() for v in d["amp"]])),
         "per_grid": stats,
     }
@@ -587,7 +603,9 @@ def evaluate(model, loader, device, dtype, args, rp_stats, amp_stats):
 
 
 @torch.no_grad()
-def calibrate_shrink(model, loader, device, dtype, args, rp_stats, amp_stats, gammas=None):
+def calibrate_shrink(
+    model, loader, device, dtype, args, rp_stats, amp_stats, gammas=None
+):
     """Fit the damping factor gamma on whichever split `loader` holds.
 
     Call it on TRAIN. Sweeping gamma on validation and then quoting the validation
@@ -714,7 +732,9 @@ def parse_args():
     p.add_argument("--use-params", dest="use_params", action="store_true", default=True)
     p.add_argument("--no-params", dest="use_params", action="store_false")
     p.add_argument("--no-coords", dest="use_coords", action="store_false", default=True)
-    p.add_argument("--no-velocity", dest="use_velocity", action="store_false", default=True)
+    p.add_argument(
+        "--no-velocity", dest="use_velocity", action="store_false", default=True
+    )
     p.add_argument(
         "--laplacian",
         dest="use_laplacian",
@@ -784,11 +804,16 @@ def main():
         # every row sits on the error floor with the flag set, so the two extra
         # planes are constants. single_error as a feature was separately measured
         # at +0.001 R^2 (diagnostics/single_error_check.py).
-        print("[config] --snapshots none: convergence feature disabled (it would "
-              "be two constant planes)")
+        print(
+            "[config] --snapshots none: convergence feature disabled (it would "
+            "be two constant planes)"
+        )
         args.use_convergence = False
-    pairs = [p for p in pairs_from_index(include_snapshots=want_snapshots)
-             if p.both_converged]
+    pairs = [
+        p
+        for p in pairs_from_index(include_snapshots=want_snapshots)
+        if p.both_converged
+    ]
     if args.min_side is not None:
         pairs = [p for p in pairs if p.grid_nx >= args.min_side]
     if args.max_side is not None:
@@ -819,8 +844,13 @@ def main():
         #
         # Irrotational runs are exempt by construction: zet IS identically zero there
         # and the solver writes no file, which is the one case load_r_sp fills in.
-        no_zet = sorted({float(p.re) for p in pairs
-                         if p.re >= 0 and not (p.single_zet and p.double_zet)})
+        no_zet = sorted(
+            {
+                float(p.re)
+                for p in pairs
+                if p.re >= 0 and not (p.single_zet and p.double_zet)
+            }
+        )
         if no_zet:
             raise SystemExit(
                 f"[data] --r-sp needs a vorticity dump and {config.DATASET_NAME} has "
@@ -829,8 +859,10 @@ def main():
                 f"if the files exist but the index predates the zet columns."
             )
         n_irrot = sum(1 for p in pairs if p.re < 0)
-        print(f"[data] --r-sp: vorticity present for all {len(pairs) - n_irrot} "
-              f"rotational pair(s); {n_irrot} irrotational pair(s) use zet == 0")
+        print(
+            f"[data] --r-sp: vorticity present for all {len(pairs) - n_irrot} "
+            f"rotational pair(s); {n_irrot} irrotational pair(s) use zet == 0"
+        )
 
     if args.held_out_re_values:
         # Named Re, checked against what is present. pick_held_out_re and cv_folds_re
@@ -848,9 +880,14 @@ def main():
             )
         train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
         edges = [r for r in held if r in (available[0], available[-1])]
-        print(f"[data] holding out NAMED Re={held} for validation"
-              + (f" (EXTRAPOLATION: {edges} is at the edge of the sampled range)"
-                 if edges else ""))
+        print(
+            f"[data] holding out NAMED Re={held} for validation"
+            + (
+                f" (EXTRAPOLATION: {edges} is at the edge of the sampled range)"
+                if edges
+                else ""
+            )
+        )
         if not train_pairs:
             raise SystemExit("[data] holding those out leaves no training pairs")
     elif args.cv_folds > 1:
@@ -890,8 +927,10 @@ def main():
     )
     n_tr_snap = sum(1 for p in train_pairs if p.is_snapshot)
     n_va_snap = sum(1 for p in val_pairs if p.is_snapshot)
-    print(f"[data] split -> {len(train_pairs)} train ({n_tr_snap} snapshot) / "
-          f"{len(val_pairs)} val ({n_va_snap} snapshot)")
+    print(
+        f"[data] split -> {len(train_pairs)} train ({n_tr_snap} snapshot) / "
+        f"{len(val_pairs)} val ({n_va_snap} snapshot)"
+    )
     if not val_pairs:
         raise SystemExit("[data] the snapshot policy left no validation pairs")
 
@@ -927,7 +966,9 @@ def main():
         torch.tensor(float(np.mean(amps)), device=device, dtype=torch.float64),
         torch.tensor(float(np.std(amps) + 1e-8), device=device, dtype=torch.float64),
     )
-    print(f"[data] log10(rms_res/rms_sp): mean={np.mean(amps):.3f} std={np.std(amps):.3f}")
+    print(
+        f"[data] log10(rms_res/rms_sp): mean={np.mean(amps):.3f} std={np.std(amps):.3f}"
+    )
     if n_tr_snap:
         # Reported split out because the snapshots dominate the spread: their
         # corrections are orders of magnitude larger, so they move the mean and std
@@ -938,10 +979,12 @@ def main():
         # settings. The improvement ratio is; compare on that.
         amps_arr = np.array(amps)
         is_snap = np.array([p.is_snapshot for p in train_pairs])
-        print(f"[data]   converged only: mean={amps_arr[~is_snap].mean():.3f} "
-              f"std={amps_arr[~is_snap].std():.3f} | "
-              f"snapshots: mean={amps_arr[is_snap].mean():.3f} "
-              f"std={amps_arr[is_snap].std():.3f}")
+        print(
+            f"[data]   converged only: mean={amps_arr[~is_snap].mean():.3f} "
+            f"std={amps_arr[~is_snap].std():.3f} | "
+            f"snapshots: mean={amps_arr[is_snap].mean():.3f} "
+            f"std={amps_arr[is_snap].std():.3f}"
+        )
 
     in_channels = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
     in_channels += (5 if args.use_convergence else 3) if args.use_params else 0
@@ -953,7 +996,9 @@ def main():
             "vector, so --no-params drops it silently. Pass "
             "--no-convergence-feature as well if that is what you want."
         )
-    dilations = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
+    dilations = tuple(
+        DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth)
+    )
     model = (
         CorrectionResNet(in_channels, args.width, dilations, args.padding_mode)
         .to(device)
@@ -1064,7 +1109,9 @@ def main():
         val_hist.append(val["loss"])
         if (epoch + 1) % 10 == 0 or epoch + 1 == args.epochs:
             plot_loss_curves(
-                train_hist, val_hist, save_path=os.path.join(args.out_dir, "loss_curve.png")
+                train_hist,
+                val_hist,
+                save_path=os.path.join(args.out_dir, "loss_curve.png"),
             )
 
     print(
@@ -1083,13 +1130,16 @@ def main():
         gamma, curve = calibrate_shrink(
             model, train_loader, device, dtype, args, rp_stats, amp_stats
         )
-        print(f"\n[shrink] fitted on train: gamma={gamma:.2f} (train robust {curve[gamma]:.4f})")
+        print(
+            f"\n[shrink] fitted on train: gamma={gamma:.2f} (train robust {curve[gamma]:.4f})"
+        )
         print(
             "[shrink] train curve "
             + "  ".join(
                 f"{g:.2f}:{curve[g]:.3f}"
                 for g in sorted(curve)
-                if abs(g * 4 - round(g * 4)) < 1e-9  # every 0.25, to keep the line short
+                if abs(g * 4 - round(g * 4))
+                < 1e-9  # every 0.25, to keep the line short
             )
         )
     else:
