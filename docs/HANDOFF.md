@@ -153,14 +153,15 @@ an input plane is a closed line — both attempts failed.**
 
 | | |
 |---|---|
-| **Dataset** | `dataset_spdpconv` for anything comparable to past runs. **`dataset_snap8` is built, indexed and checked** — same 102 pairs plus **816 snapshot rows** (102 × 8, every run its full ladder) and ζ at every Re. Its converged SP half is *bit-identical* to `dataset_spdpconv`, so it is a superset rather than a different sweep. **Extracted and re-verified on Machine A 2026-08-01**; `sweep_acceptance.py --reference dataset_spdpconv --fields` passes every check. `dataset_snap4ws` (v1 ladder, 363 rows) and `dataset_snap4` (windowsize bug) are both superseded. |
+| **Dataset** | `dataset_spdpconv` for anything comparable to past runs. **`dataset_snap8` is built, indexed and checked** — same 102 pairs plus **816 snapshot rows** (102 × 8, every run its full ladder) and ζ at every Re. Its converged SP half is *bit-identical* to `dataset_spdpconv`, so it is a superset rather than a different sweep. **Extracted and re-verified on Machine A 2026-08-01**; `sweep_acceptance.py --reference dataset_spdpconv --fields` passes every check. `dataset_snap4ws` (v1 ladder, 363 rows) and `dataset_snap4` (windowsize bug) are both superseded. **`dataset_snap3` was built on ARCHER2 2026-08-03** — same 102 pairs, **3 rungs instead of 8**, so ~306 snapshot rows and ~480 ζ fields. It exists to answer one question the `snap8` run could not: **do snapshots help at all?** See "Do snapshots help" below. |
 | **Level 1** | **MET.** Leave-one-Re-out at width 128 (job 14562431): plateau **0.6240**, 95 % CI **[0.504, 0.744]**, and **0 of 15 folds above 1.0** — every Reynolds number improves. The width-64 run (14551869) gave 0.8307 and is superseded. |
 | **Capacity** | Width **128**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds. 128 → 256 is −0.0768, CI [−0.197, +0.043], **not separated** — the ladder ends at 128. |
 | **Physics as an input** | **Closed, both ways.** `--laplacian` +0.0125, CI [−0.004, +0.030], not separated. `--r-sp` — the *true* residual at every Re — **+0.0478, CI [+0.0166, +0.0791], 2/15 folds better**, i.e. a real small *cost* (job 14597201, 2026-08-02). The reason is spectral and is measured: r_sp has lag-1 autocorrelation **−0.96** at 1024² against **+0.9995** for the correction, so it lives at the grid scale while the target is the global mode. **It points at §2b**, which does the inversion exactly rather than implicitly. |
 | **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 is resolvable.** Paired, the floor is **σ = 0.019** — measured directly by re-running one configuration twice (14567818 vs 14562431), so it is GPU non-determinism alone. Pair everything that shares folds. |
 | **Solver** | `-nsnap`, `-snapratio` and the ζ dump are in `F-MPI`, tested, and `dataset_snap8` is a clean sweep with all three. |
-| **Sweep script** | `scripts/submit_archer2.slurm` is now set to **`NSNAP=3`**, output root **`dataset_snap3`** (2026-08-03) — four SP fields per configuration, three snapshots plus the converged one. `SNAPRATIO` stays 1.4; re-measured at three rungs, and the retained ladder still spans 47× → 1.35× the converged correction, so this is a coarser sampling of the same interval and not a shorter one (`diagnostics/README.md`, "Three rungs keep the span"). **Nothing has been run with it yet** — `dataset_snap8` is still the live sweep. |
-| **Branch** | **`machine_learning` carries everything** through the r_sp work — the ζ/snapshot arc was merged into it 2026-08-02 and the `zeta_field` / `r_sp_input` branch is retired. **`dzeta_input`, branched from it 2026-08-03, is the working branch for the ζ-retarget** (§2b) and carries the `NSNAP=3` change above. `main` is the fallback. Note the remote may still lag: `origin/machine_learning` was 22 commits behind at the time of the merge. |
+| **Sweep script** | `scripts/submit_archer2.slurm` is now set to **`NSNAP=3`**, output root **`dataset_snap3`** (2026-08-03) — four SP fields per configuration, three snapshots plus the converged one. `SNAPRATIO` stays 1.4; re-measured at three rungs, and the retained ladder still spans 47× → 1.35× the converged correction, so this is a coarser sampling of the same interval and not a shorter one (`diagnostics/README.md`, "Three rungs keep the span"). **The sweep ran on ARCHER2 2026-08-03 and `dataset_snap3` exists**; index and acceptance are the next step, and the commands are under "Preparing `dataset_snap3`". |
+| **Branch** | **`machine_learning` carries everything** through the r_sp work — the ζ/snapshot arc was merged into it 2026-08-02 and the `zeta_field` / `r_sp_input` branch is retired. **`dzeta_input`, branched from it 2026-08-03, is the working branch for the ζ-retarget** (§2b) and carries the `NSNAP=3` change above. **As of 2026-08-03 it carries §2b steps 0–3 complete and untrained** — the go/no-go diagnostic, the torch DST solve, the ζ plumbing, and the retarget itself. `main` is the fallback. Note the remote may still lag: `origin/machine_learning` was 22 commits behind at the time of the merge. |
+| **§2b** | **Steps 0–3 are done and tested; step 4 (the training run) has not started.** `--target dzeta` runs end to end locally. `--target c` was verified **bit-identical** to the pre-retarget commit, so nothing existing moved. |
 
 > ### Two dead snapshot sweeps, and the one live rule that came out of them
 >
@@ -285,12 +286,58 @@ dataset on ARCHER2".
 Ordered by what the measurements support. Anything with an expected effect under ~0.4
 **cannot be resolved by running it** unless the comparison is paired.
 
-> **Nothing is in flight as of 2026-08-02, and §2b is the chosen next piece of work** —
-> retarget the model at `ζ_dp − ζ_sp`, in four steps, ending with a full `dataset_snap8`
-> run at `--snapshots train`. It is the one live idea both of the last two results point
-> at, and it opens with a measurement costing an afternoon rather than a GPU allocation.
-> **12 days to the 14 August freeze**, and step 4 alone is 15–44 h of GPU depending on the
-> fold count, so start step 0 now and decide the fold count early.
+> **SUPERSEDED 2026-08-03 — §2b steps 0–3 are complete.** The text below is kept because
+> the reasoning still holds; only the status is stale. What actually happened: step 0 ran
+> and **split** (`diagnostics/dzet_content.py` — the locality premise failed, the ceiling
+> and conditioning carried it; see "Step 0 came back split"), steps 1–3 are committed and
+> tested, and step 4 is the only piece left. **11 days to the 14 August freeze.** Two
+> things now compete for the GPU: step 4, and the `dataset_snap3` run that decides whether
+> snapshots help at all. The snapshot question is the cheaper and more load-bearing of the
+> two — see "Do snapshots help".
+
+## Do snapshots help — the question `dataset_snap3` exists to answer
+
+**Job 14610381 (`dataset_snap8`, `--snapshots train`, width 128, 15 folds) finished 2 of
+15 folds. Both beat the baseline, and that is all that can be said.**
+
+Per-fold `improvement_robust`, paired against **14567818** (same width, same folds, no
+snapshots, no `--r-sp`):
+
+| fold | baseline | snapshots | Δ | epochs reached |
+|---|---|---|---|---|
+| 0 | 0.5354 | **0.3710** | **−0.1644** | 50 of 50 |
+| 1 | 0.4924 | **0.3814** | **−0.1110** | 50 of 50 |
+| 2 | 1.0176 | 1.5928 | +0.5752 | **20** — killed |
+| 3 | 0.4368 | 5.0603 | +4.6235 | **1** — killed |
+| 4 | 0.8873 | 1.1169 | +0.2297 | **10** — killed |
+| 6 | 0.4383 | 1.6007 | +1.1624 | **1** — killed |
+
+Folds 7 and 9 wrote **zero-byte** `best.json`; folds 5, 8, 10–14 never started.
+
+**Read only the first two rows.** The other four are checkpoints from folds the wall clock
+killed mid-training, so their numbers say how far training had got, not how good the
+configuration is — a fold stopped at epoch 1 scoring 5.06 is measuring nothing. Quoting
+the six-fold mean would be an error; it is `+1.13`, and it is meaningless.
+
+On the two folds that ran to completion the effect is **−0.14 mean** (−0.137 vs 14567818,
+−0.136 vs 14562431, −0.176 vs the `--r-sp` arm 14597201 — the direction is insensitive to
+which baseline is used). Against the **paired** noise floor of σ = 0.019 that is a large
+effect. But **n = 2**: there is no interval, and the two folds are the two the scheduler
+happened to reach first, not a random sample.
+
+**So: promising, unmeasured.** This is exactly the "cannot be resolved by running it unless
+the comparison is paired *and complete*" trap the noise-floor row warns about.
+
+**That is what `dataset_snap3` is for.** Three rungs instead of eight is ~44 % of the
+training volume (at `--min-side 64`: 85 converged + 255 snapshot rows = 340, against 765),
+which should bring 15 folds inside two 12 h submissions rather than four. The point is not
+a better score — it is **all 15 folds of a paired comparison**, which is the only thing
+that can turn −0.14 on two folds into a result. If snapshots do help, the `snap8` ladder
+can be revisited afterwards with a known-good answer to build on.
+
+> **The comparison must be paired against a no-snapshot run on the same folds.**
+> 14567818 is the natural baseline: same width, same 15 folds, `--snapshots none`. Do not
+> compare a `snap3` run against the 0.6240 plateau directly — different training-set size.
 
 ### All four in-flight jobs landed 2026-07-31 — read, and here is what they said
 
@@ -299,7 +346,8 @@ Ordered by what the measurements support. Anything with an expected effect under
 | `14570115` | `-nsnap 4` sweep, windowsize fix | `dataset_snap4ws`. Windowsize fix held, but the v1 ladder wrote 363 of 408 snapshots — **superseded by `dataset_snap8`** (job 14578373), §1 |
 | `14567821` | width **256**, 5 folds | **Capacity has plateaued.** Paired against width 128: −0.0768, CI [−0.197, +0.043], 4/5. Not separated |
 | `14570159` | **`--laplacian`**, 15 folds, width 128 | **No effect.** Paired against 14562431: +0.0125, CI [−0.004, +0.030], 5/15 better |
-| `14567818` | width 128, 15 folds, **no** laplacian | A *third* stale-script casualty — but it turned into the most useful run of the four. See below |
+| `14567818` | width 128, 15 folds, **no** laplacian | A *third* stale-script casualty — but it turned into the most useful run of the four. See below. **Now also the paired baseline for the snapshot question** |
+| `14610381` | **`--snapshots train`** on `snap8`, width 128, 15 folds | **2 of 15 folds finished**, both better: 0.3710 and 0.3814 against 0.5354 and 0.4924, mean **−0.14**. Four more folds were killed mid-training (epochs 1–20) and their numbers mean nothing; two wrote zero-byte `best.json`. **Promising, unmeasured** — `dataset_snap3` exists to finish it. See "Do snapshots help" |
 
 **`14567818` is an accidental replication control, and it is the reference number this
 project did not have.** It was meant to be the laplacian run; ARCHER2 again had a stale
@@ -442,6 +490,35 @@ vorticity-dominated proxy for it changes nothing.
 
 ### 2b. THE PLAN — retarget the network at `ζ_dp − ζ_sp`
 
+> **STATUS 2026-08-03: steps 0–3 are done, committed on `dzeta_input`, and tested. Step 4
+> is the only one left.** What the plan text below gets wrong now, in order:
+>
+> - **Step 0 came back split**, not clean. The locality premise **failed** —
+>   `ac(dzet)` = 0.9972 against `ac(c)` = 0.9995 at 1024², and the gap narrows with grid
+>   size. The reformulation proceeds on the other two columns: `solve_full` (the ceiling
+>   with a perfect dzet) is **0.0004–0.0025**, and `K` (the amplification through `∇⁻²`)
+>   is **1.6–3.2 and flat**, not the `(N/π)²` blow-up that killed the r_sp-only inversion.
+>   **Do not repeat the "dzet is local, so a small receptive field suffices" argument in
+>   the write-up** — it is measured false. The 257-px receptive field stays. Full table
+>   and verdict in `diagnostics/dzet_content.py`.
+> - **The `scipy.fft` trap under step 2 is settled**: `machine_learning/poisson.py` is a
+>   torch-only DST-I solve, verified against scipy to 4e-16 and against a real 512² pair
+>   to 3.4e-4. The "decide early" wording below is spent.
+> - **γ must be applied AFTER the solve**, which the plan did not anticipate. Damping dzet
+>   instead leaves `solve(-r_sp)` at γ = 0 — the 0.27–7.98 inversion — destroying the
+>   guarantee that a fitted γ can never be worse than not correcting. Reasoning is in
+>   `calibrate_shrink`'s docstring; verified, γ = 0 scores exactly 1.000.
+> - **The irrotational drop happens after the split, on train only.** Dropping before it
+>   moves the fold pool, because `cv_folds_re` slices `interior = res[1:-1]`
+>   **positionally**: removing Re = −1 promotes Re = 0.0 to the edge, cuts the pool from
+>   15 values to 14, silently changes the held-out set, and makes `--cv-folds 15` abort.
+> - **`--target c` is bit-identical** to the pre-retarget commit — every loss, ratio and
+>   fitted γ — so none of this moved an existing result.
+>
+> **Untimed and worth checking before submitting step 4:** `improvement_ratio` and
+> `calibrate_shrink` now run a DST per batch on the validation path, every epoch. Free at
+> 32²/64², unmeasured at 1024².
+
 *Proposed 2026-07-30 out of the Poisson measurement. **Chosen as the next piece of work
 2026-08-02**, after `--r-sp` failed as an input in exactly the way that argues for doing
 the inversion explicitly.*
@@ -490,7 +567,11 @@ values it prints will mean something different. `cv_readout.py`, `paired_cv.py` 
 unchanged **if** step 2's metric rule is honoured; check rather than assume.
 `ml_plotter.py`'s correction-breakdown figure will want a `dzet` panel.
 
-**4. Train on the full `dataset_snap8` with `--snapshots train`.** The knob now exists:
+**4. Train on the full `dataset_snap8` with `--snapshots train`.** *(2026-08-03: the only
+step left, and it now competes with the `snap3` snapshot question for the same GPU. Note
+job 14610381 already tried `snap8` + `--snapshots train` at `--target c` and got 2 of 15
+folds inside the wall clock — the budget below is optimistic, not conservative. Consider
+running step 4 on `snap3` for the same reason `snap3` exists.)* The knob now exists:
 `--export=ALL,DATASET=dataset_snap8,SNAPSHOTS=train`. **Budget it** — this takes the
 training set from 80 pairs to **720** (85 converged + 680 snapshot rows at `--min-side
 64`), so at 14597201's 13.6 s/epoch steady state expect **~2.9 h per fold**: ~44 h for 15
@@ -1020,6 +1101,8 @@ treat the log as end-to-end confirmation later rather than as the early alarm:
 The numbers below are written for the sweep script's current `NSNAP` — **3** since
 2026-08-03, and 8 for `dataset_snap8`, which is what the recorded results are from.
 Substitute whatever `run_conditions.txt` reports; the first check is the one that tells you.
+`dataset_snap3` was built at `NSNAP=3` on 2026-08-03 and its worked-through counts are
+under "Preparing `dataset_snap3`".
 
 | when | check | want |
 |---|---|---|
@@ -1077,6 +1160,63 @@ stop and find out why.
 ```bash
 cd /work/e609/e609/smikoyan/machine_learning && CFD_DATASET=dataset_spdpconv python data.py
 ```
+
+### Preparing `dataset_snap3`
+
+Built on ARCHER2 2026-08-03. Nothing to rsync or extract — it is already on `/work`. The
+sequence is the `snap8` one from §1 with the counts scaled to three rungs.
+
+**No file needs editing for any of this.** `CFD_DATASET` and `--dataset` override
+`config.DEFAULT_DATASET` at every entry point, and every diagnostic goes through
+`_paths.use_dataset()`, which reads `CFD_DATASET` first. Change
+`config.py:DEFAULT_DATASET` only if `snap3` becomes the live sweep — it silently changes
+what a bare `python cfd_resnet.py` and every diagnostic do.
+
+**1. Verify before indexing.** The solver's parser has no `case default`, so a stale
+binary accepts `-snapratio`, drops it, and runs the old ladder silently:
+
+```bash
+cd /work/e609/e609/smikoyan && grep -E 'nsnap|snapratio|windowsize' data/datasets/dataset_snap3/run_conditions.txt
+```
+
+Want `nsnap : 3`, `snapratio : 1.4`. Then `grep -c 'wrote 3 of 3' <JOB>.out` → **102**
+(note `3 of 3`, not `snap8`'s `8 of 8`), and `grep -m2 'SNAPSHOTS:' <JOB>.out` →
+`keeping the last 3, one per fall of 1.4x`.
+
+**2. QC and index** (`dataset.py` pulls pandas in via `plotter`, so it needs the venv;
+snapshots are indexed by default, `--no-snapshots` opts out):
+
+```bash
+cd /work/e609/e609/smikoyan && module -q load pytorch/2.9.1a0 && source pyenvs/cfd-ml/bin/activate && python scripts/dataset.py qc data/datasets/dataset_snap3/inputs.dat && python scripts/dataset.py index data/datasets/dataset_snap3/inputs.dat
+```
+
+Expect `102 matched pair(s), 204 run(s) checked, 0 problem(s) found`, then **306**
+snapshot rows (102 × 3, against `snap8`'s 816) and **480** ζ fields — 96 DP + 96 SP
+converged + 96 × 3 SP snapshots, rotational only.
+
+**3. Acceptance**, which is the check that would have caught both defects the project
+shipped. Run it before anything trains:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning/diagnostics && CFD_DATASET=dataset_snap3 python sweep_acceptance.py --reference dataset_spdpconv --fields
+```
+
+**No `--nsnap` flag needed** — it reads `nsnap` from `run_conditions.txt` and scales both
+thresholds itself: the span floor becomes `1.4² = 1.96×` (not `1.4⁷ = 10.5×`) and the gap
+count becomes 102 × 2 = **204** (not 714).
+
+**4. Warm the cache**, then submit:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning && CFD_DATASET=dataset_snap3 python data.py
+```
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,DATASET=dataset_snap3,CV_FOLDS=15,WIDTH=128,SNAPSHOTS=train archer2/correction_cv_gpu.slurm
+```
+
+The comparison that matters is **paired against 14567818**, same width and same 15 folds
+with `--snapshots none`. See "Do snapshots help".
 
 ### The GPU QoS shapes how work is submitted
 

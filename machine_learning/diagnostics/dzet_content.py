@@ -49,9 +49,42 @@ Three columns qualify the answer, because "is it local" is necessary but not suf
                       halo handling alone. If it is not small, nothing downstream can be,
                       and no amount of model capacity fixes it.
 
-RESULT: not yet recorded -- this script has not been run. Fill in the measured spread
-per grid here, and the verdict, in the same place r_sp_content.py keeps its two, so the
-decision is readable without re-running anything.
+RESULT, measured on dataset_snap8, 96 rotational pairs. THE STATED GO/NO-GO SAYS NO-GO,
+AND THE TWO QUALIFYING COLUMNS SAY GO ANYWAY. Both halves are recorded because the
+verdict rests on the disagreement, not on either alone.
+
+  grid   n    ac(c)    ac(dzet)  |dzet|/|r_sp|            K  solve_full
+    32  16   0.9485      0.9156     9.5102e-02   1.6494e+00      0.0025
+    64  16   0.9760      0.9374     4.5401e-02   2.4165e+00      0.0020
+   128  16   0.9932      0.9823     4.6911e-02   2.9692e+00      0.0011
+   256  16   0.9986      0.9936     4.3311e-02   2.8099e+00      0.0007
+   512  16   0.9997      0.9977     1.9934e-02   2.6843e+00      0.0005
+  1024  16   0.9995      0.9972     2.5158e-03   3.1944e+00      0.0004
+
+1. THE GO/NO-GO FAILS. ac(dzet) is NOT materially below ac(c): 0.9972 against 0.9995 at
+   1024^2, 0.9156 against 0.9485 at 32^2. dzet is very slightly less correlated than c
+   at every grid and the gap NARROWS as the grid grows -- the opposite of what the
+   locality argument needs. On the rule written above this is a NO-GO: dzet is just as
+   global a field as c, so a small receptive field will not learn it either.
+
+2. THE CEILING IS EXCELLENT, WHICH THE RULE DOES NOT CAPTURE. solve_full runs 0.0025 at
+   32^2 down to 0.0004 at 1024^2 -- three to four orders below the 0.6240 plateau, and
+   IMPROVING with grid size. Given a perfect dzet the reformulation reconstructs c to
+   0.04% at 1024^2. Nothing about the solve, the halo or the stencil limits this.
+
+3. THE AMPLIFICATION IS MILD, WHICH IS THE REAL SURPRISE. K sits at 1.6-3.2 across six
+   grids, not the (N/pi)^2 catastrophe that sank the r_sp-only inversion (0.27-7.98,
+   poisson_check.py). A unit of relative error in dzet arrives at psi multiplied by
+   about 3, flat in grid size. So the accuracy bar for step 2 is ordinary, not extreme.
+
+VERDICT: PROCEED, on 2 and 3 rather than on 1. The spectral argument that motivated
+2b -- "dzet is local, so a small receptive field suffices" -- IS NOT SUPPORTED and
+should not be repeated in the write-up. What survives is a different and weaker
+argument: the reconstruction is near-exact and well conditioned, so predicting dzet is
+at worst a lateral move and costs one DST. The receptive field must stay at 257 px.
+
+If the trained dzeta run does not beat 0.6240, column 1 is the reason to suspect first,
+and this table is why that would not have been a surprise.
 
 Rotational pairs only (re >= 0). The irrotational runs have zet identically zero in both
 precisions, so dzet == 0 and the K column divides by zero; they are also the case §2b
