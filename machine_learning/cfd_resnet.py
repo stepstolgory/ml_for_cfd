@@ -486,11 +486,19 @@ def build_loader(pairs, args, shuffle):
     # checkpoint that predates the flag) and diagnostics/tests/test_final.py. A bare
     # args.use_r_sp raises on all three -- which is exactly how 58a8463 broke two of
     # them. Any NEW loader-affecting flag goes through getattr here.
+    target = getattr(args, "target", "c")
+    if target not in ("c", "dzeta"):
+        raise ValueError(f"build_loader: unknown --target {target!r}")
+
+    want_r_sp = getattr(args, "use_r_sp", False) or target == "dzeta"
+    want_zeta = target == "dzeta"
+
     dataset = create_dataset(
         transform,
         dim=config.MAX_SIDE_LENGTH,
         pairs=pairs,
-        want_r_sp=getattr(args, "use_r_sp", False),
+        want_r_sp=want_r_sp,
+        want_zeta=want_zeta,
     )
     if args.size_mode == "expand":
         loader = DataLoader(
@@ -736,6 +744,17 @@ def parse_args():
         "--no-velocity", dest="use_velocity", action="store_false", default=True
     )
     p.add_argument(
+        "--target",
+        choices=("c", "dzeta"),
+        default="c",
+        help="What the network predicts. 'c' is psi_dp - psi_sp, the historical "
+        "behaviour and the default, so an existing command line is unchanged. 'dzeta' "
+        "predicts zet_dp - zet_sp instead and recovers psi by an exact DST solve of "
+        "lap(c) = dzeta_hat - r_sp (HANDOFF section 2b). REQUIRES a sweep with the "
+        "2026-07-30 vorticity dump, and drops the irrotational runs from training, "
+        "where dzet == 0 leaves the target with no shape and no amplitude.",
+    )
+    p.add_argument(
         "--laplacian",
         dest="use_laplacian",
         action="store_true",
@@ -833,7 +852,13 @@ def main():
     if not pairs:
         raise SystemExit("[data] no runs left after filtering")
 
-    if args.use_r_sp:
+    # Two routes need the vorticity dump and they are independent. --r-sp asks for
+    # r_sp as an INPUT PLANE; --target dzeta asks for zeta_sp/zeta_dp as the target
+    # AND for r_sp as half the source term of lap(c) = dzet - r_sp, without setting
+    # use_r_sp (build_loader derives want_r_sp from either). Gating this guard on
+    # use_r_sp alone would leave the dzeta path -- the one that cannot simply drop the
+    # flag and carry on -- with no startup check at all.
+    if args.use_r_sp or args.target == "dzeta":
         # r_sp = lap(psi_sp) - zet_sp needs the 2026-07-30 vorticity dump. Without it
         # Pair.load_r_sp raises -- correctly, since a zero zet on a rotational run is a
         # different equation, not an approximation -- but it raises from a DataLoader
@@ -841,9 +866,16 @@ def main():
         # healthy-looking startup. On a 12 h allocation that is minutes of GPU time and
         # a traceback that names data.py rather than the cause. Checked here, before
         # the split and the loaders, it is a named abort in the first seconds.
+        # Pair.load_zet raises the same way, so one check covers both.
         #
         # Irrotational runs are exempt by construction: zet IS identically zero there
         # and the solver writes no file, which is the one case load_r_sp fills in.
+        # (--target dzeta drops them from TRAIN, but not until after the split, so they
+        # are still in `pairs` here and the p.re >= 0 filter still earns its keep.)
+        #
+        # Named, because the fix differs: --r-sp can be dropped and the run continues,
+        # --target dzeta cannot.
+        why = "--r-sp" if args.use_r_sp else "--target dzeta"
         no_zet = sorted(
             {
                 float(p.re)
@@ -853,14 +885,14 @@ def main():
         )
         if no_zet:
             raise SystemExit(
-                f"[data] --r-sp needs a vorticity dump and {config.DATASET_NAME} has "
+                f"[data] {why} needs a vorticity dump and {config.DATASET_NAME} has "
                 f"none at Re = {no_zet}. Sweeps before 2026-07-30 carry no zet_<run>."
                 f"dat; use dataset_snap8 or later, or re-run scripts/dataset.py index "
                 f"if the files exist but the index predates the zet columns."
             )
         n_irrot = sum(1 for p in pairs if p.re < 0)
         print(
-            f"[data] --r-sp: vorticity present for all {len(pairs) - n_irrot} "
+            f"[data] {why}: vorticity present for all {len(pairs) - n_irrot} "
             f"rotational pair(s); {n_irrot} irrotational pair(s) use zet == 0"
         )
 
@@ -927,6 +959,23 @@ def main():
     )
     n_tr_snap = sum(1 for p in train_pairs if p.is_snapshot)
     n_va_snap = sum(1 for p in val_pairs if p.is_snapshot)
+
+    if args.target == "dzeta":
+        n_before = len(train_pairs)
+        train_pairs = [p for p in train_pairs if p.re >= 0]
+        n_val_irrot = sum(1 for p in val_pairs if p.re < 0)
+        if n_val_irrot:
+            raise SystemExit(
+                f"[data] --target dzeta: {n_val_irrot} irrotational pair(s) are in "
+                f"VALIDATION, where dzet == 0 makes the metric undefined. This split "
+                f"cannot be used with --target dzeta."
+            )
+        print(
+            f"[data] --target dzeta: dropped {n_before - len(train_pairs)} "
+            f"irrotational train pair(s) (dzet == 0 there: no shape, no amplitude); "
+            f"{len(train_pairs)} train remain. Validation is untouched, so the fold "
+            f"pool and held-out Re match a --target c run exactly."
+        )
     print(
         f"[data] split -> {len(train_pairs)} train ({n_tr_snap} snapshot) / "
         f"{len(val_pairs)} val ({n_va_snap} snapshot)"

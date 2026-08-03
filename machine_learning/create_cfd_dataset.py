@@ -28,6 +28,7 @@ class CFDCorrectionDataset(Dataset):
         transform: Callable | None = None,
         converged_only: bool = True,
         want_r_sp: bool = False,
+        want_zeta: bool = False,
     ):
         if pairs is None:
             pairs = pairs_from_index()
@@ -40,6 +41,7 @@ class CFDCorrectionDataset(Dataset):
         # on a rotational pair with no zet dump rather than substituting zeros, so a
         # sweep that cannot support this fails here rather than training on nonsense.
         self.want_r_sp = want_r_sp
+        self.want_zeta = want_zeta
 
     def __len__(self) -> int:
         return len(self.pairs)
@@ -47,7 +49,7 @@ class CFDCorrectionDataset(Dataset):
     def __getitem__(self, index):
         if torch.is_tensor(index):
             index = index.tolist()
-        p = self.pairs[index]
+        p: Pair = self.pairs[index]
         # All float64; res_arr = dp - sp is computed in float64 (no cancellation).
         sp_arr, dp_arr, res_arr = p.load()
         run_params = np.asarray([p.re, p.scale], dtype=np.float32)
@@ -77,6 +79,12 @@ class CFDCorrectionDataset(Dataset):
             # upsamples an already-correct r_sp rather than taking a Laplacian of an
             # upsampled field, which is what --laplacian does at cfd_resnet.py:307.
             fields += (("r_sp", p.load_r_sp()),)
+        if self.want_zeta:
+            zs, zd = p.load_zet()
+            fields += (
+                ("zeta_sp", zs),
+                ("zeta_dp", zd),
+            )
         for name, arr in fields:
             sample = {"image": arr, "run_params": run_params}
             if self.transform is not None:
@@ -362,11 +370,12 @@ def argument_parser(argv=None):
     return args
 
 
-def create_dataset(func, dim, pairs=None, want_r_sp=False):
+def create_dataset(func, dim, pairs=None, want_r_sp=False, want_zeta=False):
     return CFDCorrectionDataset(
         pairs=pairs,
         transform=Compose([partial(func, dim=dim), ToTensor()]),
         want_r_sp=want_r_sp,
+        want_zeta=want_zeta,
     )
 
 
