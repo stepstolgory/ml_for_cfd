@@ -159,7 +159,8 @@ an input plane is a closed line — both attempts failed.**
 | **Physics as an input** | **Closed, both ways.** `--laplacian` +0.0125, CI [−0.004, +0.030], not separated. `--r-sp` — the *true* residual at every Re — **+0.0478, CI [+0.0166, +0.0791], 2/15 folds better**, i.e. a real small *cost* (job 14597201, 2026-08-02). The reason is spectral and is measured: r_sp has lag-1 autocorrelation **−0.96** at 1024² against **+0.9995** for the correction, so it lives at the grid scale while the target is the global mode. **It points at §2b**, which does the inversion exactly rather than implicitly. |
 | **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 is resolvable.** Paired, the floor is **σ = 0.019** — measured directly by re-running one configuration twice (14567818 vs 14562431), so it is GPU non-determinism alone. Pair everything that shares folds. |
 | **Solver** | `-nsnap`, `-snapratio` and the ζ dump are in `F-MPI`, tested, and `dataset_snap8` is a clean sweep with all three. |
-| **Branch** | **`machine_learning` carries everything** through the r_sp work — the ζ/snapshot arc was merged into it 2026-08-02 and the `zeta_field` / `r_sp_input` branch is retired. `main` is the fallback. Note the remote may still lag: `origin/machine_learning` was 22 commits behind at the time of the merge. |
+| **Sweep script** | `scripts/submit_archer2.slurm` is now set to **`NSNAP=3`**, output root **`dataset_snap3`** (2026-08-03) — four SP fields per configuration, three snapshots plus the converged one. `SNAPRATIO` stays 1.4; re-measured at three rungs, and the retained ladder still spans 47× → 1.35× the converged correction, so this is a coarser sampling of the same interval and not a shorter one (`diagnostics/README.md`, "Three rungs keep the span"). **Nothing has been run with it yet** — `dataset_snap8` is still the live sweep. |
+| **Branch** | **`machine_learning` carries everything** through the r_sp work — the ζ/snapshot arc was merged into it 2026-08-02 and the `zeta_field` / `r_sp_input` branch is retired. **`dzeta_input`, branched from it 2026-08-03, is the working branch for the ζ-retarget** (§2b) and carries the `NSNAP=3` change above. `main` is the fallback. Note the remote may still lag: `origin/machine_learning` was 22 commits behind at the time of the merge. |
 
 > ### Two dead snapshot sweeps, and the one live rule that came out of them
 >
@@ -817,6 +818,18 @@ snapshot 8 is 1.35×, which is a genuine range with a deployment-like near end.
 
 n = 1 run, one grid, one Re. Re-run `nsnap_choice.sh` before leaning on the exact ratios.
 
+**The sweep script asks for three rungs now** (2026-08-03: `NSNAP=3`, output root
+`dataset_snap3`), so each SP configuration yields four fields — three snapshots and the
+converged one. Re-measured at the same configuration rather than assumed: at ratio 1.4 the
+retained three sit at **2 of 3** in the deployment regime and span **47× → 1.35×** the
+converged correction, against the ~50× → 1.35× the eight-rung ladder covered. `‖c‖` is not
+monotone in crossing index, so the five rungs dropped were sampling that interval more
+densely, not extending it — three is a coarser ladder over the same range, costing 306
+snapshot rows against 816 and ~3.1 GB against 5.4 GB. Raising `-snapratio` to compensate
+makes it worse, not better: 1 of 3 at 2.0 and 0 of 3 at 2.5 and 3.0, with no wider range to
+show for it, because the ring latches the last *crossing* and a bigger ratio leaves the run
+further past it. Table and caveats in `diagnostics/README.md`, "Three rungs keep the span".
+
 **Two consequences for the design, both implemented.** The model is told which regime a
 sample is from, because it cannot recover that from the field. `cfd_resnet.derive_params`
 adds **two** planes for it (`in_ch` 8 → 10): `log10(snap_error)` *and* `is_conv =
@@ -1004,12 +1017,16 @@ not**, and assuming otherwise wastes the run. Two facts drive everything below:
 So check the **binary** and the **script**, both available the moment the job starts, and
 treat the log as end-to-end confirmation later rather than as the early alarm:
 
+The numbers below are written for the sweep script's current `NSNAP` — **3** since
+2026-08-03, and 8 for `dataset_snap8`, which is what the recorded results are from.
+Substitute whatever `run_conditions.txt` reports; the first check is the one that tells you.
+
 | when | check | want |
 |---|---|---|
-| immediately | `grep -E 'nsnap\|snapratio\|windowsize' <OUTROOT>/run_conditions.txt` | `nsnap : 8`, `snapratio : 1.4` — the sweep script's own settings, written before any solver runs |
+| immediately | `grep -E 'nsnap\|snapratio\|windowsize' <OUTROOT>/run_conditions.txt` | `nsnap : 3`, `snapratio : 1.4` — the sweep script's own settings, written before any solver runs |
 | immediately | `strings F-MPI/build/cfd_single.exe \| grep -c 'keeping the last'` | **1**. And `grep -c 'thresholds from'` → **0** |
-| once at `nrun=103` | `grep -m2 'SNAPSHOTS:' <JOB>.out` | `keeping the last 8, one per fall of 1.4x` |
-| at the end | `grep -c 'wrote 8 of 8' <JOB>.out` | 102 |
+| once at `nrun=103` | `grep -m2 'SNAPSHOTS:' <JOB>.out` | `keeping the last 3, one per fall of 1.4x` |
+| at the end | `grep -c 'wrote 3 of 3' <JOB>.out` | 102 |
 | after | `dataset.py qc <OUTROOT>/inputs.dat` | 0 problems, and no short-ladder note |
 | after indexing | `CFD_DATASET=<sweep> python diagnostics/sweep_acceptance.py --reference dataset_spdpconv --fields` | 0 failed. This is the one that would have caught both defects the project shipped; run it before anything trains on the sweep |
 
