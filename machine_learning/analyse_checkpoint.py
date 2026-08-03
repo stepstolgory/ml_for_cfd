@@ -327,11 +327,16 @@ def main(argv=None):
     # from there.
     args.use_laplacian = a.get("use_laplacian", False)
     args.use_r_sp = a.get("use_r_sp", False)
+    # "c" is the pre-2b behaviour, so every checkpoint written before --target existed
+    # is correctly rebuilt as a c-target run. make_input and build_loader both read
+    # this off `args`.
+    args.target = a.get("target", "c")
 
     in_ch = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
     in_ch += (5 if args.use_convergence else 3) if args.use_params else 0
     in_ch += 1 if args.use_laplacian else 0
     in_ch += 1 if args.use_r_sp else 0
+    in_ch += 1 if args.target == "dzeta" else 0  # zeta_sp; mirrors cfd_resnet.main()
     dil = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
     # Checkpoints written before --padding-mode existed were all trained with zero
     # padding, which is no longer the default. Without this fallback every run up to
@@ -340,7 +345,7 @@ def main(argv=None):
     model = CorrectionResNet(in_ch, args.width, dil, pad).to(dtype)
     print(f"  rebuilt: in_ch={in_ch} width={args.width} depth={args.depth} "
           f"padding={pad} laplacian={args.use_laplacian} r_sp={args.use_r_sp} "
-          f"convergence={args.use_convergence}")
+          f"target={args.target} convergence={args.use_convergence}")
     model.load_state_dict(ck["model"])
     model.eval()
 
