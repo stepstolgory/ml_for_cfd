@@ -9,6 +9,13 @@ cfd_*.exe
 *.plt
 *.png
 
+# Model checkpoints. runs/ keeps the METADATA -- best.json and shrink.json are what
+# cv_readout, paired_cv, summarise_cv and collect_runs read -- and not the weights:
+# 231 tracked files under runs/ and not one of them is a .pt. A single 15-fold sweep
+# at width 128 is ~100 MB of best.pt, so `git add runs/<job>_cv15f*/` without this
+# line puts hundreds of megabytes in history for files nothing reads back.
+*.pt
+
 # --- Large data, archives, documents (kept locally, not in git) ---
 # 'data' is a symlink to ~/cfd_data (the 12 GB tree lives outside the repo);
 # no trailing slash so git ignores the symlink itself, not just a directory.
