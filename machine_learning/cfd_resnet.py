@@ -299,7 +299,7 @@ def make_input(batch, device, dtype, cfg, rp_stats):
 
     # getattr, not cfg.use_laplacian: make_input is deliberately called with ad-hoc
     # config objects that carry only the flags they care about -- smoke_test.py's
-    # SimpleNamespace, diagnostics/decompose.py, analyse_checkpoint's rebuilt args.
+    # SimpleNamespace, analyse_checkpoint's rebuilt args, tests/test_final.py's.
     # A bare attribute access raises on all of them, which is how 58a8463 left both
     # smoke_test.py and diagnostics/tests/test_final.py broken. Any NEW input flag
     # goes through getattr here for the same reason.
@@ -539,7 +539,7 @@ def physics_residual(shape_pred, amp_pred, batch, device, amp_stats):
 def build_loader(pairs, args, shuffle):
     transform = expand_transform if args.size_mode == "expand" else identity
     # getattr for the same reason make_input uses it: build_loader is handed ad-hoc
-    # namespaces by diagnostics/decompose.py, analyse_checkpoint.py (rebuilt from a
+    # namespaces by analyse_checkpoint.py (rebuilt from a
     # checkpoint that predates the flag) and diagnostics/tests/test_final.py. A bare
     # args.use_r_sp raises on all three -- which is exactly how 58a8463 broke two of
     # them. Any NEW loader-affecting flag goes through getattr here.

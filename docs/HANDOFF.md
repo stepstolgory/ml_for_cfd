@@ -156,12 +156,13 @@ an input plane is a closed line — both attempts failed.**
 | **Dataset** | `dataset_spdpconv` for anything comparable to past runs. **`dataset_snap8` is built, indexed and checked** — same 102 pairs plus **816 snapshot rows** (102 × 8, every run its full ladder) and ζ at every Re. Its converged SP half is *bit-identical* to `dataset_spdpconv`, so it is a superset rather than a different sweep. **Extracted and re-verified on Machine A 2026-08-01**; `sweep_acceptance.py --reference dataset_spdpconv --fields` passes every check. `dataset_snap4ws` (v1 ladder, 363 rows) and `dataset_snap4` (windowsize bug) are both superseded. **`dataset_snap3` was built on ARCHER2 2026-08-03** — same 102 pairs, **3 rungs instead of 8**, so ~306 snapshot rows and ~480 ζ fields. It exists to answer one question the `snap8` run could not: **do snapshots help at all?** See "Do snapshots help" below. |
 | **Level 1** | **MET.** Leave-one-Re-out at width 128 (job 14562431): plateau **0.6240**, 95 % CI **[0.504, 0.744]**, and **0 of 15 folds above 1.0** — every Reynolds number improves. The width-64 run (14551869) gave 0.8307 and is superseded. |
 | **Capacity** | Width **128**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds. 128 → 256 is −0.0768, CI [−0.197, +0.043], **not separated** — the ladder ends at 128. |
-| **Physics as an input** | **Closed, both ways.** `--laplacian` +0.0125, CI [−0.004, +0.030], not separated. `--r-sp` — the *true* residual at every Re — **+0.0478, CI [+0.0166, +0.0791], 2/15 folds better**, i.e. a real small *cost* (job 14597201, 2026-08-02). The reason is spectral and is measured: r_sp has lag-1 autocorrelation **−0.96** at 1024² against **+0.9995** for the correction, so it lives at the grid scale while the target is the global mode. **It points at §2b**, which does the inversion exactly rather than implicitly. |
+| **Physics as an input** | **Closed, both ways.** `--laplacian` +0.0125, CI [−0.004, +0.030], not separated. `--r-sp` — the *true* residual at every Re — **+0.0478, CI [+0.0166, +0.0791], 2/15 folds better**, i.e. a real small *cost* (job 14597201, 2026-08-02). The reason is spectral and is measured: r_sp has lag-1 autocorrelation **−0.96** at 1024² against **+0.9995** for the correction, so it lives at the grid scale while the target is the global mode. It pointed at §2b, **which has since been run and also failed** — see below. |
 | **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 is resolvable.** Paired, the floor is **σ = 0.019** — measured directly by re-running one configuration twice (14567818 vs 14562431), so it is GPU non-determinism alone. Pair everything that shares folds. |
 | **Solver** | `-nsnap`, `-snapratio` and the ζ dump are in `F-MPI`, tested, and `dataset_snap8` is a clean sweep with all three. |
 | **Sweep script** | `scripts/submit_archer2.slurm` is now set to **`NSNAP=3`**, output root **`dataset_snap3`** (2026-08-03) — four SP fields per configuration, three snapshots plus the converged one. `SNAPRATIO` stays 1.4; re-measured at three rungs, and the retained ladder still spans 47× → 1.35× the converged correction, so this is a coarser sampling of the same interval and not a shorter one (`diagnostics/README.md`, "Three rungs keep the span"). **The sweep ran on ARCHER2 2026-08-03 and `dataset_snap3` exists**; index and acceptance are the next step, and the commands are under "Preparing `dataset_snap3`". |
 | **Branch** | **`machine_learning` carries everything** through the r_sp work — the ζ/snapshot arc was merged into it 2026-08-02 and the `zeta_field` / `r_sp_input` branch is retired. **`dzeta_input`, branched from it 2026-08-03, is the working branch for the ζ-retarget** (§2b) and carries the `NSNAP=3` change above. **As of 2026-08-03 it carries §2b steps 0–3 complete and untrained** — the go/no-go diagnostic, the torch DST solve, the ζ plumbing, and the retarget itself. `main` is the fallback. Note the remote may still lag: `origin/machine_learning` was 22 commits behind at the time of the merge. |
-| **§2b** | **Steps 0–3 are done and tested; step 4 (the training run) has not started.** `--target dzeta` runs end to end locally. `--target c` was verified **bit-identical** to the pre-retarget commit, so nothing existing moved. |
+| **§2b, the ζ retarget** | **CLOSED — it did not work.** Built in full and trained: job 14630530, `snap8`, `--snapshots none`, `--target dzeta`, width 128, 15 folds, plateau robust **2.716 ± 1.881** against 0.6240. Four times worse with an interval an order of magnitude wider, so this is a refutation, not an unresolved comparison. Step 0 had already measured the premise false — `ac(dzet)` 0.9972 vs `ac(c)` 0.9995 — and named it as the first thing to suspect. Full account in HISTORY. **Do not re-open.** `--target c` remains bit-identical to pre-retarget, so nothing else moved. |
+| **What is still open** | The snapshot question (3 folds from an answer, see below), and whether the method transfers to a different geometry. Both are about the *data*, not the target — which is where the last three input-side experiments have pointed. |
 
 > ### Two dead snapshot sweeps, and the one live rule that came out of them
 >
@@ -286,14 +287,25 @@ dataset on ARCHER2".
 Ordered by what the measurements support. Anything with an expected effect under ~0.4
 **cannot be resolved by running it** unless the comparison is paired.
 
-> **SUPERSEDED 2026-08-03 — §2b steps 0–3 are complete.** The text below is kept because
-> the reasoning still holds; only the status is stale. What actually happened: step 0 ran
-> and **split** (`diagnostics/dzet_content.py` — the locality premise failed, the ceiling
-> and conditioning carried it; see "Step 0 came back split"), steps 1–3 are committed and
-> tested, and step 4 is the only piece left. **11 days to the 14 August freeze.** Two
-> things now compete for the GPU: step 4, and the `dataset_snap3` run that decides whether
-> snapshots help at all. The snapshot question is the cheaper and more load-bearing of the
-> two — see "Do snapshots help".
+> **State of play, 2026-08-04. 10 days to the 14 August freeze.**
+>
+> **Three input-side experiments have now failed in a row** — `--laplacian` (no effect),
+> `--r-sp` (a real small cost), and the ζ retarget (four times worse). The pattern is
+> consistent and worth naming: giving the network a different or better-conditioned
+> *physics field* does not help, because the difficulty was never the physics. It is that
+> the target is a globally-correlated field and a convolutional network is a local
+> operator. `--target dzeta` swapped one globally-correlated target for another, which is
+> why it changed nothing for the better.
+>
+> **So the open questions left are about the DATA, not the target:** does more of it help
+> (snapshots — 3 folds from an answer), and does the method transfer to a geometry it was
+> not trained on. Those are the two things worth the remaining GPU.
+>
+> The ordered list below predates all of this. Items 1, 2, 2a, 2b and 3 are done and have
+> moved to HISTORY; 4, 5 and 6 are still live and are re-prioritised in the light of the
+> above — in particular §6, Level 3 transfer, is now the *most* interesting remaining item
+> rather than the least, because it is the only one that asks a question the last three
+> results have not already answered.
 
 ## Do snapshots help — the question `dataset_snap3` exists to answer
 
@@ -335,345 +347,65 @@ a better score — it is **all 15 folds of a paired comparison**, which is the o
 that can turn −0.14 on two folds into a result. If snapshots do help, the `snap8` ladder
 can be revisited afterwards with a known-good answer to build on.
 
+### And `snap3` has largely delivered it — job 14621620, 12 of 15 folds
+
+Same width, depth, padding, `min_side` and fold count as `14567818`/`14562431`; the only
+differences are the sweep and `--snapshots train`. So this is the clean single-variable
+paired comparison, and with 12 folds it is six times the evidence of the `snap8` attempt:
+
+| baseline | mean Δ | 95 % CI | folds better |
+|---|---|---|---|
+| 14567818 | **−0.0645** | [−0.1355, **+0.0064**] | **10 / 12** |
+| 14562431 | −0.0655 | [−0.1340, +0.0030] | 10 / 12 |
+
+**The two tests disagree, and both readings should be quoted.** The mean is ~3.4× the
+paired noise floor of 0.019, but its CI *just* includes zero. A sign test on 10/12 gives
+p ≈ 0.019 one-sided, 0.039 two-sided — separated. The difference is entirely folds 7
+(+0.075) and 8 (+0.200), which inflate the variance; note fold 8's best epoch is 35
+against the baseline's 51, so it may be under-trained rather than genuinely worse.
+
+**Three folds — 12, 13, 14 — would settle it**, and they are ~a fifth of a run:
+
+```bash
+sbatch --export=ALL,DATASET=dataset_snap3,CV_FOLDS=15,FOLD_START=12,WIDTH=128,SNAPSHOTS=train archer2/correction_cv_gpu.slurm
+```
+
+Every other setting matches 14621620 by default (`MIN_SIDE=64`, `DEPTH=6`,
+`PADDING=zeros`, `EPOCHS=60`, `LOSS=mse`, `LAPLACIAN=0`, `R_SP=0`) — checked against the
+checkpoint's stored args, not assumed.
+
+> **Two traps when resuming.** The output path is keyed on `SLURM_JOB_ID`, so the new
+> folds land under a *different* job id while `cv_readout.py --job` globs one id and reads
+> one log — it will see 3 folds, not 15. Either copy them into `runs/14621620_cv15f12..14`
+> (losing the per-fold log block, so γ and `NTRAIN` go missing for those three) or teach
+> `--job` to accept a comma-separated list, which is ~10 lines and now the normal case.
+>
+> Separately, **`correction_cv_gpu.slurm:123` is malformed**: `[ "${TARGET}" != "c"]` has
+> no space before `]`, so the test errors and evaluates false. Harmless at `TARGET=c`, but
+> at `TARGET=dzeta` it silently drops `--target` while the banner prints `target=dzeta` —
+> the exact class of failure that has cost this project three allocations.
+
 > **The comparison must be paired against a no-snapshot run on the same folds.**
 > 14567818 is the natural baseline: same width, same 15 folds, `--snapshots none`. Do not
 > compare a `snap3` run against the 0.6240 plateau directly — different training-set size.
 
-### All four in-flight jobs landed 2026-07-31 — read, and here is what they said
+### Finished — full write-ups moved to `docs/HISTORY.md` 2026-08-04
 
-| job | what | result |
-|---|---|---|
-| `14570115` | `-nsnap 4` sweep, windowsize fix | `dataset_snap4ws`. Windowsize fix held, but the v1 ladder wrote 363 of 408 snapshots — **superseded by `dataset_snap8`** (job 14578373), §1 |
-| `14567821` | width **256**, 5 folds | **Capacity has plateaued.** Paired against width 128: −0.0768, CI [−0.197, +0.043], 4/5. Not separated |
-| `14570159` | **`--laplacian`**, 15 folds, width 128 | **No effect.** Paired against 14562431: +0.0125, CI [−0.004, +0.030], 5/15 better |
-| `14567818` | width 128, 15 folds, **no** laplacian | A *third* stale-script casualty — but it turned into the most useful run of the four. See below. **Now also the paired baseline for the snapshot question** |
-| `14610381` | **`--snapshots train`** on `snap8`, width 128, 15 folds | **2 of 15 folds finished**, both better: 0.3710 and 0.3814 against 0.5354 and 0.4924, mean **−0.14**. Four more folds were killed mid-training (epochs 1–20) and their numbers mean nothing; two wrote zero-byte `best.json`. **Promising, unmeasured** — `dataset_snap3` exists to finish it. See "Do snapshots help" |
+These sat under "What to do next" long after they stopped being next. The conclusions are
+all in the status table above; the evidence is in HISTORY under "Completed work items".
 
-**`14567818` is an accidental replication control, and it is the reference number this
-project did not have.** It was meant to be the laplacian run; ARCHER2 again had a stale
-`correction_cv_gpu.slurm`, so it silently ran the plain width-128 configuration — the same
-one as `14562431`, same seed, same data, same folds. Paired against it:
-
-```
-robust  +0.0014 +- 0.0192   95% CI [-0.0092, +0.0120]   8/15 better
-```
-
-**So identical configurations re-run differ by σ = 0.019 paired**, from GPU
-non-determinism alone. That is the true floor for any paired comparison on this
-hardware, and every result above has to be read against it — which is exactly what makes
-the laplacian verdict safe rather than merely unresolved.
-
-**How to spot it next time:** `14567818`'s `[cv]` banner has no `laplacian=` field and its
-`[config]` line has no `snapshots=` field. `14570159` has both. A *missing field* — not a
-wrong value — is the signature, and this is now the **third** time it has cost a GPU
-allocation. Check within the first minute:
-
-```bash
-grep -m2 -E '^\[cv\]|^\[config\]' machine_learning/logs/cfd-cv-gpu-<JOBID>.out
-```
-
-### 1. DONE — `dataset_snap8` is built, indexed and checked (job 14578373)
-
-The v2 ring buffer sweep. Extracted, indexed and put through the acceptance checks on
-2026-07-31; **nothing here is left to do.**
-
-```
-102 matched pair(s), 204 run(s) checked, 0 problem(s) found
-102 run(s) with snapshots, 816 indexed snapshot(s), 960 zet field(s)
-102 matched pair(s) + 816 snapshot row(s)  ->  dataset_index.csv
-```
-
-**816 = 102 × 8: every run got its full ladder**, against 363 with 45 of 51 short under
-v1. The 960 ζ fields decompose exactly as they should — 96 DP + 96 SP converged + 768 SP
-snapshots, rotational only, since Re = −1 has ζ ≡ 0 and nothing to dump.
-
-`diagnostics/sweep_acceptance.py` passes every check:
-
-| check | result |
+| was | outcome |
 |---|---|
-| ladder length | 102 runs, all 8 of 8 |
-| spacing ≥ `-snapratio` | 714 gaps, min **1.400**, median 1.401; 0 below |
-| span retained | 10.6× median against the 1.4⁷ = 10.5× floor |
-| spacing uniform across grids | 1.418 / 1.405 / 1.402 / 1.400 / 1.400 / 1.400 — flat, which v1 was not (~30× per rung) |
-| snapshots precede the converged state | 0 violations in 102 runs |
-| windowsize band at 1024² | **empty**; 920k–1480k iterations |
+| §1 `dataset_snap8` built and checked | 102 pairs + 816 snapshots + ζ at every Re, converged half bit-identical to `spdpconv` (job 14578373) |
+| §2 leave-one-Re-out at width 128 | **Level 1 met, plateau 0.6240**, CI [0.504, 0.744], 0/15 folds above 1.0 (job 14562431) |
+| §2a `--laplacian` | No effect: +0.0125, CI [−0.004, +0.030] (job 14570159) |
+| §2b the ζ retarget | **CLOSED, failed.** Implemented in full and trained: **2.716 ± 1.881** against 0.6240 (job 14630530). Step 0 had already measured the locality premise false and said so |
+| §3 capacity | Plateaued at width 128; 128 → 256 is −0.077, not separated (job 14567821) |
+| the four 2026-07-31 jobs | table of what each said |
 
-**The strongest check is the one against a sweep already trusted.** Converged SP metadata
-is *identical* to `dataset_spdpconv` on all 102 runs (iteration ratio min = median =
-max = 1.000), and the 1024² fields are **bit-identical** — relative ‖d‖ = 0.00e+00, 17 of
-17. `inputs.dat` differs only in walltime, so this is not self-comparison. **The solver
-reproduced the trusted sweep exactly and added the ladder and the ζ dump on top**, which
-is what makes `dataset_snap8` a superset of `dataset_spdpconv` rather than a fourth sweep
-whose numbers need re-establishing.
-
-```bash
-CFD_DATASET=dataset_snap8 ../../.venv/bin/python sweep_acceptance.py --reference dataset_spdpconv --fields
-```
-
-Run it against `dataset_snap4ws` to see it fail the way it should: `45 run(s) not at 4`.
-
-> **One caveat on the data, and it is narrow.** `snap_error` orders a run's *own* ladder
-> (monotone, 0 of 102 violations) but not convergence across runs — the buffer triggers on
-> falls, so it samples dips, and at 1024² every run's last rung records ~16× below its own
-> converged pair with the two populations overlapping. This is **not** a defect:
-> `derive_params` takes the regime flag from the index (`is_conv`), not by thresholding
-> the error. It means only: do not read `snap_error` as a graded depth comparable across
-> runs. Full measurement in `diagnostics/README.md`.
-
-The archive is `dataset_snap8.tar` (5.4 GB, rooted at `data/datasets/`) under whichever
-`archives/` directory the machine's `data` symlink points at — `~/cfd_data/archives` on
-Machine B, `~/projects/data/ml_in_cfd/archives` on Machine A. Extract with
-`--strip-components=1 -C <that data dir>`, which lands it at `data/datasets/dataset_snap8`
-(5.4 GB). **The archive carries `inputs.dat` but no `dataset_index.csv`**, so run
-`scripts/dataset.py qc` then `index` after extracting; expect `102 matched pair(s), 204
-run(s) checked, 0 problem(s)` and `102 matched pair(s) + 816 snapshot row(s)`. Extracted
-and re-checked on Machine A 2026-08-01: `sweep_acceptance.py --reference dataset_spdpconv
---fields` passes every check, 1024² fields bit-identical, 17 of 17. For a future sweep,
-see "Checking a sweep" under
-"Running things" — the binary is checkable the moment the job starts, the log only once
-the single-precision runs begin at `nrun=103`, and `sweep_acceptance.py` closes it out.
-
-### 2. DONE — leave-one-out at width 128 is the headline figure (job 14562431)
-
-```
-best-epoch  0.5909 +- 0.1893   95% CI [0.486, 0.696]   0/15 folds >= 1.0
-plateau     0.6240 +- 0.2172   95% CI [0.504, 0.744]   1/15
-damped      0.5708 +- 0.1622                            0/15
-```
-
-**Publish the plateau: 0.6240, CI [0.504, 0.744].** It is not selected on the split it
-is reported on. Every one of the 15 held-out Reynolds numbers improves at the selected
-epoch — the three that failed at width 64 (Re 0.0, 1.25, 1.5) are now 0.98, 0.90, 0.72.
-
-Paired against the width-64 sweep on the identical folds
-(`diagnostics/paired_cv.py --baseline 14551869 --candidate 14562431`):
-
-```
-robust  -0.2053 +- 0.1059   95% CI [-0.264, -0.147]   15/15 folds better
-damped  -0.1728 +- 0.1009   95% CI [-0.229, -0.117]   15/15
-```
-
-1024² gains most (median 0.597 → 0.286, better in 15/15) and is now the *best* grid,
-having been the joint-worst. `dAmp` is 0.179 and inside budget on every fold. Train
-robust 0.405 against val 0.591, so both fitting and generalisation improved — the §3.15
-pattern again.
-
-**Pairing was necessary, not decorative.** Unpaired σ is 0.2135, so the resolution limit
-is ~0.43 and a difference of 0.205 would **not** have resolved. Paired σ is 0.1059.
-
-### 2a. DONE — `--laplacian` does nothing (job 14570159)
-
-15 folds, width 128, `in_ch=9 laplacian=True`. Paired against the clean baseline on
-identical folds:
-
-```
-robust  +0.0125 +- 0.0307   95% CI [-0.0044, +0.0295]   5/15 better   NOT SEPARATED
-damped  -0.0096 +- 0.0490   95% CI [-0.0367, +0.0176]   7/15 better   NOT SEPARATED
-```
-
-The point estimate is slightly *worse*, and the interval spans zero. **Read it against the
-replication control**: two runs of the identical configuration differ by +0.0014 ± 0.0192
-(`14567818` vs `14562431`), so the laplacian effect is barely outside pure re-run noise.
-That control is what makes this a verdict rather than "unresolved".
-
-Nor does the gain concentrate anywhere: per grid the diffs are +0.006 / +0.043 / −0.043 /
-−0.016 / +0.073, and 1024² — where it is *worst*, 3/15 — is the grid with the most signal.
-
-**Why this is not surprising in hindsight, and what it does not condemn.** On
-`dataset_spdpconv` the plane is `∇²ψ_sp = ζ_sp + r_sp`, i.e. **vorticity-dominated**, and
-the vorticity field is already implicit in ψ_sp for a network with a 257-pixel receptive
-field. It was never the true residual except on the 6 irrotational pairs. The real test is
-the `r_sp = ∇²ψ_sp − ζ_sp` channel, now available at every Re on `dataset_snap8` — see
-§4. But calibrate expectations down: the Poisson measurement already showed that inverting
-`r_sp` is useless at inference, and this shows that handing the network a
-vorticity-dominated proxy for it changes nothing.
-
-### 2b. THE PLAN — retarget the network at `ζ_dp − ζ_sp`
-
-> **STATUS 2026-08-03: steps 0–3 are done, committed on `dzeta_input`, and tested. Step 4
-> is the only one left.** What the plan text below gets wrong now, in order:
->
-> - **Step 0 came back split**, not clean. The locality premise **failed** —
->   `ac(dzet)` = 0.9972 against `ac(c)` = 0.9995 at 1024², and the gap narrows with grid
->   size. The reformulation proceeds on the other two columns: `solve_full` (the ceiling
->   with a perfect dzet) is **0.0004–0.0025**, and `K` (the amplification through `∇⁻²`)
->   is **1.6–3.2 and flat**, not the `(N/π)²` blow-up that killed the r_sp-only inversion.
->   **Do not repeat the "dzet is local, so a small receptive field suffices" argument in
->   the write-up** — it is measured false. The 257-px receptive field stays. Full table
->   and verdict in `diagnostics/dzet_content.py`.
-> - **The `scipy.fft` trap under step 2 is settled**: `machine_learning/poisson.py` is a
->   torch-only DST-I solve, verified against scipy to 4e-16 and against a real 512² pair
->   to 3.4e-4. The "decide early" wording below is spent.
-> - **γ must be applied AFTER the solve**, which the plan did not anticipate. Damping dzet
->   instead leaves `solve(-r_sp)` at γ = 0 — the 0.27–7.98 inversion — destroying the
->   guarantee that a fitted γ can never be worse than not correcting. Reasoning is in
->   `calibrate_shrink`'s docstring; verified, γ = 0 scores exactly 1.000.
-> - **The irrotational drop happens after the split, on train only.** Dropping before it
->   moves the fold pool, because `cv_folds_re` slices `interior = res[1:-1]`
->   **positionally**: removing Re = −1 promotes Re = 0.0 to the edge, cuts the pool from
->   15 values to 14, silently changes the held-out set, and makes `--cv-folds 15` abort.
-> - **`--target c` is bit-identical** to the pre-retarget commit — every loss, ratio and
->   fitted γ — so none of this moved an existing result.
->
-> **Untimed and worth checking before submitting step 4:** `improvement_ratio` and
-> `calibrate_shrink` now run a DST per batch on the validation path, every epoch. Free at
-> 32²/64², unmeasured at 1024².
-
-*Proposed 2026-07-30 out of the Poisson measurement. **Chosen as the next piece of work
-2026-08-02**, after `--r-sp` failed as an input in exactly the way that argues for doing
-the inversion explicitly.*
-
-**The four steps, in order.** Details and traps under each; the rationale is the rest of
-this section, which is unchanged and still the argument for doing it.
-
-**1. Remove `r_sp` as an input.** Drop the `--r-sp` plane from the input stack — measured
-at +0.0478, a real cost (job 14597201). **Do not delete `Pair.load_r_sp()`**: the
-reconstruction below *needs* `r_sp` as half of the source term, so the construction stays,
-only its use as an input channel goes. Simplest route is to leave the flag in place and
-never pass it; if you do delete it, the flag, the `in_channels` line, the `make_input`
-block, `analyse_checkpoint`'s `a.get`, the slurm knob and `test_r_sp.py` all come out
-together, and `data.py` keeps everything.
-
-**2. Retarget the model at `dzet = ζ_dp − ζ_sp`.** The input becomes ψ_sp *and* ζ_sp, both
-available at inference; only the target moves. Then reconstruct:
-
-```
-lap(c) = dzet_hat - r_sp        (exact DST solve, homogeneous Dirichlet)
-psi_dp ~= psi_sp + c
-```
-
-Three traps, in descending order of how much time they will cost:
-
-- **`poisson_dirichlet()` uses `scipy.fft.dstn`.** It lives in
-  `diagnostics/poisson_check.py` and has to move *inside* `evaluate()`, which puts it on
-  the GPU training path — where the standing rule is that nothing heavyweight may be
-  importable (see "Layout on ARCHER2"; pandas already breaks the job at import). Decide
-  early: add scipy to the ARCHER2 venv and eat a CPU round-trip per batch, or
-  **reimplement DST-I in torch via FFT with an odd extension**, which stays on device and
-  is the better answer. Either way it is a change to the *training loop*, not a utility.
-- **The reported metric must stay the improvement ratio on ψ**, computed after the solve,
-  or nothing is comparable to `ml_run_log.xlsx` or to the 0.6240 plateau. The loss can be
-  on `dzet`; the metric cannot.
-- **The two heads were built for `c`.** `make_target` splits into unit-RMS shape and
-  log-amplitude relative to `rms(ψ_sp)`. For a `dzet` target the natural denominator is
-  `rms(ζ_sp)`, which is *not* defined on the 6 irrotational pairs where ζ ≡ 0. Decide what
-  happens there before training — dropping them silently would change the sample set.
-
-**3. Augment the analysis files.** `analyse_checkpoint.py`'s oracle decomposition assumes
-the prediction *is* the correction, so under the retarget "shape vs amplitude" is about
-`dzet` while the score is about ψ — the two are separated by the solve, and the marginal
-values it prints will mean something different. `cv_readout.py`, `paired_cv.py` and
-`collect_runs.py` read `best.json` and the improvement ratio, so they should survive
-unchanged **if** step 2's metric rule is honoured; check rather than assume.
-`ml_plotter.py`'s correction-breakdown figure will want a `dzet` panel.
-
-**4. Train on the full `dataset_snap8` with `--snapshots train`.** *(2026-08-03: the only
-step left, and it now competes with the `snap3` snapshot question for the same GPU. Note
-job 14610381 already tried `snap8` + `--snapshots train` at `--target c` and got 2 of 15
-folds inside the wall clock — the budget below is optimistic, not conservative. Consider
-running step 4 on `snap3` for the same reason `snap3` exists.)* The knob now exists:
-`--export=ALL,DATASET=dataset_snap8,SNAPSHOTS=train`. **Budget it** — this takes the
-training set from 80 pairs to **720** (85 converged + 680 snapshot rows at `--min-side
-64`), so at 14597201's 13.6 s/epoch steady state expect **~2.9 h per fold**: ~44 h for 15
-folds, ~14.6 h for 5, against a 12 h wall. The fold loop stops cleanly and names the
-`FOLD_START` resume point, so plan for two or four submissions, or cut `EPOCHS` (60 epochs
-on 9× data is 9× the gradient steps of the baseline). Validation stays converged-only, so
-**it has to beat the unaugmented folds on the unaugmented test set to count**.
-
-> **Do step 0 first, and it is now nearly free.** The go/no-go measurement below compares
-> the autocorrelation of `dzet` against that of `c`. `diagnostics/r_sp_content.py` already
-> prints the `ac(c)` column per grid — **+0.9504 at 32² rising to +0.9995 at 1024²** — so
-> adding a `dzet` column is one edit to a script that already loads exactly the right
-> pairs. If `dzet` comes back materially lower at the large grids the reformulation is well
-> motivated; if it is also ~+1.0 the trade has no upside and you have learned that for an
-> afternoon rather than a 44 h sweep.
-
-The measurement says two things at once: given the full source the Poisson solve is
-**exact to 1e-3**, and the part of that source computable at inference is **useless on its
-own**. Both point the same way — stop asking the network for `c` and ask it for the piece
-that is actually missing.
-
-```
-current:   psi_sp            ->  model  ->  c = psi_dp - psi_sp
-proposed:  psi_sp, zet_sp    ->  model  ->  dzet = zet_dp - zet_sp
-                                            then  lap(c) = dzet - r_sp   (exact DST solve)
-                                            then  psi_dp ~= psi_sp + c
-```
-
-Three things to be clear about, because the obvious reading of this is wrong in all three:
-
-- **The input does not become vorticity.** It stays the SP field — now ψ_sp *and* ζ_sp,
-  both available at inference. Only the *target* moves.
-- **The reconstruction is not ζ → ψ.** The source is `dzet − r_sp`, so the solve needs the
-  predicted `dzet` **and** `r_sp = ∇²ψ_sp − ζ_sp` from the SP run. Dropping `r_sp` is what
-  the table above shows failing in the other direction.
-- **It is not a separate script.** `poisson_dirichlet()` already exists in
-  `diagnostics/poisson_check.py` — a DST, a divide, an inverse DST, exact for the same
-  5-point stencil the solver relaxes. It goes *inside* `evaluate()`, and the reported
-  metric stays the improvement ratio on ψ, so every number remains comparable to
-  `ml_run_log.xlsx`.
-
-**Why it might win.** The 257-pixel receptive field exists because `c` is a globally
-determined elliptic mode. If `dzet` is spatially local, a far smaller network suffices and
-the global structure comes from the solve for free rather than being learned. The N²·ε
-amplitude growth also partly stops being the model's problem, since the inversion that
-produces it would be done exactly.
-
-**Why it might not, and this is the same knife that killed the `r_sp`-only solve.** The
-amplification works on *your* errors too: low-mode error in the predicted `dzet` is
-magnified by up to `(N/π)²`. So it is a trade — an easier function to learn, against a
-harsher penalty for getting its low modes wrong — not a free win.
-
-**Decide it with one cheap measurement before writing any model code.** Compare the
-spatial autocorrelation and spectrum of `dzet` against `c`, on data you already have:
-
-```bash
-cd /work/e609/e609/smikoyan/machine_learning/diagnostics && CFD_DATASET=dataset_snap8 python -c "
-import _paths, numpy as np
-_paths.use_dataset('dataset_snap8')
-from data import pairs_from_index
-for p in sorted([q for q in pairs_from_index() if q.both_converged and q.re >= 0], key=lambda q: (q.grid_nx, q.re))[:40]:
-    sp, dp, c = p.load(); zs, zd = p.load_zet(); d = zd - zs
-    ac = lambda a: float(np.corrcoef(a[:, :-1].ravel(), a[:, 1:].ravel())[0, 1])
-    print(f'{p.grid_nx:5d} {p.re:6.2f}  autocorr  c={ac(c):+.4f}  dzet={ac(d):+.4f}')
-"
-```
-
-Measured on `dataset_spdpconv`, `c` runs **+0.95 at 32²** and **+0.999 to +1.0000 from
-128² upward** — that second figure is why the receptive field had to be 257 in the first
-place, so it is the number to beat.
-
-**If `dzet` comes back materially lower at the large grids — say below +0.9 — the
-reformulation is well motivated and worth building.** If it is also ~+1.0, `dzet` is just
-as global as `c`, the trade has no upside, and you have learned that for the cost of an
-afternoon rather than a training sweep. Either answer is worth having before 14 August.
-
-The same run also gives the second half of the trade for free: print
-`np.linalg.norm(dzet)` alongside, and compare the *relative* accuracy the model would need
-on `dzet` against what it currently achieves on `c`.
-
-### 3. DONE — capacity has plateaued at 128 (job 14567821)
-
-Width 256, 5 folds, 7168k parameters. Paired against width 128 on the identical 5-fold
-partition (verified: both logged the same `all folds:` line):
-
-```bash
-python diagnostics/paired_cv.py --baseline 14551943 --baseline-tag w128 --candidate 14567821 --candidate-tag w256
-```
-
-```
-robust  -0.0768 +- 0.0966   95% CI [-0.1967, +0.0432]   4/5 better   NOT SEPARATED
-damped  -0.0670 +- 0.1464   95% CI [-0.2488, +0.1148]   4/5 better   NOT SEPARATED
-```
-
-**So the ladder ends here**: 64 → 128 was −0.205 with 15/15 folds agreeing, 128 → 256 is
-−0.077 and does not separate at n = 5. `val/train` is 1.58 at 256 against 1.64 at 128 — still
-not over-parameterised, but no longer buying anything. **Use width 128.** 256 costs 4× the
-parameters and ~2× the walltime for a difference this sweep cannot resolve.
-
-Caveat worth stating: n = 5 folds, so this rules out a *large* gain, not a small one. A
-15-fold run at 256 could resolve ~0.06, but it would cost ~11 h to chase a difference
-already known to be under 0.08, and §2b is a better use of the slot.
+**What survives from §2b:** `machine_learning/poisson.py`, a torch-only DST-I Poisson
+solve verified against scipy to 4e-16 and against a real 512² pair to 3.4e-4, with
+`diagnostics/tests/test_poisson.py` behind it. Correct, tested, currently unused.
 
 ### 4. Once the snapshot data is trained on — three experiments on `dataset_snap8`
 

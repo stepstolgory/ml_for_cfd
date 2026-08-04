@@ -55,7 +55,7 @@ class CFDCorrectionDataset(Dataset):
         run_params = np.asarray([p.re, p.scale], dtype=np.float32)
         # Convergence state of the SP input, as its own batch keys rather than
         # extra run_params columns: run_params is consumed positionally by
-        # derive_params, analyse_checkpoint and diagnostics/decompose, so widening
+        # derive_params and analyse_checkpoint, so widening
         # it would change their meaning silently. `snapshot` (0 = converged) is
         # carried alongside the error because the two say different things -- see
         # cfd_resnet.derive_params.
