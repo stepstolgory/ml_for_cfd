@@ -64,7 +64,7 @@ MIN_SIDE_ARG=""
 if [ "${MIN_SIDE}" -gt 0 ]; then MIN_SIDE_ARG="--min-side ${MIN_SIDE}"; fi
 
 CV_FOLDS=${CV_FOLDS:-5}
-FOLD_START=${FOLD_START:-0}          # resume point if a previous job ran out of time
+FOLD_START=${FOLD_START:-0} # resume point if a previous job ran out of time
 WIDTH=${WIDTH:-64}
 DEPTH=${DEPTH:-6}
 EPOCHS=${EPOCHS:-60}
@@ -118,6 +118,9 @@ SNAPSHOTS=${SNAPSHOTS:-none}
 SNAP_ARG=""
 if [ "${SNAPSHOTS}" != "none" ]; then SNAP_ARG="--snapshots ${SNAPSHOTS}"; fi
 
+TARGET=${TARGET:-c}
+TARGET_ARG=""
+if [ "${TARGET}" != "c" ]; then TARGET_ARG="--target ${TARGET}"; fi
 # Must match #SBATCH --time above. RESERVE leaves room for the final fold to write its
 # checkpoint and for the shrink calibration that runs after the last epoch.
 WALL_SECONDS=${WALL_SECONDS:-43200}
@@ -126,8 +129,8 @@ RESERVE=${RESERVE:-1200}
 cd "${SLURM_SUBMIT_DIR}"
 
 echo "[cv] dataset=${DATASET} folds=${CV_FOLDS} from=${FOLD_START} width=${WIDTH}" \
-     "depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING} loss=${LOSS}" \
-     "laplacian=${LAPLACIAN} r_sp=${R_SP} snapshots=${SNAPSHOTS}"
+  "depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING} loss=${LOSS}" \
+  "laplacian=${LAPLACIAN} r_sp=${R_SP} snapshots=${SNAPSHOTS} target=${TARGET}"
 echo "[cv] walltime budget ${WALL_SECONDS}s, reserving ${RESERVE}s"
 
 # --- sanity check: is a GPU actually visible? --------------------------------
@@ -147,67 +150,68 @@ completed=0
 remaining=""
 
 for f in $(seq "${FOLD_START}" $((CV_FOLDS - 1))); do
-    # Skip a fold only if we have measured how long one takes and it will not fit.
-    if [ "${fold_seconds}" -gt 0 ]; then
-        need=$((fold_seconds + RESERVE))
-        left=$((WALL_SECONDS - SECONDS))
-        if [ "${need}" -gt "${left}" ]; then
-            remaining="${remaining}${f} "
-            continue
-        fi
+  # Skip a fold only if we have measured how long one takes and it will not fit.
+  if [ "${fold_seconds}" -gt 0 ]; then
+    need=$((fold_seconds + RESERVE))
+    left=$((WALL_SECONDS - SECONDS))
+    if [ "${need}" -gt "${left}" ]; then
+      remaining="${remaining}${f} "
+      continue
     fi
+  fi
 
-    OUT=${SLURM_SUBMIT_DIR}/runs/${SLURM_JOB_ID}_cv${CV_FOLDS}f${f}
-    mkdir -p "${OUT}"
-    echo
-    echo "================================================================"
-    echo "[cv] fold ${f}/$((CV_FOLDS - 1))  elapsed ${SECONDS}s  -> ${OUT}"
-    echo "================================================================"
+  OUT=${SLURM_SUBMIT_DIR}/runs/${SLURM_JOB_ID}_cv${CV_FOLDS}f${f}
+  mkdir -p "${OUT}"
+  echo
+  echo "================================================================"
+  echo "[cv] fold ${f}/$((CV_FOLDS - 1))  elapsed ${SECONDS}s  -> ${OUT}"
+  echo "================================================================"
 
-    started=${SECONDS}
-    srun --ntasks=1 --cpus-per-task=8 --hint=nomultithread \
-         python cfd_resnet.py \
-            --dataset       "${DATASET}" \
-            --precision     f32norm \
-            --size-mode     fcn \
-            ${MIN_SIDE_ARG} \
-            --cv-folds      "${CV_FOLDS}" \
-            --fold          "${f}" \
-            --loss          "${LOSS}" \
-            --width         "${WIDTH}" \
-            --depth         "${DEPTH}" \
-            --padding-mode  "${PADDING}" \
-            ${LAP_ARG} \
-            ${RSP_ARG} \
-            ${SNAP_ARG} \
-            --batch-size    16 \
-            --epochs        "${EPOCHS}" \
-            --lr            "${LR}" \
-            --weight-decay  1e-4 \
-            --clip-grad     1.0 \
-            --num-workers   8 \
-            --out-dir       "${OUT}"
-    rc=$?
+  started=${SECONDS}
+  srun --ntasks=1 --cpus-per-task=8 --hint=nomultithread \
+    python cfd_resnet.py \
+    --dataset "${DATASET}" \
+    --precision f32norm \
+    --size-mode fcn \
+    ${MIN_SIDE_ARG} \
+    ${TARGET_ARG} \
+    --cv-folds "${CV_FOLDS}" \
+    --fold "${f}" \
+    --loss "${LOSS}" \
+    --width "${WIDTH}" \
+    --depth "${DEPTH}" \
+    --padding-mode "${PADDING}" \
+    ${LAP_ARG} \
+    ${RSP_ARG} \
+    ${SNAP_ARG} \
+    --batch-size 16 \
+    --epochs "${EPOCHS}" \
+    --lr "${LR}" \
+    --weight-decay 1e-4 \
+    --clip-grad 1.0 \
+    --num-workers 8 \
+    --out-dir "${OUT}"
+  rc=$?
 
-    took=$((SECONDS - started))
-    if [ ${rc} -ne 0 ]; then
-        echo "[cv] fold ${f} FAILED (exit ${rc}) after ${took}s -- continuing to the next"
-        continue
-    fi
-    completed=$((completed + 1))
-    # Use the slowest fold seen, not the first: folds differ slightly in train size.
-    if [ "${took}" -gt "${fold_seconds}" ]; then fold_seconds=${took}; fi
-    echo "[cv] fold ${f} done in ${took}s (elapsed ${SECONDS}s of ${WALL_SECONDS}s)"
+  took=$((SECONDS - started))
+  if [ ${rc} -ne 0 ]; then
+    echo "[cv] fold ${f} FAILED (exit ${rc}) after ${took}s -- continuing to the next"
+    continue
+  fi
+  completed=$((completed + 1))
+  # Use the slowest fold seen, not the first: folds differ slightly in train size.
+  if [ "${took}" -gt "${fold_seconds}" ]; then fold_seconds=${took}; fi
+  echo "[cv] fold ${f} done in ${took}s (elapsed ${SECONDS}s of ${WALL_SECONDS}s)"
 done
 
 echo
 echo "================================================================"
 echo "[cv] ${completed} of ${CV_FOLDS} folds completed in ${SECONDS}s"
 if [ -n "${remaining}" ]; then
-    first=${remaining%% *}
-    echo "[cv] NOT RUN: folds ${remaining}-- not enough walltime left."
-    echo "[cv] Resume with:  sbatch --export=ALL,FOLD_START=${first} archer2/correction_cv_gpu.slurm"
-    echo "[cv] Or cut --epochs: job 14545701 plateaued by epoch ~50."
+  first=${remaining%% *}
+  echo "[cv] NOT RUN: folds ${remaining}-- not enough walltime left."
+  echo "[cv] Resume with:  sbatch --export=ALL,FOLD_START=${first} archer2/correction_cv_gpu.slurm"
+  echo "[cv] Or cut --epochs: job 14545701 plateaued by epoch ~50."
 fi
 echo "[cv] Aggregate:  python summarise_cv.py runs/*_cv${CV_FOLDS}f*/best.json"
 echo "================================================================"

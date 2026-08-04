@@ -15,10 +15,19 @@
 # This is the srun + Cray-modules counterpart to collect_data.sh (which uses
 # mpirun and is meant for a laptop/WSL).
 #
-# It sweeps  precision x Reynolds x scale, writing one psi_<nrun>.dat per run
-# plus the inputs.dat metadata (the in-solver velocity/colourmap/.plt output is
-# already disabled, so each run writes only the raw field + metadata). Pair and
-# QC the result locally afterwards with dataset.py.
+# It sweeps  precision x Reynolds x scale, writing per run one converged
+# psi_<nrun>.dat, its zet_<nrun>.dat (rotational runs only), and one row of
+# inputs.dat metadata. The in-solver velocity/colourmap/.plt output is disabled,
+# so nothing else is produced.
+#
+# Single precision additionally gets NSNAP=3 convergence snapshots, written as
+# psi_<nrun>_sNN.dat / zet_<nrun>_sNN.dat plus one snapshots_<nrun>.txt, so each SP
+# configuration yields FOUR fields: three on the way to convergence and the converged
+# one. Double precision gets none, deliberately: every SP snapshot targets its
+# configuration's single converged DP field. See NSNAP below.
+#
+# Pair, QC and index the result with dataset.py afterwards, then run
+# diagnostics/sweep_acceptance.py before training on it (both echoed at the end).
 #
 # ARCHER2 specifics handled below — read these before submitting:
 #   * /work only: compute nodes do NOT mount /home. This script, the F-MPI
@@ -68,10 +77,18 @@ export SRUN_CPUS_PER_TASK="${SLURM_CPUS_PER_TASK:-1}"
 
 # --- User-editable sweep parameters -----------------------------------------
 SRC_DIR="${SLURM_SUBMIT_DIR}/F-MPI" # CFD source (on /work)
-# Output root (on /work). NOT dataset_converged -- that sweep's DP reference is
-# unconverged at >=512^2 and must be kept intact for comparison. Override with
+# Output root (on /work), and it must be a NEW directory. dataset_snap3 is what this
+# script as configured produces: 102 converged pairs plus three snapshots per SP run.
+# Override with
 #   sbatch --export=ALL,OUTROOT=/path/to/dataset_foo scripts/submit_archer2.slurm
-OUTROOT="${OUTROOT:-${SLURM_SUBMIT_DIR}/data/datasets/dataset_dpconv}"
+#
+# Do NOT point it at an existing sweep. Every one of them is either superseded or
+# load-bearing as a comparison: dataset_converged's DP reference is unconverged at
+# >=512^2, dataset_dpconv and dataset_snap4 carry the windowsize bug, dataset_snap4ws
+# has the v1 snapshot ladder, and dataset_spdpconv / dataset_snap8 are the trusted
+# baselines every number in docs/ml_run_log.xlsx is measured against. The default was
+# dataset_dpconv until 2026-08-03, which is one of the buggy ones.
+OUTROOT="${OUTROOT:-${SLURM_SUBMIT_DIR}/data/datasets/dataset_snap3}"
 # Precisions to sweep and their index-matched tolerances.
 #
 # Half (16-bit) is currently DROPPED: ARCHER2's CCE 16.0.1 has no 16-bit
@@ -169,22 +186,48 @@ V_INFILL=1.0
 # plateau width in window mode; SP uses window mode, so the bottom of the ladder
 # was in territory the run never visits -- 45 of 51 runs at >= 256^2 got 3 of 4).
 #
-# SNAPRATIO=1.4 is measured, not guessed. Across dataset_snap4ws the span each run
-# actually traverses is 1.54 decades in the worst case (1024^2, Re = 0.75) and 3.97
-# median, so guaranteeing 8 snapshots needs log10(ratio) <= 1.54/8 = 0.19, i.e.
-# ratio <= 1.56. 1.4 leaves a 25% margin (10 crossings available where 8 are
-# needed) and the retained 8 span 1.17 decades.
+# NSNAP=3, so each SP configuration yields FOUR fields: three snapshots plus the
+# converged psi_<nrun>.dat, which is written regardless of -nsnap. Lowered from 8 on
+# 2026-08-03. Re-measured before changing it, with diagnostics/nsnap_choice.sh at the
+# same 32^2/Re=2 configuration the 8-rung numbers came from (NSNAP=3 ./nsnap_choice.sh
+# 1.4 2.0 2.5 3.0), counting snapshots within 3x the converged term balance in
+# lap(c) = (zet_dp - zet_sp) - r_sp:
 #
-# NSNAP=8 doubles the augmentation for ~4.5 GB rather than ~2.5 GB. Unlike under
-# the old ladder, raising it now buys deployment-relevant samples rather than
-# early-iteration ones: measured at 32^2/Re=2 with diagnostics/nsnap_choice.sh,
-# snapshots within 3x the converged term balance in lap(c) = (zet_dp - zet_sp) - r_sp
-# went from 0 of 4 (old ladder) to 2 of 8 (ring, ratio 1.4).
+#   ratio  crossings  in deployment regime  correction range, vs the converged |c|
+#    1.4      43            2 of 3                47x -> 1.35x
+#    2.0      21            1 of 3                40x -> 8.3x
+#    2.5      16            0 of 3                42x -> 12.5x
+#    3.0      13            0 of 3               127x -> 47x
 #
-# One property worth knowing: spacing is now identical across runs and grids, so
-# snapshot k always sits at 1.4^(nsnap-k) times that run's FINAL error. Under the
-# old ladder each grid had its own thresholds and samples were not comparable
-# across runs.
+# Dropping to 3 rungs does NOT shorten the span, which is the thing to check before
+# removing rungs. At ratio 1.4 the retained three run from 47x down to 1.35x the
+# converged correction -- the same interval the 8-rung ladder covered (~50x -> 1.35x,
+# see docs/HANDOFF.md). |c| is not monotone in crossing index, so the five extra rungs
+# at NSNAP=8 sampled that interval more densely rather than extending it. What 3 costs
+# is augmentation volume: 306 snapshot rows against 816, and ~3.1 GB against
+# dataset_snap8's 5.4 GB (4.2 GB of which is its snapshots).
+#
+# SNAPRATIO stays 1.4, and the table is why: at three rungs every larger ratio is
+# strictly worse on both axes -- it loses the deployment-regime end (2 of 3 -> 1 of 3
+# -> 0 of 3) without buying a wider correction range. Going tighter than ~1.3 makes the
+# rungs near-duplicates of the converged pair, which is the "N dumps is not N
+# independent samples" problem the split guard exists for.
+#
+# The count guarantee is easier at 3 than it was at 8: the ring writes nsnap only if the
+# run falls by snapratio^nsnap = 1.4^3 = 2.7x overall, and the worst run in the sweep
+# (1024^2, Re = 0.75) traverses 1.54 decades, i.e. ~10 crossings where 3 are needed.
+# At 8 the same margin was only 25%.
+#
+# n = 1 run, one grid, one Re -- the same caveat nsnap_choice.sh has always carried. The
+# per-grid spread is real: diagnostics/README.md records the last rung landing at
+# iteration fraction 0.058 at 32^2 against 0.201 at 1024^2. It moves where the near end
+# of the ladder sits, not the ordering of the four ratios above.
+#
+# One property worth knowing: spacing is identical across runs and grids, so the RATIOS
+# between rungs are 1.4 everywhere (measured on dataset_snap8: 714 gaps, min 1.400,
+# median 1.401). The ladder is anchored to the run's last crossing, not to its final
+# error, so snapshot k is NOT at 1.4^(nsnap-k) times the final error -- see the
+# retraction in docs/HANDOFF.md, "Convergence snapshots".
 #
 # These are still samples of a RELATED operator, not extra deployment cases --
 # which is why the recorded error is a conditioning input
@@ -194,9 +237,11 @@ V_INFILL=1.0
 # DP gets none.
 #
 # NOTE the interaction with RESUME: the skip test below is on psi_<nrun>.dat, the
-# converged field, so raising NSNAP from 0 in an OUTROOT that already has SP
-# results produces NO snapshots for those runs. Snapshots need a fresh sweep.
-NSNAP=8
+# converged field, so CHANGING NSNAP in an OUTROOT that already has SP results does
+# nothing to those runs -- neither raising it from 0 nor lowering it from 8 to 3.
+# A different ladder needs a fresh sweep into a fresh OUTROOT, which is what the
+# dataset_snap3 default above is for.
+NSNAP=3
 SNAPRATIO=1.4
 
 # Window width for -convmode window, at scale 1. Scaled as N^2 per run below.
@@ -413,6 +458,13 @@ for pi in "${!PREC_ARR[@]}"; do
 done
 
 echo "=== sweep complete. Output in $OUTROOT ==="
-echo "Post-process locally (off ARCHER2):"
-echo "  python scripts/dataset.py qc   $OUTROOT/inputs.dat"
-echo "  python scripts/dataset.py diff $OUTROOT/inputs.dat"
+echo "Post-process (either machine; qc/index need the venv, dataset.py pulls in pandas):"
+echo "  python scripts/dataset.py qc    $OUTROOT/inputs.dat"
+echo "  python scripts/dataset.py index $OUTROOT/inputs.dat"
+echo "Then the acceptance checks, BEFORE anything trains on this sweep. They read"
+echo "nsnap/snapratio from run_conditions.txt, so no argument tracks NSNAP above:"
+echo "  cd machine_learning/diagnostics && CFD_DATASET=$(basename "$OUTROOT") \\"
+echo "    ../../.venv/bin/python sweep_acceptance.py --reference dataset_spdpconv --fields"
+echo "Want: 0 failed, ${NSNAP} of ${NSNAP} snapshots on every run, and the 1024^2 SP"
+echo "fields bit-identical to dataset_spdpconv (the converged half is unchanged here)."
+echo "  python scripts/dataset.py diff  $OUTROOT/inputs.dat   # optional, plotting only"

@@ -28,6 +28,7 @@ class CFDCorrectionDataset(Dataset):
         transform: Callable | None = None,
         converged_only: bool = True,
         want_r_sp: bool = False,
+        want_zeta: bool = False,
     ):
         if pairs is None:
             pairs = pairs_from_index()
@@ -40,6 +41,7 @@ class CFDCorrectionDataset(Dataset):
         # on a rotational pair with no zet dump rather than substituting zeros, so a
         # sweep that cannot support this fails here rather than training on nonsense.
         self.want_r_sp = want_r_sp
+        self.want_zeta = want_zeta
 
     def __len__(self) -> int:
         return len(self.pairs)
@@ -47,13 +49,13 @@ class CFDCorrectionDataset(Dataset):
     def __getitem__(self, index):
         if torch.is_tensor(index):
             index = index.tolist()
-        p = self.pairs[index]
+        p: Pair = self.pairs[index]
         # All float64; res_arr = dp - sp is computed in float64 (no cancellation).
         sp_arr, dp_arr, res_arr = p.load()
         run_params = np.asarray([p.re, p.scale], dtype=np.float32)
         # Convergence state of the SP input, as its own batch keys rather than
         # extra run_params columns: run_params is consumed positionally by
-        # derive_params, analyse_checkpoint and diagnostics/decompose, so widening
+        # derive_params and analyse_checkpoint, so widening
         # it would change their meaning silently. `snapshot` (0 = converged) is
         # carried alongside the error because the two say different things -- see
         # cfd_resnet.derive_params.
@@ -77,6 +79,9 @@ class CFDCorrectionDataset(Dataset):
             # upsamples an already-correct r_sp rather than taking a Laplacian of an
             # upsampled field, which is what --laplacian does at cfd_resnet.py:307.
             fields += (("r_sp", p.load_r_sp()),)
+        if self.want_zeta:
+            zs, zd = p.load_zet()
+            fields += (("zeta_sp", zs), ("zeta_dp", zd), ("r_sp", p.load_r_sp()))
         for name, arr in fields:
             sample = {"image": arr, "run_params": run_params}
             if self.transform is not None:
@@ -362,11 +367,12 @@ def argument_parser(argv=None):
     return args
 
 
-def create_dataset(func, dim, pairs=None, want_r_sp=False):
+def create_dataset(func, dim, pairs=None, want_r_sp=False, want_zeta=False):
     return CFDCorrectionDataset(
         pairs=pairs,
         transform=Compose([partial(func, dim=dim), ToTensor()]),
         want_r_sp=want_r_sp,
+        want_zeta=want_zeta,
     )
 
 
@@ -453,9 +459,7 @@ def split_pairs(
     groups = sorted({p.group for p in pairs})
     n_val = int(round(len(groups) * val_frac))
     held = set(
-        np.asarray(groups)[
-            rng.choice(len(groups), size=n_val, replace=False)
-        ].tolist()
+        np.asarray(groups)[rng.choice(len(groups), size=n_val, replace=False)].tolist()
     )
     val_pairs = [p for p in pairs if p.group in held]
     train_pairs = [p for p in pairs if p.group not in held]
@@ -486,8 +490,10 @@ def apply_snapshot_policy(train_pairs, val_pairs, policy: str = "train"):
     if policy not in ("none", "train", "both"):
         raise ValueError(f"snapshot policy must be none|train|both, got {policy!r}")
     if policy == "none":
-        return ([p for p in train_pairs if not p.is_snapshot],
-                [p for p in val_pairs if not p.is_snapshot])
+        return (
+            [p for p in train_pairs if not p.is_snapshot],
+            [p for p in val_pairs if not p.is_snapshot],
+        )
     if policy == "train":
         return train_pairs, [p for p in val_pairs if not p.is_snapshot]
     return train_pairs, val_pairs

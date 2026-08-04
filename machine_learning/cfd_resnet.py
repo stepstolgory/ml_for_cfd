@@ -64,6 +64,7 @@ from create_cfd_dataset import (
 )
 from data import pairs_from_index
 from ml_plotter import plot_loss_curves
+from poisson import poisson_dirichlet
 
 # Per-block dilation. Receptive field = 1 + 2 (stem) + 4*sum(dilations) + 2 (head),
 # so [1,2,4,8,16,32] gives 257 -- a quarter of a 1024 domain, versus 29 undilated.
@@ -82,11 +83,19 @@ class ResidualBlock(nn.Module):
     ) -> None:
         super().__init__()
         self.conv1 = nn.Conv2d(
-            channels, channels, 3, padding=dilation, dilation=dilation,
+            channels,
+            channels,
+            3,
+            padding=dilation,
+            dilation=dilation,
             padding_mode=padding_mode,
         )
         self.conv2 = nn.Conv2d(
-            channels, channels, 3, padding=dilation, dilation=dilation,
+            channels,
+            channels,
+            3,
+            padding=dilation,
+            dilation=dilation,
             padding_mode=padding_mode,
         )
         self.relu = nn.ReLU(inplace=True)
@@ -130,9 +139,7 @@ class CorrectionResNet(nn.Module):
                 for d in dilations
             ]
         )
-        self.field_head = nn.Conv2d(
-            width, 1, 3, padding=1, padding_mode=padding_mode
-        )
+        self.field_head = nn.Conv2d(width, 1, 3, padding=1, padding_mode=padding_mode)
         self.amp_head = nn.Sequential(
             nn.AdaptiveAvgPool2d(1),
             nn.Flatten(),
@@ -218,7 +225,9 @@ def derive_params(re, scale, snap_error=None, snapshot=None):
 
     Works on numpy arrays or torch tensors.
     """
-    is_irrot = (re < 0).to(re.dtype) if torch.is_tensor(re) else (re < 0).astype(re.dtype)
+    is_irrot = (
+        (re < 0).to(re.dtype) if torch.is_tensor(re) else (re < 0).astype(re.dtype)
+    )
     lib = torch if torch.is_tensor(re) else np
     eff_re = lib.where(re < 0, lib.zeros_like(re), re / scale)
     log2_scale = lib.log2(scale)
@@ -226,17 +235,21 @@ def derive_params(re, scale, snap_error=None, snapshot=None):
 
     if snap_error is not None:
         if snapshot is None:
-            raise ValueError("derive_params: snap_error needs snapshot alongside it "
-                             "-- the converged flag comes from the index, not from "
-                             "thresholding the error")
-        is_conv = (snapshot == 0)
-        is_conv = (is_conv.to(re.dtype) if torch.is_tensor(re)
-                   else is_conv.astype(re.dtype))
+            raise ValueError(
+                "derive_params: snap_error needs snapshot alongside it "
+                "-- the converged flag comes from the index, not from "
+                "thresholding the error"
+            )
+        is_conv = snapshot == 0
+        is_conv = (
+            is_conv.to(re.dtype) if torch.is_tensor(re) else is_conv.astype(re.dtype)
+        )
         # Unrecorded errors (pre-2026-07-30 sweeps) land on the floor rather than
         # NaN, which would propagate through standardisation into every channel.
         finite = lib.isfinite(snap_error)
-        err = lib.where(finite, snap_error, lib.full_like(snap_error,
-                                                          CONVERGED_ERROR_FLOOR))
+        err = lib.where(
+            finite, snap_error, lib.full_like(snap_error, CONVERGED_ERROR_FLOOR)
+        )
         err = lib.clip(err, CONVERGED_ERROR_FLOOR, 1.0)
         feats += [lib.log10(err), is_conv]
 
@@ -279,11 +292,14 @@ def make_input(batch, device, dtype, cfg, rp_stats):
 
     if cfg.use_velocity:
         dy, dx = _grad(x)
-        chans += [(dy / (_rms(dy) + 1e-30)).to(dtype), (dx / (_rms(dx) + 1e-30)).to(dtype)]
+        chans += [
+            (dy / (_rms(dy) + 1e-30)).to(dtype),
+            (dx / (_rms(dx) + 1e-30)).to(dtype),
+        ]
 
     # getattr, not cfg.use_laplacian: make_input is deliberately called with ad-hoc
     # config objects that carry only the flags they care about -- smoke_test.py's
-    # SimpleNamespace, diagnostics/decompose.py, analyse_checkpoint's rebuilt args.
+    # SimpleNamespace, analyse_checkpoint's rebuilt args, tests/test_final.py's.
     # A bare attribute access raises on all of them, which is how 58a8463 left both
     # smoke_test.py and diagnostics/tests/test_final.py broken. Any NEW input flag
     # goes through getattr here for the same reason.
@@ -336,6 +352,20 @@ def make_input(batch, device, dtype, cfg, rp_stats):
         r_sp = batch["r_sp"].to(device=device)
         chans.append((r_sp / (_rms(r_sp) + 1e-30)).to(dtype))
 
+    # getattr for the reason given above -- ad-hoc config objects that predate the flag.
+    if getattr(cfg, "target", "c") == "dzeta":
+        # zet_sp is an INPUT under the dzeta target, not an optional physics plane: the
+        # network is asked for zet_dp - zet_sp, and it cannot form that difference
+        # without seeing one side of it. Available at inference from the SP run alone,
+        # which is the whole reason the target is a difference of vorticities rather
+        # than of streamfunctions.
+        #
+        # RMS-normalised per sample, exactly as the laplacian and r_sp planes are, and
+        # for the same reason: the raw magnitude carries grid-size growth that the
+        # conditioning planes already supply.
+        zeta_sp = batch["zeta_sp"].to(device=device)
+        chans.append((zeta_sp / (_rms(zeta_sp) + 1e-30)).to(dtype))
+
     n, _, h, w = x.shape
     if cfg.use_coords:
         ys = torch.linspace(0, 1, h, device=device, dtype=dtype)
@@ -344,8 +374,7 @@ def make_input(batch, device, dtype, cfg, rp_stats):
         chans += [gy.expand(n, 1, h, w), gx.expand(n, 1, h, w)]
 
     if cfg.use_params:
-        rp = batch_params(batch, device, dtype,
-                          getattr(cfg, "use_convergence", False))
+        rp = batch_params(batch, device, dtype, getattr(cfg, "use_convergence", False))
         mean_p, std_p = rp_stats
         rp = (rp - mean_p) / std_p
         chans.append(rp.view(n, rp.shape[1], 1, 1).expand(n, rp.shape[1], h, w))
@@ -353,7 +382,7 @@ def make_input(batch, device, dtype, cfg, rp_stats):
     return torch.cat(chans, dim=1)
 
 
-def make_target(batch, device, dtype, amp_stats):
+def make_target(batch, device, dtype, amp_stats, use_dzeta=False):
     """Split the correction into a unit-RMS shape and a standardised log-amplitude.
 
     Returns (shape, amp, rms_sp), where the reconstruction at inference is
@@ -362,6 +391,31 @@ def make_target(batch, device, dtype, amp_stats):
 
     Every factor on the right is available from psi_sp alone -- which is the point.
     """
+    if use_dzeta:
+        # The section 2b target. The network predicts dzet = zet_dp - zet_sp; the
+        # correction is recovered from an exact solve of lap(c) = dzet - r_sp, which
+        # happens in improvement_ratio, not here. Nothing in this branch touches psi.
+        #
+        # The amplitude is re-based on rms(r_sp) instead of rms(psi_sp). r_sp is the
+        # other half of the same source term, so the ratio is the physically meaningful
+        # one and is computable at inference from the SP run alone. reconstruct() is
+        # agnostic about what its scale argument means, so returning `denom` as the
+        # third value IS the whole implementation of the re-basing -- reconstruct()
+        # itself needs no change.
+        zs = batch["zeta_sp"].to(device=device)  # float64
+        zd = batch["zeta_dp"].to(device=device)
+        r_sp = batch["r_sp"].to(device=device)
+        dzet = zd - zs
+        rms_d, denom = _rms(dzet), _rms(r_sp)
+        shape = (dzet / (rms_d + 1e-300)).to(dtype)
+        # .flatten() to [N], matching what the amplitude head emits. Without it the
+        # [N,1,1,1] shape BROADCASTS against the head's [N] inside mse_loss and scores
+        # an N x N cross-product of amplitude errors instead of N per-sample ones --
+        # silently, with no exception and no warning.
+        amp = torch.log10(rms_d.flatten() / (denom.flatten() + 1e-300) + 1e-300)
+        amp_mean, amp_std = amp_stats
+        return shape, ((amp - amp_mean) / amp_std).to(dtype), denom
+
     res = batch["residual"].to(device=device)  # float64
     sp = batch["psi_sp"].to(device=device)
     rms_res, rms_sp = _rms(res), _rms(sp)
@@ -416,16 +470,33 @@ def robust_aggregate(per_grid) -> float:
     return float(np.mean([float(np.median(v)) for v in per_grid.values()]))
 
 
-def improvement_ratio(shape_pred, amp_pred, batch, device, amp_stats, shrink=1.0):
+def improvement_ratio(
+    shape_pred, amp_pred, batch, device, amp_stats, shrink=1.0, use_dzeta=False
+):
     """||(psi_sp + res_hat) - psi_dp|| / ||psi_sp - psi_dp||, per sample, in float64.
 
     The headline metric: below 1.0 the correction genuinely moves the SP field toward
     DP; at or above 1.0 it is making things worse. relative-L2 on the normalised shape
     cannot express this, because it never reconstitutes a field.
+
+    THE NUMERATOR AND DENOMINATOR ARE THE SAME UNDER BOTH TARGETS. Only how res_hat is
+    obtained changes: under `c` the heads give the correction directly; under `dzeta`
+    they give dzet, and the correction comes from an exact Poisson solve. Everything
+    downstream -- cv_readout.py, paired_cv.py, collect_runs.py, summarise_cv.py,
+    ml_run_log.xlsx -- reads this ratio, and every one of them stays comparable to the
+    0.6240 plateau only because this definition does not move. If a change here starts
+    to alter what the ratio MEASURES rather than how the correction is built, stop.
     """
     sp = batch["psi_sp"].to(device=device)
     res_true = batch["residual"].to(device=device)
-    res_hat = reconstruct(shape_pred, amp_pred, _rms(sp), amp_stats, shrink)
+    if use_dzeta:
+        r_sp = batch["r_sp"].to(device=device)
+        # Undamped dzet, then the solve, then gamma. Applying gamma to dzet BEFORE the
+        # solve would destroy the gamma = 0 safety guarantee -- see calibrate_shrink.
+        dzet_hat = reconstruct(shape_pred, amp_pred, _rms(r_sp), amp_stats, 1.0)
+        res_hat = shrink * poisson_dirichlet(dzet_hat - r_sp)
+    else:
+        res_hat = reconstruct(shape_pred, amp_pred, _rms(sp), amp_stats, shrink)
     n = sp.shape[0]
     num = torch.linalg.vector_norm((res_hat - res_true).reshape(n, -1), dim=1)
     den = torch.linalg.vector_norm(res_true.reshape(n, -1), dim=1)
@@ -468,15 +539,23 @@ def physics_residual(shape_pred, amp_pred, batch, device, amp_stats):
 def build_loader(pairs, args, shuffle):
     transform = expand_transform if args.size_mode == "expand" else identity
     # getattr for the same reason make_input uses it: build_loader is handed ad-hoc
-    # namespaces by diagnostics/decompose.py, analyse_checkpoint.py (rebuilt from a
+    # namespaces by analyse_checkpoint.py (rebuilt from a
     # checkpoint that predates the flag) and diagnostics/tests/test_final.py. A bare
     # args.use_r_sp raises on all three -- which is exactly how 58a8463 broke two of
     # them. Any NEW loader-affecting flag goes through getattr here.
+    target = getattr(args, "target", "c")
+    if target not in ("c", "dzeta"):
+        raise ValueError(f"build_loader: unknown --target {target!r}")
+
+    want_r_sp = getattr(args, "use_r_sp", False) or target == "dzeta"
+    want_zeta = target == "dzeta"
+
     dataset = create_dataset(
         transform,
         dim=config.MAX_SIDE_LENGTH,
         pairs=pairs,
-        want_r_sp=getattr(args, "use_r_sp", False),
+        want_r_sp=want_r_sp,
+        want_zeta=want_zeta,
     )
     if args.size_mode == "expand":
         loader = DataLoader(
@@ -543,16 +622,19 @@ def evaluate(model, loader, device, dtype, args, rp_stats, amp_stats):
     # undamped. Written out rather than `or 1.0` so an explicit --amp-shrink 0 works.
     shrink = getattr(args, "amp_shrink", None)
     shrink = 1.0 if shrink is None else float(shrink)
+    use_dzeta = getattr(args, "target", "c") == "dzeta"
     tot = {"loss": 0.0, "n": 0}
     per_grid = {}
     for batch in loader:
         x = make_input(batch, device, dtype, args, rp_stats)
-        shape_t, amp_t, _ = make_target(batch, device, dtype, amp_stats)
+        shape_t, amp_t, _ = make_target(batch, device, dtype, amp_stats, use_dzeta)
         shape_p, amp_p = model(x)
 
         loss = F.mse_loss(shape_p, shape_t) + args.amp_weight * F.mse_loss(amp_p, amp_t)
         rel = relative_L2(shape_p, shape_t)
-        imp = improvement_ratio(shape_p, amp_p, batch, device, amp_stats, shrink)
+        imp = improvement_ratio(
+            shape_p, amp_p, batch, device, amp_stats, shrink, use_dzeta
+        )
         amp_err = (amp_p - amp_t).abs().double() * amp_std  # -> log10 units
 
         n = x.size(0)
@@ -579,7 +661,9 @@ def evaluate(model, loader, device, dtype, args, rp_stats, amp_stats):
         "loss": tot["loss"] / n,
         "relL2": float(np.mean([v for d in per_grid.values() for v in d["rel"]])),
         "improvement": float(np.mean([v for d in per_grid.values() for v in d["imp"]])),
-        "improvement_robust": robust_aggregate({g: d["imp"] for g, d in per_grid.items()}),
+        "improvement_robust": robust_aggregate(
+            {g: d["imp"] for g, d in per_grid.items()}
+        ),
         "amp_log10": float(np.mean([v for d in per_grid.values() for v in d["amp"]])),
         "per_grid": stats,
     }
@@ -587,7 +671,9 @@ def evaluate(model, loader, device, dtype, args, rp_stats, amp_stats):
 
 
 @torch.no_grad()
-def calibrate_shrink(model, loader, device, dtype, args, rp_stats, amp_stats, gammas=None):
+def calibrate_shrink(
+    model, loader, device, dtype, args, rp_stats, amp_stats, gammas=None
+):
     """Fit the damping factor gamma on whichever split `loader` holds.
 
     Call it on TRAIN. Sweeping gamma on validation and then quoting the validation
@@ -598,9 +684,28 @@ def calibrate_shrink(model, loader, device, dtype, args, rp_stats, amp_stats, ga
     per batch -- the sweep is essentially free. gamma = 0 scores exactly 1.0 on every
     sample (predict nothing), which is the guarantee that makes this safe: the fitted
     gamma can never be worse than not correcting, on the data it was fitted to.
+
+    UNDER --target dzeta, GAMMA MUST BE APPLIED AFTER THE SOLVE. This is the trap in
+    the retarget and it will be re-derived wrongly otherwise. Damping dzet instead --
+    the apparently natural choice, since dzet is what the heads predict -- gives
+
+        c_hat(gamma) = solve(gamma*dzet_hat - r_sp)
+                     = gamma*solve(dzet_hat) - solve(r_sp)
+
+    so gamma = 0 leaves solve(-r_sp), the r_sp-ONLY inversion, measured at 0.27 to 7.98
+    and mostly worse than doing nothing (diagnostics/poisson_check.py). The guarantee
+    is gone: a fitted gamma could then be worse than not correcting. Damping the
+    reconstructed correction instead,
+
+        c_hat(gamma) = gamma * solve(dzet_hat - r_sp)
+
+    restores gamma = 0 to "do nothing", and is still linear in gamma -- so the
+    one-forward-pass property survives. The only cost is that the solve moves inside
+    the per-batch loop, before the gamma sweep, rather than reconstruct() alone.
     """
     if gammas is None:
         gammas = np.round(np.arange(0.0, 1.51, 0.05), 3)
+    use_dzeta = getattr(args, "target", "c") == "dzeta"
     model.eval()
     per_gamma = {float(g): {} for g in gammas}
     for batch in loader:
@@ -609,7 +714,12 @@ def calibrate_shrink(model, loader, device, dtype, args, rp_stats, amp_stats, ga
         sp = batch["psi_sp"].to(device=device)
         res_true = batch["residual"].to(device=device)
         # Unit-gamma correction; scaling it is exact, so no re-forward is needed.
-        res_hat = reconstruct(shape_p, amp_p, _rms(sp), amp_stats, 1.0)
+        if use_dzeta:
+            r_sp = batch["r_sp"].to(device=device)
+            dzet_hat = reconstruct(shape_p, amp_p, _rms(r_sp), amp_stats, 1.0)
+            res_hat = poisson_dirichlet(dzet_hat - r_sp)
+        else:
+            res_hat = reconstruct(shape_p, amp_p, _rms(sp), amp_stats, 1.0)
         n = sp.shape[0]
         den = torch.linalg.vector_norm(res_true.reshape(n, -1), dim=1) + 1e-300
         grids = batch["grid_nx"].tolist()
@@ -714,7 +824,25 @@ def parse_args():
     p.add_argument("--use-params", dest="use_params", action="store_true", default=True)
     p.add_argument("--no-params", dest="use_params", action="store_false")
     p.add_argument("--no-coords", dest="use_coords", action="store_false", default=True)
-    p.add_argument("--no-velocity", dest="use_velocity", action="store_false", default=True)
+    p.add_argument(
+        "--no-velocity", dest="use_velocity", action="store_false", default=True
+    )
+    p.add_argument(
+        "--target",
+        choices=("c", "dzeta"),
+        default="c",
+        help="What the network predicts. 'c' is psi_dp - psi_sp, the historical "
+        "behaviour and the default, so an existing command line is unchanged. 'dzeta' "
+        "predicts zet_dp - zet_sp instead and recovers the correction by an EXACT DST "
+        "solve of lap(c) = dzeta_hat - r_sp, so the global mode that forced a 257-px "
+        "receptive field is computed rather than learned (HANDOFF section 2b). The "
+        "REPORTED METRIC IS UNCHANGED: still the improvement ratio on psi, "
+        "||(psi_sp+c_hat)-psi_dp|| / ||psi_sp-psi_dp||, so a dzeta run is directly "
+        "comparable to the 0.6240 plateau and to ml_run_log.xlsx. Adds zet_sp as an "
+        "input plane (+1 in_channel). REQUIRES a sweep with the 2026-07-30 vorticity "
+        "dump, and drops the irrotational runs from TRAINING, where dzet == 0 leaves "
+        "the target with no shape and no amplitude.",
+    )
     p.add_argument(
         "--laplacian",
         dest="use_laplacian",
@@ -784,11 +912,16 @@ def main():
         # every row sits on the error floor with the flag set, so the two extra
         # planes are constants. single_error as a feature was separately measured
         # at +0.001 R^2 (diagnostics/single_error_check.py).
-        print("[config] --snapshots none: convergence feature disabled (it would "
-              "be two constant planes)")
+        print(
+            "[config] --snapshots none: convergence feature disabled (it would "
+            "be two constant planes)"
+        )
         args.use_convergence = False
-    pairs = [p for p in pairs_from_index(include_snapshots=want_snapshots)
-             if p.both_converged]
+    pairs = [
+        p
+        for p in pairs_from_index(include_snapshots=want_snapshots)
+        if p.both_converged
+    ]
     if args.min_side is not None:
         pairs = [p for p in pairs if p.grid_nx >= args.min_side]
     if args.max_side is not None:
@@ -808,7 +941,27 @@ def main():
     if not pairs:
         raise SystemExit("[data] no runs left after filtering")
 
-    if args.use_r_sp:
+    if args.target == "dzeta" and args.loss in ("physics", "both"):
+        # physics_residual() reconstructs the correction straight from the two heads,
+        # which under this target predict dzet rather than c -- so it would measure the
+        # Laplacian of psi_sp plus a vorticity difference and call it a PDE violation.
+        # Refused rather than fixed: it would be silently wrong, it applies only to the
+        # irrotational runs that --target dzeta drops from training anyway, and nothing
+        # currently uses it.
+        raise SystemExit(
+            f"[config] --loss {args.loss} is not defined under --target dzeta: "
+            f"physics_residual() rebuilds the correction from heads that now predict "
+            f"dzet, not c, so the term would be silently wrong rather than merely "
+            f"weak. Use --loss mse."
+        )
+
+    # Two routes need the vorticity dump and they are independent. --r-sp asks for
+    # r_sp as an INPUT PLANE; --target dzeta asks for zeta_sp/zeta_dp as the target
+    # AND for r_sp as half the source term of lap(c) = dzet - r_sp, without setting
+    # use_r_sp (build_loader derives want_r_sp from either). Gating this guard on
+    # use_r_sp alone would leave the dzeta path -- the one that cannot simply drop the
+    # flag and carry on -- with no startup check at all.
+    if args.use_r_sp or args.target == "dzeta":
         # r_sp = lap(psi_sp) - zet_sp needs the 2026-07-30 vorticity dump. Without it
         # Pair.load_r_sp raises -- correctly, since a zero zet on a rotational run is a
         # different equation, not an approximation -- but it raises from a DataLoader
@@ -816,21 +969,35 @@ def main():
         # healthy-looking startup. On a 12 h allocation that is minutes of GPU time and
         # a traceback that names data.py rather than the cause. Checked here, before
         # the split and the loaders, it is a named abort in the first seconds.
+        # Pair.load_zet raises the same way, so one check covers both.
         #
         # Irrotational runs are exempt by construction: zet IS identically zero there
         # and the solver writes no file, which is the one case load_r_sp fills in.
-        no_zet = sorted({float(p.re) for p in pairs
-                         if p.re >= 0 and not (p.single_zet and p.double_zet)})
+        # (--target dzeta drops them from TRAIN, but not until after the split, so they
+        # are still in `pairs` here and the p.re >= 0 filter still earns its keep.)
+        #
+        # Named, because the fix differs: --r-sp can be dropped and the run continues,
+        # --target dzeta cannot.
+        why = "--r-sp" if args.use_r_sp else "--target dzeta"
+        no_zet = sorted(
+            {
+                float(p.re)
+                for p in pairs
+                if p.re >= 0 and not (p.single_zet and p.double_zet)
+            }
+        )
         if no_zet:
             raise SystemExit(
-                f"[data] --r-sp needs a vorticity dump and {config.DATASET_NAME} has "
+                f"[data] {why} needs a vorticity dump and {config.DATASET_NAME} has "
                 f"none at Re = {no_zet}. Sweeps before 2026-07-30 carry no zet_<run>."
                 f"dat; use dataset_snap8 or later, or re-run scripts/dataset.py index "
                 f"if the files exist but the index predates the zet columns."
             )
         n_irrot = sum(1 for p in pairs if p.re < 0)
-        print(f"[data] --r-sp: vorticity present for all {len(pairs) - n_irrot} "
-              f"rotational pair(s); {n_irrot} irrotational pair(s) use zet == 0")
+        print(
+            f"[data] {why}: vorticity present for all {len(pairs) - n_irrot} "
+            f"rotational pair(s); {n_irrot} irrotational pair(s) use zet == 0"
+        )
 
     if args.held_out_re_values:
         # Named Re, checked against what is present. pick_held_out_re and cv_folds_re
@@ -848,9 +1015,14 @@ def main():
             )
         train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
         edges = [r for r in held if r in (available[0], available[-1])]
-        print(f"[data] holding out NAMED Re={held} for validation"
-              + (f" (EXTRAPOLATION: {edges} is at the edge of the sampled range)"
-                 if edges else ""))
+        print(
+            f"[data] holding out NAMED Re={held} for validation"
+            + (
+                f" (EXTRAPOLATION: {edges} is at the edge of the sampled range)"
+                if edges
+                else ""
+            )
+        )
         if not train_pairs:
             raise SystemExit("[data] holding those out leaves no training pairs")
     elif args.cv_folds > 1:
@@ -890,8 +1062,27 @@ def main():
     )
     n_tr_snap = sum(1 for p in train_pairs if p.is_snapshot)
     n_va_snap = sum(1 for p in val_pairs if p.is_snapshot)
-    print(f"[data] split -> {len(train_pairs)} train ({n_tr_snap} snapshot) / "
-          f"{len(val_pairs)} val ({n_va_snap} snapshot)")
+
+    if args.target == "dzeta":
+        n_before = len(train_pairs)
+        train_pairs = [p for p in train_pairs if p.re >= 0]
+        n_val_irrot = sum(1 for p in val_pairs if p.re < 0)
+        if n_val_irrot:
+            raise SystemExit(
+                f"[data] --target dzeta: {n_val_irrot} irrotational pair(s) are in "
+                f"VALIDATION, where dzet == 0 makes the metric undefined. This split "
+                f"cannot be used with --target dzeta."
+            )
+        print(
+            f"[data] --target dzeta: dropped {n_before - len(train_pairs)} "
+            f"irrotational train pair(s) (dzet == 0 there: no shape, no amplitude); "
+            f"{len(train_pairs)} train remain. Validation is untouched, so the fold "
+            f"pool and held-out Re match a --target c run exactly."
+        )
+    print(
+        f"[data] split -> {len(train_pairs)} train ({n_tr_snap} snapshot) / "
+        f"{len(val_pairs)} val ({n_va_snap} snapshot)"
+    )
     if not val_pairs:
         raise SystemExit("[data] the snapshot policy left no validation pairs")
 
@@ -919,15 +1110,30 @@ def main():
 
     # log10(rms(res)/rms(sp)) still spans orders of magnitude across grid sizes;
     # standardising puts the amplitude loss on the same footing as the field loss.
+    #
+    # This pre-pass must compute EXACTLY the quantity make_target builds, or the
+    # amplitude head is standardised against the wrong distribution and nothing in the
+    # log looks wrong. _rms() is not usable here: it is the torch helper and reduces
+    # over dims (1,2,3) of a [N,1,H,W] tensor, while Pair.load_* return 2-D numpy.
     amps = []
-    for p in train_pairs:
-        sp, _dp, res = p.load()
-        amps.append(np.log10(np.sqrt((res**2).mean()) / np.sqrt((sp**2).mean())))
+    if args.target == "dzeta":
+        for p in train_pairs:
+            r_sp = p.load_r_sp()
+            zs, zd = p.load_zet()
+            d = zd - zs
+            amps.append(np.log10(np.sqrt((d**2).mean()) / np.sqrt((r_sp**2).mean())))
+    else:
+        for p in train_pairs:
+            sp, _dp, res = p.load()
+            amps.append(np.log10(np.sqrt((res**2).mean()) / np.sqrt((sp**2).mean())))
     amp_stats = (
         torch.tensor(float(np.mean(amps)), device=device, dtype=torch.float64),
         torch.tensor(float(np.std(amps) + 1e-8), device=device, dtype=torch.float64),
     )
-    print(f"[data] log10(rms_res/rms_sp): mean={np.mean(amps):.3f} std={np.std(amps):.3f}")
+    # Labelled with the ratio actually taken: the denominator is the thing most likely
+    # to be wrong, and this line is where it shows.
+    ratio = "rms_dzet/rms_r_sp" if args.target == "dzeta" else "rms_res/rms_sp"
+    print(f"[data] log10({ratio}): mean={np.mean(amps):.3f} std={np.std(amps):.3f}")
     if n_tr_snap:
         # Reported split out because the snapshots dominate the spread: their
         # corrections are orders of magnitude larger, so they move the mean and std
@@ -938,22 +1144,30 @@ def main():
         # settings. The improvement ratio is; compare on that.
         amps_arr = np.array(amps)
         is_snap = np.array([p.is_snapshot for p in train_pairs])
-        print(f"[data]   converged only: mean={amps_arr[~is_snap].mean():.3f} "
-              f"std={amps_arr[~is_snap].std():.3f} | "
-              f"snapshots: mean={amps_arr[is_snap].mean():.3f} "
-              f"std={amps_arr[is_snap].std():.3f}")
+        print(
+            f"[data]   converged only: mean={amps_arr[~is_snap].mean():.3f} "
+            f"std={amps_arr[~is_snap].std():.3f} | "
+            f"snapshots: mean={amps_arr[is_snap].mean():.3f} "
+            f"std={amps_arr[is_snap].std():.3f}"
+        )
 
     in_channels = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
     in_channels += (5 if args.use_convergence else 3) if args.use_params else 0
     in_channels += 1 if args.use_laplacian else 0
     in_channels += 1 if args.use_r_sp else 0
+    # zeta_sp, which make_input appends under the dzeta target. Mirrored in
+    # analyse_checkpoint.py -- both must move together or a checkpoint is rebuilt
+    # under the wrong architecture.
+    in_channels += 1 if args.target == "dzeta" else 0
     if args.use_convergence and not args.use_params:
         raise SystemExit(
             "[config] the convergence feature rides in the conditioning params "
             "vector, so --no-params drops it silently. Pass "
             "--no-convergence-feature as well if that is what you want."
         )
-    dilations = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
+    dilations = tuple(
+        DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth)
+    )
     model = (
         CorrectionResNet(in_channels, args.width, dilations, args.padding_mode)
         .to(device)
@@ -965,7 +1179,7 @@ def main():
         f"in_ch={in_channels} params={n_params / 1e3:.0f}k "
         f"receptive_field={model.receptive_field} loss={args.loss} "
         f"padding={args.padding_mode} laplacian={args.use_laplacian} "
-        f"r_sp={args.use_r_sp} "
+        f"r_sp={args.use_r_sp} target={args.target} "
         f"snapshots={args.snapshots} convergence={args.use_convergence}"
     )
 
@@ -994,7 +1208,9 @@ def main():
         running, seen = 0.0, 0
         for batch in train_loader:
             x = make_input(batch, device, dtype, args, rp_stats)
-            shape_t, amp_t, _ = make_target(batch, device, dtype, amp_stats)
+            shape_t, amp_t, _ = make_target(
+                batch, device, dtype, amp_stats, args.target == "dzeta"
+            )
 
             optimiser.zero_grad()
             shape_p, amp_p = model(x)
@@ -1064,7 +1280,9 @@ def main():
         val_hist.append(val["loss"])
         if (epoch + 1) % 10 == 0 or epoch + 1 == args.epochs:
             plot_loss_curves(
-                train_hist, val_hist, save_path=os.path.join(args.out_dir, "loss_curve.png")
+                train_hist,
+                val_hist,
+                save_path=os.path.join(args.out_dir, "loss_curve.png"),
             )
 
     print(
@@ -1083,13 +1301,16 @@ def main():
         gamma, curve = calibrate_shrink(
             model, train_loader, device, dtype, args, rp_stats, amp_stats
         )
-        print(f"\n[shrink] fitted on train: gamma={gamma:.2f} (train robust {curve[gamma]:.4f})")
+        print(
+            f"\n[shrink] fitted on train: gamma={gamma:.2f} (train robust {curve[gamma]:.4f})"
+        )
         print(
             "[shrink] train curve "
             + "  ".join(
                 f"{g:.2f}:{curve[g]:.3f}"
                 for g in sorted(curve)
-                if abs(g * 4 - round(g * 4)) < 1e-9  # every 0.25, to keep the line short
+                if abs(g * 4 - round(g * 4))
+                < 1e-9  # every 0.25, to keep the line short
             )
         )
     else:

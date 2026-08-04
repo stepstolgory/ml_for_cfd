@@ -1,0 +1,82 @@
+Lmod has detected the following error: The following module(s) are unknown:
+"cray-fftw/3.3.10.5" "cray-python/3.10.10"
+
+Please check the spelling or version number. Also try "module spider ..."
+It is also possible your cache file is out-of-date; it may help to try:
+  $ module --ignore_cache load "cray-fftw/3.3.10.5" "cray-python/3.10.10"
+
+Also make sure that all modulefiles written in TCL start with the string
+#%Module
+
+Executing this command requires loading "cray-python/3.10.10" which failed
+while processing the following module(s):
+
+    Module fullname  Module Filename
+    ---------------  ---------------
+    pytorch/2.9.1a0  /mnt/lustre/a2fs-work4/work/y07/shared/archer2-lmod/python/core/pytorch/2.9.1a0.luaExecuting this command requires loading "cray-fftw/3.3.10.5" which failed while
+processing the following module(s):
+
+    Module fullname  Module Filename
+    ---------------  ---------------
+    pytorch/2.9.1a0  /mnt/lustre/a2fs-work4/work/y07/shared/archer2-lmod/python/core/pytorch/2.9.1a0.luaExecuting this command requires loading "cray-python/3.10.10" which failed
+while processing the following module(s):
+
+    Module fullname  Module Filename
+    ---------------  ---------------
+    pytorch/2.9.1a0  /mnt/lustre/a2fs-work4/work/y07/shared/archer2-lmod/python/core/pytorch/2.9.1a0.luaExecuting this command requires loading "cray-fftw/3.3.10.5" which failed while
+processing the following module(s):
+
+    Module fullname  Module Filename
+    ---------------  ---------------
+    pytorch/2.9.1a0  /mnt/lustre/a2fs-work4/work/y07/shared/archer2-lmod/python/core/pytorch/2.9.1a0.lua
+
+
+/var/spool/slurmd/job14630466/slurm_script: line 123: [: missing `]'
+[cv] dataset=dataset_snap8 folds=15 from=0 width=128 depth=6 epochs=60 padding=zeros loss=mse laplacian=0 r_sp=0 snapshots=none target=dzeta
+[cv] walltime budget 43200s, reserving 1200s
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+[gpu] torch 2.9.1+rocm6.3 on AMD Radeon Graphics
+
+================================================================
+[cv] fold 0/14  elapsed 82s  -> /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14630466_cv15f0
+================================================================
+srun: Job 14630466 step creation temporarily disabled, retrying (Requested nodes are busy)
+srun: Step created for job 14630466
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+[config] dataset=dataset_snap8 dir=/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_snap8
+[config] --snapshots none: convergence feature disabled (it would be two constant planes)
+[data] 85 runs + 0 snapshot(s) (min_side=64 max_side=None) grids=[64, 128, 256, 512, 1024]
+[data] CV fold 0 of 15: holding out Re=[2.25]
+[data] all folds: [[2.25], [2.75], [0.0], [3.25], [1.25], [2.0], [0.5], [0.25], [3.5], [1.0], [1.75], [2.5], [3.0], [0.75], [1.5]]
+[data] split -> 80 train (0 snapshot) / 5 val (0 snapshot)
+[data] log10(rms_res/rms_sp): mean=-4.314 std=0.916
+[config] precision=f32norm width=128 depth=6 in_ch=8 params=1798k receptive_field=257 loss=mse padding=zeros laplacian=False r_sp=False target=c snapshots=none convergence=False
+[metrics] val_improvement = mean over samples of ||(psi_sp+correction)-psi_dp|| / ||psi_sp-psi_dp||; <1 helps, >=1 hurts.
+[metrics] robust          = per-grid median, then equal weight per grid. This is what best.pt is selected on.
+[metrics] dAmp            = |predicted - true| log10 amplitude error. A perfect SHAPE still scores >=1 unless dAmp < log10(2) = 0.30, so read this first when improvement will not fall.
+[metrics] per-grid imp shown as mean/median.
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x1491af600000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x1491af600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14912f200000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14912f200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x1490aee00000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x1490aee00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14902ea00000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14902ea00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x148fae600000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x148fae600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x148fae600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x148fae600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x148fae600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x148fae600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x148eadc00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x148eadc00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x148fae600000 size: 2148073472
+srun: Job step aborted: Waiting up to 32 seconds for job step to finish.
+slurmstepd: error: *** STEP 14630466.1 ON nid200001 CANCELLED AT 2026-08-04T10:57:36 ***
+slurmstepd: error: *** JOB 14630466 ON nid200001 CANCELLED AT 2026-08-04T10:57:36 ***

@@ -38,6 +38,7 @@ inversion EXACTLY rather than hoping the network learns it implicitly.
 Run:
     CFD_DATASET=dataset_snap8 ../../.venv/bin/python r_sp_content.py
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -48,8 +49,8 @@ _paths.use_dataset("dataset_snap8")
 
 from data import pairs_from_index  # noqa: E402
 
-EPS_F32 = np.finfo(np.float32).eps          # 1.1920929e-07
-STENCIL_GAIN = np.sqrt(20.0)                # 5-point Laplacian on independent errors
+EPS_F32 = np.finfo(np.float32).eps  # 1.1920929e-07
+STENCIL_GAIN = np.sqrt(20.0)  # 5-point Laplacian on independent errors
 
 
 def autocorr(a: np.ndarray) -> float:
@@ -59,8 +60,10 @@ def autocorr(a: np.ndarray) -> float:
 
 pairs = [p for p in pairs_from_index() if p.both_converged]
 print(f"{len(pairs)} converged pairs\n")
-print(f"{'grid':>6} {'n':>3} {'rms(psi_sp)':>12} {'rms(r_sp)':>11} "
-      f"{'rounding floor':>15} {'ratio':>7} {'ac(r_sp)':>9} {'ac(c)':>8}")
+print(
+    f"{'grid':>6} {'n':>3} {'rms(psi_sp)':>12} {'rms(r_sp)':>11} "
+    f"{'rounding floor':>15} {'ratio':>7} {'ac(r_sp)':>9} {'ac(c)':>8}"
+)
 
 rows = {}
 for p in sorted(pairs, key=lambda q: (q.grid_nx, q.re)):
@@ -68,15 +71,22 @@ for p in sorted(pairs, key=lambda q: (q.grid_nx, q.re)):
     r = p.load_r_sp()
     floor = STENCIL_GAIN * EPS_F32 * float(np.sqrt((sp**2).mean()))
     rows.setdefault(p.grid_nx, []).append(
-        (float(np.sqrt((sp**2).mean())), float(np.sqrt((r**2).mean())), floor,
-         autocorr(r), autocorr(c))
+        (
+            float(np.sqrt((sp**2).mean())),
+            float(np.sqrt((r**2).mean())),
+            floor,
+            autocorr(r),
+            autocorr(c),
+        )
     )
 
 for g in sorted(rows):
     v = np.array(rows[g])
     psi, rms, floor, acr, acc = v.mean(0)
-    print(f"{g:>6} {len(v):>3} {psi:>12.4e} {rms:>11.4e} {floor:>15.4e} "
-          f"{rms / floor:>7.2f} {acr:>9.4f} {acc:>8.4f}")
+    print(
+        f"{g:>6} {len(v):>3} {psi:>12.4e} {rms:>11.4e} {floor:>15.4e} "
+        f"{rms / floor:>7.2f} {acr:>9.4f} {acc:>8.4f}"
+    )
 
 print(
     "\nratio     rms(r_sp) / (sqrt(20) * eps_f32 * rms(psi_sp)). Near 1 means r_sp is\n"

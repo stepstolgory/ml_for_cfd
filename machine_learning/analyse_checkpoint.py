@@ -62,11 +62,41 @@ def correction_variants(model, batch, device, dtype, args, rp_stats, amp_mean, a
     the same reason -- it is the code path training and evaluation actually take.
     """
     from cfd_resnet import _rms, make_input, reconstruct
+    from poisson import poisson_dirichlet
 
+    amp_stats = (amp_mean, amp_std)
     x = make_input(batch, device, dtype, args, rp_stats)
-    sp = batch["psi_sp"].to(device=device)  # float64
+    sp = batch["psi_sp"].to(device=device)
     res_true = batch["residual"].to(device=device)
     shape_p, amp_p = model(x)
+
+    if args.target == "dzeta":
+        zs = batch["zeta_sp"].to(device=device)
+        zd = batch["zeta_dp"].to(device=device)
+        r_sp = batch["r_sp"].to(device=device)
+
+        dzet_true = zd - zs
+        rms_r_sp, rms_dzet = _rms(r_sp), _rms(dzet_true)
+
+        shape_hat = shape_p.double()
+        shape_hat = shape_hat / (_rms(shape_hat) + 1e-300)
+        shape_true = dzet_true / (rms_dzet + 1e-300)
+
+        amp_pred_log = (amp_p.double() * amp_std + amp_mean).view(-1, 1, 1, 1)
+        amp_true_log = torch.log10(rms_dzet / (rms_r_sp + 1e-300))
+
+        dzet_actual = reconstruct(shape_p, amp_p, rms_r_sp, amp_stats)
+        dzet_true_amp = rms_dzet * shape_hat
+        dzet_true_shape = rms_r_sp * torch.pow(10.0, amp_pred_log) * shape_true
+
+        return {
+            "sp": sp,
+            "res_true": res_true,
+            "actual": poisson_dirichlet(dzet_actual - r_sp),
+            "true amp": poisson_dirichlet(dzet_true_amp - r_sp),
+            "true shape": poisson_dirichlet(dzet_true_shape - r_sp),
+            "dAmp": (amp_pred_log - amp_true_log).flatten(),
+        }
 
     rms_sp, rms_res = _rms(sp), _rms(res_true)
     shape_hat = shape_p.double()
@@ -79,7 +109,7 @@ def correction_variants(model, batch, device, dtype, args, rp_stats, amp_mean, a
     return {
         "sp": sp,
         "res_true": res_true,
-        "actual": reconstruct(shape_p, amp_p, rms_sp, (amp_mean, amp_std)),
+        "actual": reconstruct(shape_p, amp_p, rms_sp, amp_stats),
         "true amp": rms_res * shape_hat,
         "true shape": rms_sp * torch.pow(10.0, amp_pred_log) * shape_true,
         "dAmp": (amp_pred_log - amp_true_log).flatten(),
@@ -94,7 +124,9 @@ def analyse(model, loader, device, dtype, args, rp_stats, amp_mean, amp_std):
         )
         res_true = v["res_true"]
         d = v["dAmp"].tolist()
-        scores = {k: relnorm(v[k], res_true) for k in ("actual", "true amp", "true shape")}
+        scores = {
+            k: relnorm(v[k], res_true) for k in ("actual", "true amp", "true shape")
+        }
         rp = batch["run_params"]
         # Snapshot index per row: with --snapshots train the TRAIN table mixes
         # converged fields with partially converged ones, whose corrections are
@@ -123,8 +155,10 @@ def report(rows, label):
     show_snap = any(r.get("snap") for r in rows)
     snap_hdr = f" {'snap':>5}" if show_snap else ""
     print(f"\n=== {label} ({len(rows)} samples) ===")
-    print(f"{'grid':>6} {'re':>6}{snap_hdr} {'dAmp':>7} {'actual':>9} "
-          f"{'true amp':>9} {'true shape':>11}")
+    print(
+        f"{'grid':>6} {'re':>6}{snap_hdr} {'dAmp':>7} {'actual':>9} "
+        f"{'true amp':>9} {'true shape':>11}"
+    )
     for r in sorted(rows, key=lambda q: (q["grid"], q["re"], q.get("snap", 0))):
         snap_col = f" {r.get('snap', 0):>5}" if show_snap else ""
         print(
@@ -147,7 +181,9 @@ def report(rows, label):
         f"marginal value of fixing the SHAPE     head: "
         f"{agg['actual'] - agg['true shape']:+.3f}"
     )
-    print("(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)")
+    print(
+        "(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)"
+    )
     return agg
 
 
@@ -204,7 +240,7 @@ def plot_sample(model, splits, cli, device, dtype, args, rp_stats, amp_mean, amp
         f(v["true shape"]),
         info=(
             f"{split_name}  grid={pair.grid_nx}  Re={pair.re}  "
-            f"dAmp={d_amp:+.2f} (x{10 ** d_amp:.2f})"
+            f"dAmp={d_amp:+.2f} (x{10**d_amp:.2f})"
         ),
         save_path=cli.plot or None,
     )
@@ -234,8 +270,12 @@ def main(argv=None):
         help="Draw the shape/amplitude/combined breakdown for ONE sample. Give a path "
         "to save a PNG, or pass --plot with no path to show it interactively.",
     )
-    p.add_argument("--grid", type=int, default=None, help="Pin the plotted sample's grid.")
-    p.add_argument("--re", type=float, default=None, help="Pin the plotted sample's Re.")
+    p.add_argument(
+        "--grid", type=int, default=None, help="Pin the plotted sample's grid."
+    )
+    p.add_argument(
+        "--re", type=float, default=None, help="Pin the plotted sample's Re."
+    )
     p.add_argument(
         "--sample-seed",
         type=int,
@@ -268,7 +308,12 @@ def main(argv=None):
         config.set_dataset(a["dataset"])
 
     # Imported after set_dataset so the index path resolves from the final config.
-    from cfd_resnet import DEFAULT_DILATIONS, CorrectionResNet, build_loader, derive_params
+    from cfd_resnet import (
+        DEFAULT_DILATIONS,
+        CorrectionResNet,
+        build_loader,
+        derive_params,
+    )
     from create_cfd_dataset import (
         apply_snapshot_policy,
         cv_folds_re,
@@ -286,28 +331,38 @@ def main(argv=None):
     # rebuilt from the wrong training set. 'none' for anything predating the flag.
     args.snapshots = a.get("snapshots", "none")
     args.use_convergence = a.get("use_convergence", False)
-    pairs = [q for q in pairs_from_index(include_snapshots=args.snapshots != "none")
-             if q.both_converged]
+    pairs = [
+        q
+        for q in pairs_from_index(include_snapshots=args.snapshots != "none")
+        if q.both_converged
+    ]
     if args.min_side is not None:
         pairs = [q for q in pairs if q.grid_nx >= args.min_side]
     if args.max_side is not None:
         pairs = [q for q in pairs if q.grid_nx <= args.max_side]
 
     if getattr(args, "cv_folds", 0) > 1:
-        held = cv_folds_re(pairs, args.cv_folds, seed=args.seed)[args.fold % args.cv_folds]
+        held = cv_folds_re(pairs, args.cv_folds, seed=args.seed)[
+            args.fold % args.cv_folds
+        ]
     else:
         held = pick_held_out_re(pairs, args.held_out_re, seed=args.seed)
     train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
-    train_pairs, val_pairs = apply_snapshot_policy(train_pairs, val_pairs,
-                                                   args.snapshots)
-    print(f"  held-out Re={held} -> {len(train_pairs)} train / {len(val_pairs)} val"
-          f"  (snapshots={args.snapshots})")
+    train_pairs, val_pairs = apply_snapshot_policy(
+        train_pairs, val_pairs, args.snapshots
+    )
+    print(
+        f"  held-out Re={held} -> {len(train_pairs)} train / {len(val_pairs)} val"
+        f"  (snapshots={args.snapshots})"
+    )
 
     # Conditioning stats must be rebuilt from TRAIN pairs exactly as main() did.
     snap_args = ()
     if args.use_convergence:
-        snap_args = (np.array([q.snap_error for q in train_pairs], dtype=np.float64),
-                     np.array([q.snapshot for q in train_pairs], dtype=np.float64))
+        snap_args = (
+            np.array([q.snap_error for q in train_pairs], dtype=np.float64),
+            np.array([q.snapshot for q in train_pairs], dtype=np.float64),
+        )
     rp_train = derive_params(
         np.array([q.re for q in train_pairs], dtype=np.float64),
         np.array([q.scale for q in train_pairs], dtype=np.float64),
@@ -327,20 +382,29 @@ def main(argv=None):
     # from there.
     args.use_laplacian = a.get("use_laplacian", False)
     args.use_r_sp = a.get("use_r_sp", False)
+    # "c" is the pre-2b behaviour, so every checkpoint written before --target existed
+    # is correctly rebuilt as a c-target run. make_input and build_loader both read
+    # this off `args`.
+    args.target = a.get("target", "c")
 
     in_ch = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
     in_ch += (5 if args.use_convergence else 3) if args.use_params else 0
     in_ch += 1 if args.use_laplacian else 0
     in_ch += 1 if args.use_r_sp else 0
-    dil = tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth))
+    in_ch += 1 if args.target == "dzeta" else 0  # zeta_sp; mirrors cfd_resnet.main()
+    dil = tuple(
+        DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth)
+    )
     # Checkpoints written before --padding-mode existed were all trained with zero
     # padding, which is no longer the default. Without this fallback every run up to
     # 14519841 would be silently re-analysed under the wrong architecture.
     pad = a.get("padding_mode", "zeros")
     model = CorrectionResNet(in_ch, args.width, dil, pad).to(dtype)
-    print(f"  rebuilt: in_ch={in_ch} width={args.width} depth={args.depth} "
-          f"padding={pad} laplacian={args.use_laplacian} r_sp={args.use_r_sp} "
-          f"convergence={args.use_convergence}")
+    print(
+        f"  rebuilt: in_ch={in_ch} width={args.width} depth={args.depth} "
+        f"padding={pad} laplacian={args.use_laplacian} r_sp={args.use_r_sp} "
+        f"target={args.target} convergence={args.use_convergence}"
+    )
     model.load_state_dict(ck["model"])
     model.eval()
 
@@ -349,9 +413,7 @@ def main(argv=None):
         todo = {cli.split: todo[cli.split]}
 
     if cli.plot is not None:
-        plot_sample(
-            model, todo, cli, device, dtype, args, rp_stats, amp_mean, amp_std
-        )
+        plot_sample(model, todo, cli, device, dtype, args, rp_stats, amp_mean, amp_std)
         return 0
 
     out = {}

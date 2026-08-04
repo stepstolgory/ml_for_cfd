@@ -13,21 +13,31 @@ import textwrap
 import tempfile
 
 # Repo-relative: this file is <repo>/machine_learning/diagnostics/tests/.
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(
-    os.path.dirname(os.path.abspath(__file__)))))
+REPO = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+)
 
 FAKE = tempfile.mkdtemp(prefix="brokenlibs_")
 
 for name, msg in (
-    ("pandas", "numpy.dtype size changed, may indicate binary incompatibility. "
-               "Expected 96 from C header, got 88 from PyObject"),
-    ("torchvision", "operator torchvision::nms does not exist (torch version mismatch)"),
+    (
+        "pandas",
+        "numpy.dtype size changed, may indicate binary incompatibility. "
+        "Expected 96 from C header, got 88 from PyObject",
+    ),
+    (
+        "torchvision",
+        "operator torchvision::nms does not exist (torch version mismatch)",
+    ),
+    ("scipy", "No module named 'scipy._lib.array_api_compat'"),
 ):
     os.mkdir(os.path.join(FAKE, name))
     with open(os.path.join(FAKE, name, "__init__.py"), "w") as fh:
-        fh.write(textwrap.dedent(f'''
+        fh.write(
+            textwrap.dedent(f"""
             raise ImportError({msg!r})
-        '''))
+        """)
+        )
 
 # Prepended, so these shadow the real installs.
 sys.path.insert(0, FAKE)
@@ -36,11 +46,13 @@ sys.path.insert(2, os.path.join(REPO, "machine_learning"))
 os.chdir(os.path.join(REPO, "machine_learning"))
 
 print("=" * 70)
-print("Training path with pandas + torchvision both raising ImportError")
+print("Training path with pandas + torchvision + scipy all raising ImportError")
 print("=" * 70)
 
-# Confirm the shims really do bite.
-for name in ("pandas", "torchvision"):
+# Confirm the shims really do bite. scipy joined the list when poisson.py landed: its
+# body is copied from diagnostics/poisson_check.py, which DOES use scipy.fft, so an
+# import creeping back in is the single most likely way the torch-only rule breaks.
+for name in ("pandas", "torchvision", "scipy"):
     try:
         __import__(name)
         print(f"  !! {name} imported anyway -- shim not in effect")
@@ -49,8 +61,16 @@ for name in ("pandas", "torchvision"):
         print(f"  {name:<12} raises as intended: {str(exc)[:52]}...")
 print()
 
-for name in ("plotter", "ml_plotter", "data", "create_cfd_dataset",
-             "cfd_resnet", "analyse_checkpoint", "diagnose_residuals"):
+for name in (
+    "plotter",
+    "ml_plotter",
+    "data",
+    "create_cfd_dataset",
+    "cfd_resnet",
+    "analyse_checkpoint",
+    "diagnose_residuals",
+    "poisson",
+):
     try:
         __import__(name)
         print(f"  import {name:<20} OK")
@@ -70,14 +90,25 @@ import numpy as np
 import torch
 
 import config
+
 config.set_dataset(os.environ.get("CFD_DATASET", "dataset_spdpconv"))
 
 from data import pairs_from_index
 from create_cfd_dataset import create_dataset, identity, split_pairs, pick_held_out_re
-from cfd_resnet import (CorrectionResNet, build_loader, derive_params, make_input,
-                        make_target, reconstruct)
+from cfd_resnet import (
+    CorrectionResNet,
+    build_loader,
+    derive_params,
+    make_input,
+    make_target,
+    reconstruct,
+)
 
-pairs = [p for p in pairs_from_index() if p.both_converged and min(p.grid_nx, p.grid_ny) >= 64]
+pairs = [
+    p
+    for p in pairs_from_index()
+    if p.both_converged and min(p.grid_nx, p.grid_ny) >= 64
+]
 print(f"  pairs (min_side 64):        {len(pairs)}")
 
 # Compose is the bit that used to come from torchvision -- exercise it for real.
@@ -87,20 +118,29 @@ sample = ds[0]
 # is CFDClassifierDataset's key, and using it here made this test abort with a
 # KeyError partway through, AFTER the import checks printed OK. So the import guard
 # (the part the GPU jobs depend on) was passing while the end-to-end half never ran.
-print(f"  Compose -> ToTensor gives:  {type(sample['psi_sp']).__name__} "
-      f"{tuple(sample['psi_sp'].shape)}, params {tuple(sample['run_params'].shape)}")
+print(
+    f"  Compose -> ToTensor gives:  {type(sample['psi_sp']).__name__} "
+    f"{tuple(sample['psi_sp'].shape)}, params {tuple(sample['run_params'].shape)}"
+)
 for _k in ("psi_sp", "psi_dp", "residual"):
     assert torch.is_tensor(sample[_k]), f"Compose did not run ToTensor on {_k}"
 
 held = pick_held_out_re(pairs, 4)
 tr, va = split_pairs(pairs, held_out_re=held)
-print(f"  split:                      {len(tr)} train / {len(va)} val (held-out Re {held})")
+print(
+    f"  split:                      {len(tr)} train / {len(va)} val (held-out Re {held})"
+)
 
 # build_loader takes the parsed args namespace, so mirror the defaults the trainer
 # uses rather than inventing a second set of keyword arguments here.
 args = argparse.Namespace(
-    size_mode="fcn", batch_size=2, num_workers=0, seed=42,
-    use_velocity=True, use_coords=True, use_params=True,
+    size_mode="fcn",
+    batch_size=2,
+    num_workers=0,
+    seed=42,
+    use_velocity=True,
+    use_coords=True,
+    use_params=True,
 )
 loader = build_loader(tr[:6], args, shuffle=False)
 
@@ -126,16 +166,18 @@ amp_stats = (
 
 cfg = argparse.Namespace(use_velocity=True, use_coords=True, use_params=True)
 in_channels = 1 + 2 + 2 + 3
-model = CorrectionResNet(in_channels=in_channels, width=8,
-                         dilations=(1, 2), padding_mode="replicate").to(dtype)
+model = CorrectionResNet(
+    in_channels=in_channels, width=8, dilations=(1, 2), padding_mode="replicate"
+).to(dtype)
 opt = torch.optim.Adam(model.parameters(), lr=1e-4)
 
 batch = next(iter(loader))
 x = make_input(batch, device, dtype, cfg, rp_stats)
 tgt, amp, rms_sp = make_target(batch, device, dtype, amp_stats)
 pred_shape, pred_logamp = model(x)
-loss = (torch.nn.functional.mse_loss(pred_shape, tgt)
-        + torch.nn.functional.mse_loss(pred_logamp, amp))
+loss = torch.nn.functional.mse_loss(pred_shape, tgt) + torch.nn.functional.mse_loss(
+    pred_logamp, amp
+)
 loss.backward()
 opt.step()
 print(f"  forward/backward on {tuple(x.shape)}: loss {loss.item():.4f}")
@@ -143,12 +185,16 @@ print(f"  forward/backward on {tuple(x.shape)}: loss {loss.item():.4f}")
 with torch.no_grad():
     res_hat = reconstruct(pred_shape, pred_logamp, rms_sp, amp_stats, shrink=1.0)
 res_true = batch["residual"].to(device=device)
-num = torch.linalg.vector_norm((res_hat - res_true).reshape(res_hat.shape[0], -1), dim=1)
+num = torch.linalg.vector_norm(
+    (res_hat - res_true).reshape(res_hat.shape[0], -1), dim=1
+)
 den = torch.linalg.vector_norm(res_true.reshape(res_true.shape[0], -1), dim=1)
-print(f"  reconstruct -> improvement: {(num / den).mean().item():.4f} "
-      f"(untrained, >=1 expected)")
+print(
+    f"  reconstruct -> improvement: {(num / den).mean().item():.4f} "
+    f"(untrained, >=1 expected)"
+)
 
 print()
 print("=" * 70)
-print("RESULT: PASS - full training path runs with pandas and torchvision broken")
+print("RESULT: PASS - full training path runs with pandas, torchvision and scipy broken")
 print("=" * 70)
