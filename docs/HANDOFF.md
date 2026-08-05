@@ -162,7 +162,8 @@ an input plane is a closed line — both attempts failed.**
 | **Sweep script** | `scripts/submit_archer2.slurm` is now set to **`NSNAP=3`**, output root **`dataset_snap3`** (2026-08-03) — four SP fields per configuration, three snapshots plus the converged one. `SNAPRATIO` stays 1.4; re-measured at three rungs, and the retained ladder still spans 47× → 1.35× the converged correction, so this is a coarser sampling of the same interval and not a shorter one (`diagnostics/README.md`, "Three rungs keep the span"). **The sweep ran on ARCHER2 2026-08-03 and `dataset_snap3` exists**; index and acceptance are the next step, and the commands are under "Preparing `dataset_snap3`". |
 | **Branch** | **`machine_learning` carries everything, and is the branch to work on.** The ζ/snapshot arc merged into it 2026-08-02 (`zeta_field` / `r_sp_input` retired); **`dzeta_input` merged into it 2026-08-04 and is also retired** — 14 commits, the whole §2b arc from go/no-go to refutation, plus `poisson.py`, the ζ plumbing, the fold-pool fix and the HANDOFF/HISTORY split. `main` is the fallback. **Do not branch for the next experiment unless it is genuinely speculative**: the last two topic branches each carried one idea to a negative result, and both were merged anyway because most of their content was infrastructure, not the idea. Note the remote lags — `origin/machine_learning` needs a push after this merge. |
 | **§2b, the ζ retarget** | **CLOSED — it did not work.** Built in full and trained: job 14630530, `snap8`, `--snapshots none`, `--target dzeta`, width 128, 15 folds, plateau robust **2.716 ± 1.881** against 0.6240. Four times worse with an interval an order of magnitude wider, so this is a refutation, not an unresolved comparison. Step 0 had already measured the premise false — `ac(dzet)` 0.9972 vs `ac(c)` 0.9995 — and named it as the first thing to suspect. Full account in HISTORY. **Do not re-open.** `--target c` remains bit-identical to pre-retarget, so nothing else moved. |
-| **What is still open** | The snapshot question (3 folds from an answer, see below), and whether the method transfers to a different geometry. Both are about the *data*, not the target — which is where the last three input-side experiments have pointed. |
+| **Snapshots** | **YES, and it is the first thing since width 128 that has worked.** Paired on 15 folds, `snap3` + `--snapshots train` against `14567818`: **−0.0681, 95 % CI [−0.1310, −0.0052], 13/15 folds better** — clear of zero and ~3.5× the paired noise floor. Two caveats travel with it: the *damped* metric does **not** separate (−0.0443, CI [−0.1045, +0.0158]), and `--snapshots train` also switches on the two convergence planes, so this measures the snapshot **training scheme**, not extra data alone. See below. |
+| **What is still open** | Whether the method transfers to a geometry it was not trained on. That is now the only large open question, and it is about the *data*, not the target — which is where every recent result has pointed. |
 
 > ### Two dead snapshot sweeps, and the one live rule that came out of them
 >
@@ -297,9 +298,14 @@ Ordered by what the measurements support. Anything with an expected effect under
 > operator. `--target dzeta` swapped one globally-correlated target for another, which is
 > why it changed nothing for the better.
 >
-> **So the open questions left are about the DATA, not the target:** does more of it help
-> (snapshots — 3 folds from an answer), and does the method transfer to a geometry it was
-> not trained on. Those are the two things worth the remaining GPU.
+> **So the open questions left are about the DATA, not the target** — and the first of
+> them has now come back POSITIVE. Snapshots help: −0.0681, CI [−0.1310, −0.0052], 13/15
+> folds, the first thing since width 128 to separate. That is the pattern confirming
+> itself from the other side: changing what the network is *given to learn from* worked
+> where changing what it is *given as input* did not, three times.
+>
+> The remaining question is whether the method transfers to a geometry it was not trained
+> on. That is what the GPU should be spent on.
 >
 > The ordered list below predates all of this. Items 1, 2, 2a, 2b and 3 are done and have
 > moved to HISTORY; 4, 5 and 6 are still live and are re-prioritised in the light of the
@@ -307,10 +313,46 @@ Ordered by what the measurements support. Anything with an expected effect under
 > rather than the least, because it is the only one that asks a question the last three
 > results have not already answered.
 
-## Do snapshots help — the question `dataset_snap3` exists to answer
+## Do snapshots help — ANSWERED 2026-08-04, and the answer is yes
+
+**Jobs 14621620 + 14634553 (`dataset_snap3`, `--snapshots train`, width 128, 15 folds),
+paired against `14567818` on the identical partition:**
+
+```bash
+cd machine_learning/diagnostics
+../../.venv/bin/python paired_cv.py --baseline 14567818 --candidate 14621620,14634553
+```
+
+```
+partitions match on 15/15 folds with a logged Re
+robust  -0.0681 +- 0.1136   95% CI [-0.1310, -0.0052]   13/15 better   candidate BETTER
+damped  -0.0443 +- 0.1086   95% CI [-0.1045, +0.0158]   11/15 better   NOT SEPARATED
+```
+
+**This is the first change since 64 → 128 width to separate**, and it is ~3.5× the paired
+noise floor of 0.019. The sweep took two jobs because 15 folds do not fit a 12 h wall —
+`14634553` resumed at `FOLD_START=12`, and both readouts now take a comma-separated job
+list rather than requiring the directories be merged by hand.
+
+**Three things must be quoted with it.**
+
+1. **The damped metric does not separate.** γ is fitted per fold on train, and once it is,
+   most of the gain is inside the interval. Undamped separates, damped does not; report
+   both or the result is overstated.
+2. **`--snapshots train` also switches on the convergence feature** — `paired_cv` prints
+   `in_ch=8` for the baseline against `in_ch=10` for the candidate. `log10(snap_error)`
+   and the converged flag come in as two extra conditioning planes. That coupling is
+   deliberate (`main()` disables the feature without snapshots, where both planes would be
+   constants), but it means this measures the snapshot **training scheme**, not extra data
+   in isolation. Attributing the gain to data volume specifically needs a third arm,
+   `--snapshots train --no-convergence-feature`, at the cost of one more 15-fold run.
+3. **Three rungs, not eight.** This is `snap3`. Whether the fuller `snap8` ladder does
+   better is untested — job 14610381 tried and finished 2 of 15 folds.
+
+### What the earlier `snap8` attempt said, and why it was not enough
 
 **Job 14610381 (`dataset_snap8`, `--snapshots train`, width 128, 15 folds) finished 2 of
-15 folds. Both beat the baseline, and that is all that can be said.**
+15 folds. Both beat the baseline, and that was all that could be said.**
 
 Per-fold `improvement_robust`, paired against **14567818** (same width, same folds, no
 snapshots, no `--r-sp`):
@@ -340,50 +382,23 @@ happened to reach first, not a random sample.
 **So: promising, unmeasured.** This is exactly the "cannot be resolved by running it unless
 the comparison is paired *and complete*" trap the noise-floor row warns about.
 
-**That is what `dataset_snap3` is for.** Three rungs instead of eight is ~44 % of the
-training volume (at `--min-side 64`: 85 converged + 255 snapshot rows = 340, against 765),
-which should bring 15 folds inside two 12 h submissions rather than four. The point is not
-a better score — it is **all 15 folds of a paired comparison**, which is the only thing
-that can turn −0.14 on two folds into a result. If snapshots do help, the `snap8` ladder
-can be revisited afterwards with a known-good answer to build on.
+**That is what `dataset_snap3` was for**, and it worked. Three rungs instead of eight is
+~44 % of the training volume (at `--min-side 64`: 85 converged + 255 snapshot rows = 340,
+against 765), which brought 15 folds inside two 12 h submissions rather than four. The
+result is at the top of this section.
 
-### And `snap3` has largely delivered it — job 14621620, 12 of 15 folds
+Worth keeping for how close it came to being unresolvable: at **12** folds the same
+comparison read −0.0645, CI [−0.1355, **+0.0064**], 10/12 — the interval *just* included
+zero while a sign test on 10/12 gave p ≈ 0.019 one-sided. The last three folds went
+−0.1505, −0.0458, −0.0508 and tipped it. A 12-fold stopping point would have produced a
+"promising, not separated" write-up from data that in fact separates.
 
-Same width, depth, padding, `min_side` and fold count as `14567818`/`14562431`; the only
-differences are the sweep and `--snapshots train`. So this is the clean single-variable
-paired comparison, and with 12 folds it is six times the evidence of the `snap8` attempt:
-
-| baseline | mean Δ | 95 % CI | folds better |
-|---|---|---|---|
-| 14567818 | **−0.0645** | [−0.1355, **+0.0064**] | **10 / 12** |
-| 14562431 | −0.0655 | [−0.1340, +0.0030] | 10 / 12 |
-
-**The two tests disagree, and both readings should be quoted.** The mean is ~3.4× the
-paired noise floor of 0.019, but its CI *just* includes zero. A sign test on 10/12 gives
-p ≈ 0.019 one-sided, 0.039 two-sided — separated. The difference is entirely folds 7
-(+0.075) and 8 (+0.200), which inflate the variance; note fold 8's best epoch is 35
-against the baseline's 51, so it may be under-trained rather than genuinely worse.
-
-**Three folds — 12, 13, 14 — would settle it**, and they are ~a fifth of a run:
-
-```bash
-sbatch --export=ALL,DATASET=dataset_snap3,CV_FOLDS=15,FOLD_START=12,WIDTH=128,SNAPSHOTS=train archer2/correction_cv_gpu.slurm
-```
-
-Every other setting matches 14621620 by default (`MIN_SIDE=64`, `DEPTH=6`,
-`PADDING=zeros`, `EPOCHS=60`, `LOSS=mse`, `LAPLACIAN=0`, `R_SP=0`) — checked against the
-checkpoint's stored args, not assumed.
-
-> **Two traps when resuming.** The output path is keyed on `SLURM_JOB_ID`, so the new
-> folds land under a *different* job id while `cv_readout.py --job` globs one id and reads
-> one log — it will see 3 folds, not 15. Either copy them into `runs/14621620_cv15f12..14`
-> (losing the per-fold log block, so γ and `NTRAIN` go missing for those three) or teach
-> `--job` to accept a comma-separated list, which is ~10 lines and now the normal case.
->
-> Separately, **`correction_cv_gpu.slurm:123` is malformed**: `[ "${TARGET}" != "c"]` has
-> no space before `]`, so the test errors and evaluates false. Harmless at `TARGET=c`, but
-> at `TARGET=dzeta` it silently drops `--target` while the banner prints `target=dzeta` —
-> the exact class of failure that has cost this project three allocations.
+> **Resuming a sweep: the output path is keyed on `SLURM_JOB_ID`**, so folds finished by
+> a second job land under a different prefix, with their per-fold log blocks — held-out
+> Re, `train robust`, γ, the epoch curve — in *that* job's log. `cv_readout.py --job` and
+> `paired_cv.py --baseline/--candidate` therefore take a **comma-separated list** and
+> union both. Do not copy directories under one prefix: the log blocks do not come with
+> them, so γ and the held-out Re silently go missing for the copied folds.
 
 > **The comparison must be paired against a no-snapshot run on the same folds.**
 > 14567818 is the natural baseline: same width, same 15 folds, `--snapshots none`. Do not
@@ -407,7 +422,7 @@ all in the status table above; the evidence is in HISTORY under "Completed work 
 solve verified against scipy to 4e-16 and against a real 512² pair to 3.4e-4, with
 `diagnostics/tests/test_poisson.py` behind it. Correct, tested, currently unused.
 
-### 4. Once the snapshot data is trained on — three experiments on `dataset_snap8`
+### 4. Three experiments on the snapshot data — two done, one owed
 
 All at width 128, all cross-validated, all paired against the leave-one-out result on the
 same folds.
@@ -420,9 +435,14 @@ same folds.
   `diagnostics/tests/test_r_sp.py` all stay; `--r-sp` defaults off, so nothing needs
   reverting, and the submit sequence under "Running things" is the template for the next
   CV sweep.
-- **Snapshot augmentation.** `--snapshots train`, which validates on converged pairs only.
-  Compare paired against the same folds unaugmented; it has to beat them on the
-  *unaugmented* test set to count.
+- ~~**Snapshot augmentation.**~~ **DONE 2026-08-04 — the answer is yes**, and it is the
+  first thing since width 128 to separate. Run on `snap3` rather than `snap8`: jobs
+  14621620 + 14634553, paired **−0.0681, CI [−0.1310, −0.0052], 13/15 better**. It did
+  beat the unaugmented folds on the *unaugmented* test set, which was the condition set
+  here. Full result and its three caveats — damped does not separate, the convergence
+  planes come with it, and this is 3 rungs not 8 — under "Do snapshots help". **The one
+  follow-up worth a slot** is `--snapshots train --no-convergence-feature`, which would
+  separate the data-volume effect from the two extra conditioning planes.
 - **The physics loss, re-tested properly.** The earlier rejection (job 14519841) does not
   hold, for two reasons: `physics_residual()` masked to Re = −1 while `pick_held_out_re()`
   draws validation from the *interior*, so Re = −1 was always in training and validation
