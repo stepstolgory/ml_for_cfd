@@ -146,10 +146,11 @@ ever removing it by hand.
 
 ---
 
-## Where things stand — 2026-08-02
+## Where things stand — 2026-08-04
 
-**Train on `dataset_spdpconv`. Use width 128. Level 1 is met, at 0.62. Adding physics as
-an input plane is a closed line — both attempts failed.**
+**Train on `dataset_snap3` with `--snapshots train`. Use width 128. Level 1 is met, at
+0.62, and snapshots improve on it. Adding physics as an input plane is a closed line, and
+so is retargeting the network — all four attempts failed. What is left is generalisation.**
 
 | | |
 |---|---|
@@ -272,7 +273,9 @@ dataset on ARCHER2".
 
 | Artefact | What it holds |
 |---|---|
+| **`docs/NEXT_STEPS_TUTORIAL.md`** | **What to do next, in order, with the commands and the per-step verification. Start here.** This file holds the reasoning behind those steps; that one holds the steps. |
 | `docs/HISTORY.md` | The reasoning behind everything settled, superseded or retracted. Go there for *why*, not *what*. Nothing in it is current. |
+| `diagnostics/paired_cv.py --baseline A --candidate B` | The paired fold-by-fold comparison and its CI. Both arguments take a **comma-separated list**, for sweeps finished across several jobs. Nothing below the ~0.4 unpaired floor resolves without this. |
 | `docs/model_fixes_explained.md` | Why each change was made, with the transferable rule. §0 lists which conclusions were wrong. |
 | `docs/ml_run_log.xlsx` | Every run, every metric, five sheets. Regenerate with `python machine_learning/collect_runs.py`. |
 | `machine_learning/diagnostics/README.md` | Every one-off analysis that produced a quoted number, with its dataset and whether it still stands. |
@@ -306,12 +309,25 @@ Ordered by what the measurements support. Anything with an expected effect under
 >
 > The remaining question is whether the method transfers to a geometry it was not trained
 > on. That is what the GPU should be spent on.
+
+> ## → The ordered, step-by-step version is `docs/NEXT_STEPS_TUTORIAL.md`
 >
-> The ordered list below predates all of this. Items 1, 2, 2a, 2b and 3 are done and have
-> moved to HISTORY; 4, 5 and 6 are still live and are re-prioritised in the light of the
-> above — in particular §6, Level 3 transfer, is now the *most* interesting remaining item
-> rather than the least, because it is the only one that asks a question the last three
-> results have not already answered.
+> **That file is the single source of truth for what to do next and in what order.** It
+> carries the commands, the file-and-function edits, the verification for each step, and a
+> troubleshooting table. Start there.
+>
+> What remains **here** is the *reference* material the tutorial points back to: why each
+> item matters, the measurements that justify it, and the technical constraints (§5's
+> extrapolation reasoning, §6's transfer framing, the acceptance and submission
+> procedures under "Running things"). Sections 4, 5 and 6 below are kept for that reason
+> and are no longer an ordering — the tutorial sequences them.
+>
+> If the two ever disagree, the tutorial is what is being executed and this file is what
+> needs updating.
+
+Items 1, 2, 2a, 2b and 3 are done and have moved to HISTORY. Of what is left, §6 (Level 3
+transfer) is now the **most** interesting rather than the least, because it is the only one
+that asks a question the last three results have not already answered.
 
 ## Do snapshots help — ANSWERED 2026-08-04, and the answer is yes
 
@@ -424,6 +440,9 @@ solve verified against scipy to 4e-16 and against a real 512² pair to 3.4e-4, w
 
 ### 4. Three experiments on the snapshot data — two done, one owed
 
+*Reference. Scheduling is in the tutorial: the `--no-convergence-feature` arm is its first
+follow-up item; the physics loss is not scheduled at all.*
+
 All at width 128, all cross-validated, all paired against the leave-one-out result on the
 same folds.
 
@@ -452,7 +471,10 @@ same folds.
   `--physics-weight` to around 1/270 of the current value and tune from the logged epoch-1
   losses, and validate on a split that contains the affected cases.**
 
-### 5. Level 2 — extrapolation, in this order
+### 5. Level 2 — extrapolation
+
+*Reference for the constraints. The tutorial lists this as its third follow-up item and
+does not schedule it in scope; the numbers below are what it points back to.*
 
 1. **Re = 3.7 held out** — ready now, no new data:
    `sbatch --export=ALL,HELD_RE=3.7,WIDTH=128 archer2/correction_gpu.slurm`. Caveat: 5
@@ -479,25 +501,47 @@ same folds.
 `cfd_resnet.py` lists 32–1024 only and falls back to `min(...)` = 2. Add an entry and check
 peak memory — forward-only under `no_grad` should be cheap, but it has never been run.
 
-### 6. Level 3 — transfer
+### 6. Level 3 — transfer — THE PRIORITY, and the tutorial builds it
 
-Same method and architecture, retrained, on a different geometry. The solver already takes
-`-wrbase -wbbase -hbase -bbase`, so moving or removing a hole needs no code change — only a
-sweep and time to train. **Start only if the snapshot sweep lands by mid-August.** If the
-correction turns out to be a Poisson solve, transfer is explained trivially and Level 3
-stops being an interesting ML result; the time is better spent on the write-up.
+*Scheduled: tutorial Steps 8–10 (geometry knobs → no-hole sweep → zero-shot evaluation).*
+
+Same method and architecture on a different geometry. The solver flags are **verified to
+exist** — `-wrbase -wbbase -hbase -bbase -mbase -nbase`, `F-MPI/cfd_mpi.f90:241-274`,
+defaults 5 / 5 / 15 / 10 / 32 / 32 — and the solver writes the resulting geometry into
+`inputs.dat` itself (`F-MPI/cfdio_mpi.f90:152`), so the key, `geometry_from_key` and
+`psi_halo` all follow automatically. What is missing is only that
+`scripts/submit_archer2.slurm` never passes them; that is tutorial Step 8.
+
+**Two corrections to the framing above, both from results since it was written.**
+
+The old note said to start this only if the snapshot sweep landed, and that if the
+correction turned out to be a Poisson solve then transfer is explained trivially and the
+time is better spent on the write-up. The snapshot sweep *has* landed, and the correction
+*is* numerically a Poisson solve (`solve_full` = 4e-4, `dzet_content.py`) — so on the old
+rule this would now be deprioritised. **It should not be**, for two reasons:
+
+- Every *other* avenue is closed. Three input-side experiments failed, capacity plateaued
+  at width 128, and the ζ retarget was refuted. Transfer is the only open question left
+  that is not a variation on something already answered.
+- The old rule assumed Level 3 means **retrained** on the new geometry. A **zero-shot**
+  evaluation — train on the current geometry, score on the hole-removed sweep, no
+  retraining — is a different and stronger claim, needs no GPU, and is the cheapest
+  remaining experiment in the project.
 
 ### Also owed, none of them urgent
 
 - **Padding, `replicate` vs `zeros`** — the cleanest single-variable test available, ~2 h.
   Run it paired or it cannot resolve.
 - **Denser Re spacing** — the gap hypothesis (`corr(widest gap, robust) = +0.87`) has made
-  one correct out-of-sample prediction and this is its next. Note the snapshot dump attacks
-  the same problem (too little data) from a different direction and comes free with the
-  sweep above, so do that first and see whether this is still needed.
-- **`DEPTH=8` with padding fixed** — owed since 14523085 moved two variables at once, but
-  the measured depth effect was 0.019, far inside the noise floor, so it **cannot** resolve
-  by running it. Listed only so it stops being re-proposed.
+  one correct out-of-sample prediction and this is its next. Note that snapshots attacked
+  the same problem (too little data) from a different direction and **worked**, so check
+  whether this is still needed before spending a sweep on it.
+- ~~**`DEPTH=8` with padding fixed**~~ — **IN FLIGHT 2026-08-04**, tutorial Step 1, as a
+  clean single-variable A/B against `14621620 + 14634553` on `snap3`. It was listed here
+  "only so it stops being re-proposed", because the measured depth effect was 0.019, far
+  inside the noise floor. **That expectation stands: a null is the predicted outcome.** It
+  is being run now only because the GPU was otherwise idle while the no-hole sweep is
+  built, not because the evidence changed.
 - **An ablation with the small grids included** (`--min-side 0`), to quantify the noise
   floor for the write-up. A genuine finding, not just a bug fix.
 - **Reconcile `F-SER` with `F-MPI`** — only the MPI solver has `-windowsize` and `-nsnap`.
@@ -508,10 +552,18 @@ stops being an interesting ML result; the time is better spent on the write-up.
 ### The freeze
 
 End date 28 August, minus report and presentation time. **Freeze new experiments around
-14 August.** After that: regenerate `docs/ml_run_log.xlsx`, re-read the decompositions at
-the final configuration, and write up. A result landing the week before the deadline cannot
-be checked properly, and this project's history is largely a history of results that needed
-checking.
+14 August** — that is **10 days from 2026-08-04**. After that: regenerate
+`docs/ml_run_log.xlsx`, re-read the decompositions at the final configuration, and write
+up. A result landing the week before the deadline cannot be checked properly, and this
+project's history is largely a history of results that needed checking.
+
+**What that budget buys, given `MaxJobsPerUser = 1` serialises every GPU job.** Roughly two
+15-fold sweeps and the zero-shot transfer evaluation, which needs no GPU at all. The
+tutorial is ordered on that assumption: depth 8 now because the GPU would otherwise idle,
+the transfer evaluation as the priority because it is free, and everything else explicitly
+below the line. **Arriving at the freeze with several sweeps generated and no completed
+measurement is the failure mode to avoid** — one finished generalisation number is worth
+more than three half-run experiments.
 
 ---
 
@@ -768,9 +820,11 @@ ls /work/e609/e609/smikoyan/data/datasets/dataset_spdpconv/dataset_index.csv
 `/work/e609/e609/smikoyan`. If that path is missing, the job dies at `[data]` with a
 `FileNotFoundError`.
 
-### Submitting the `--r-sp` CV run
+### Submitting a CV run — the full sequence
 
-The full sequence, 2026-08-01. **Run the rsyncs yourself** — ARCHER2 needs
+Written for the `--r-sp` run on 2026-08-01 and kept as **the template for every CV
+submission since**; only the `--export` list changes. `--r-sp` itself is closed, so read
+the sync-and-verify steps, not the flag. **Run the rsyncs yourself** — ARCHER2 needs
 keyboard-interactive auth and cannot be automated.
 
 ```bash
@@ -1135,8 +1189,10 @@ command above is written for Machine B.
 ## Reading order for a new session
 
 1. **"Where things stand" at the top of this file.** Train on `dataset_spdpconv`, use
-   width 128, Level 1 is met at plateau 0.6240. Then **"What to do next"** — the ordered
-   queue, with the commands.
+   width 128, Level 1 is met at plateau 0.6240, snapshots help. Then **"What to do next"**
+   for the reasoning, and **`docs/NEXT_STEPS_TUTORIAL.md`** for the work itself — that file
+   is the ordered queue with the commands and the per-step checks. If you are here to *do*
+   something rather than to understand it, go straight there after the status table.
 2. `docs/model_fixes_explained.md` — why each change was made, with the transferable rule
    behind it. **§0 first**: it lists which of this project's conclusions were wrong. Then
    §3.13–3.15, the three lessons that cost the most time (noise floor, cross-validating the
