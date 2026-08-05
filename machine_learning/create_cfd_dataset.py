@@ -81,7 +81,7 @@ class CFDCorrectionDataset(Dataset):
             fields += (("r_sp", p.load_r_sp()),)
         if self.want_zeta:
             zs, zd = p.load_zet()
-            fields += (("zeta_sp", zs), ("zeta_dp", zd), ("r_sp", p.load_r_sp()))
+            fields += (("zeta_sp", zs), ("zeta_dp", zd))
         for name, arr in fields:
             sample = {"image": arr, "run_params": run_params}
             if self.transform is not None:

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import sys
@@ -76,6 +77,99 @@ def load_index(index_csv: str | None = None) -> list[dict[str, object]]:
         rows.append(row)
 
     return rows
+
+
+@contextlib.contextmanager
+def _dataset_dir(path: str):
+    """Point config.DATASET_DIR at `path` for the duration of the block.
+
+    Needed because _reroot() rebuilds every stored psi path under
+    config.DATASET_DIR, and it does so EAGERLY, at Pair construction inside
+    pairs_from_index. Reading a second sweep's index without this reads that
+    sweep's index rows but re-roots them onto the TRAINING sweep's files -- and
+    since every sweep shares the re_<re>/<single|double>/psi_<n>.dat layout, a
+    same-named file usually exists, so it silently loads the wrong fields instead
+    of raising. A transfer test that quietly scores the training data is the worst
+    possible failure here, because it looks like success.
+    """
+    saved = config.DATASET_DIR
+    config.DATASET_DIR = path
+    try:
+        yield
+    finally:
+        config.DATASET_DIR = saved
+
+
+def load_test_pairs(name: str) -> list[Pair]:
+    """Pairs from a sweep OTHER than the training one, without moving config.
+
+    config.DATASET_NAME/INDEX_CSV are left alone -- only the path re-rooting is
+    redirected, and only while the Pair records are built.
+    """
+    root = os.path.join(config.DATA_DIR, "datasets", name)
+    index = os.path.join(root, "dataset_index.csv")
+    if not os.path.exists(index):
+        raise SystemExit(
+            f"[test] no dataset_index.csv for {name!r} at {index}. Run "
+            f"`python scripts/dataset.py index <sweep>/inputs.dat` first."
+        )
+    with _dataset_dir(root):
+        return pairs_from_index(df=load_index(index))
+
+
+def select_pairs(
+    pairs: list[Pair],
+    min_side: int | None = None,
+    max_side: int | None = None,
+    re_values: list[float] | None = None,
+    scales: list[int] | None = None,
+    grids: list[int] | None = None,
+) -> list[Pair]:
+    """Filter a pair list by grid range and explicit condition lists.
+
+    Shared by cfd_resnet.main() and analyse_checkpoint.py so the two cannot drift
+    into selecting different test sets from the same flags.
+
+    Every requested value is checked against what THIS list actually holds, and a
+    miss aborts. Validating against the training sweep instead would be backwards:
+    a transfer sweep is chosen precisely because it carries conditions the training
+    set does not.
+    """
+    out = list(pairs)
+    if min_side is not None:
+        out = [p for p in out if p.grid_nx >= min_side]
+    if max_side is not None:
+        out = [p for p in out if p.grid_nx <= max_side]
+
+    def _pick(sel, key, label, close=False):
+        nonlocal out
+        if not sel:
+            return
+        have = sorted({key(p) for p in out})
+        missing = [
+            v
+            for v in sel
+            if not any((abs(v - h) < 1e-9) if close else (v == h) for h in have)
+        ]
+        if missing:
+            raise SystemExit(
+                f"[test] --test-{label} {missing} not present in the test sweep "
+                f"after the grid filters. Available: {have}"
+            )
+        out = [
+            p
+            for p in out
+            if any(
+                (abs(key(p) - v) < 1e-9) if close else (key(p) == v) for v in sel
+            )
+        ]
+
+    # any(), not a bare generator: `if (x for x in xs)` is a generator OBJECT, which
+    # is always truthy, so the filter silently keeps everything.
+    _pick(re_values and [float(v) for v in re_values], lambda p: float(p.re), "re-values", close=True)
+    _pick(scales and [int(v) for v in scales], lambda p: int(p.scale), "scales")
+    _pick(grids and [int(v) for v in grids], lambda p: int(p.grid_nx), "grids")
+    return out
 
 
 def _reroot(psi_path: str) -> str:

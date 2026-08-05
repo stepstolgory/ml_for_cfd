@@ -40,6 +40,7 @@ impossible to actually apply.
 
 import argparse
 import json
+import math
 import os
 import random
 import time
@@ -62,7 +63,7 @@ from create_cfd_dataset import (
     pick_held_out_re,
     split_pairs,
 )
-from data import pairs_from_index
+from data import load_test_pairs, pairs_from_index, select_pairs
 from ml_plotter import plot_loss_curves
 from poisson import poisson_dirichlet
 
@@ -195,15 +196,33 @@ def _laplacian(t):
 # the regimes -- this only has to be small and constant.
 CONVERGED_ERROR_FLOOR = 1e-8
 
+# Solver box base (`-mbase/-nbase`, F-MPI/cfd_mpi.f90:119-120). Every sweep to date
+# uses it, so grid = LEGACY_MBASE * scale and derive_params' grid_nx fallback is exact.
+# A transfer sweep that moves it must pass grid_nx explicitly -- which the training and
+# evaluation paths always do; this constant exists only for the back-compat fallback.
+LEGACY_MBASE = 32
 
-def derive_params(re, scale, snap_error=None, snapshot=None):
+
+def derive_params(re, scale, snap_error=None, snapshot=None, grid_nx=None):
     """Physical conditioning features from the raw (re, scale) columns.
 
     Three fixes over feeding (re, scale) directly:
       * effective Re. The solver rescales it -- `re = re_in / scalefactor`
         (cfd_ser.f90:264) -- so (re=2, scale=1) and (re=2, scale=32) are 32x apart
         physically but were handed the model as the same number.
-      * log2(scale). Values {1..32} standardised linearly are badly skewed.
+      * log2 of the GRID SIDE. Values {1..32} standardised linearly are badly
+        skewed, hence the log; the grid rather than the scale because the amplitude
+        follows N, not the scale factor that produced it. On every sweep to date
+        grid = 32*scale exactly, so log2(grid) = log2(scale) + 5 -- an affine shift,
+        which standardisation removes. The two are therefore NUMERICALLY IDENTICAL
+        on all existing data and every past result reproduces unchanged.
+
+        They decouple the moment the box size moves. On an MBASE=24 sweep, scale 16
+        means N = 384, while a model conditioned on log2(scale) learned "scale 16 =>
+        N = 512". Without this, a failure on a box-size transfer test cannot be told
+        apart from poor generalisation. `grid_nx` is therefore REQUIRED for any sweep
+        whose base is not 32; omitting it falls back to the legacy formula and is
+        correct only at LEGACY_MBASE.
       * irrotational flag. re = -1 is a *sentinel* selecting Laplace flow, not a
         Reynolds number, and standardising it as one is meaningless.
 
@@ -230,8 +249,16 @@ def derive_params(re, scale, snap_error=None, snapshot=None):
     )
     lib = torch if torch.is_tensor(re) else np
     eff_re = lib.where(re < 0, lib.zeros_like(re), re / scale)
-    log2_scale = lib.log2(scale)
-    feats = [eff_re, log2_scale, is_irrot]
+    # The fallback reproduces the pre-2026-08-04 feature exactly, for checkpoints
+    # trained before grid_nx was threaded through and for the two diagnostics that
+    # still call this with (re, scale) alone. It is only correct at LEGACY_MBASE --
+    # see the docstring. Every training/eval path passes grid_nx.
+    log2_grid = (
+        lib.log2(grid_nx)
+        if grid_nx is not None
+        else lib.log2(scale) + math.log2(LEGACY_MBASE)
+    )
+    feats = [eff_re, log2_grid, is_irrot]
 
     if snap_error is not None:
         if snapshot is None:
@@ -259,11 +286,16 @@ def derive_params(re, scale, snap_error=None, snapshot=None):
 
 def batch_params(batch, device, dtype, use_convergence: bool = False):
     rp = batch["run_params"].to(device=device, dtype=torch.float64)
+    # grid_nx goes to BOTH branches. Passing it only on the convergence path would
+    # give --no-convergence-feature a different conditioning feature from the default
+    # on any sweep whose base is not 32 -- and that flag exists to be compared against
+    # the default, so the two arms must condition identically.
+    grid = batch["grid_nx"].to(device=device, dtype=torch.float64)
     if not use_convergence:
-        return derive_params(rp[:, 0], rp[:, 1]).to(dtype)
+        return derive_params(rp[:, 0], rp[:, 1], grid_nx=grid).to(dtype)
     err = batch["snap_error"].to(device=device, dtype=torch.float64)
     snap = batch["snapshot"].to(device=device, dtype=torch.float64)
-    return derive_params(rp[:, 0], rp[:, 1], err, snap).to(dtype)
+    return derive_params(rp[:, 0], rp[:, 1], err, snap, grid).to(dtype)
 
 
 def make_input(batch, device, dtype, cfg, rp_stats):
@@ -739,6 +771,11 @@ def calibrate_shrink(
 def parse_args():
     p = argparse.ArgumentParser(description="CFD SP->DP correction ResNet")
     p.add_argument("--dataset", default=None, help="Sweep under data/datasets/.")
+    p.add_argument(
+        "--test-dataset",
+        default=None,
+        help="Sweep under data/datasets/ on which the model hasn't trained. Used purely for testing.",
+    )
     p.add_argument("--size-mode", choices=["fcn", "expand"], default="fcn")
     p.add_argument("--precision", choices=["f32norm", "f64"], default="f32norm")
     p.add_argument(
@@ -801,6 +838,27 @@ def parse_args():
         "an ENDPOINT (e.g. --held-out-re-values 3.7), which the other two deliberately "
         "exclude -- so it is how extrapolation past the sampled range gets measured "
         "rather than interpolation within it.",
+    )
+    p.add_argument(
+        "--test-re-values",
+        type=float,
+        nargs="+",
+        default=None,
+        help="Restrict the test set to these Re.",
+    )
+    p.add_argument(
+        "--test-scales",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Restict the test set to these scales.",
+    )
+    p.add_argument(
+        "--test-grids",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Restrict the test set to these grid sizes.",
     )
     p.add_argument(
         "--cv-folds",
@@ -940,6 +998,31 @@ def main():
         )
     if not pairs:
         raise SystemExit("[data] no runs left after filtering")
+
+    # Resolved HERE, before the model is built or an epoch runs, so a typo'd sweep
+    # name or an absent --test-re-value costs seconds rather than a whole training
+    # job. Same reasoning as the missing-vorticity guard below. The evaluation itself
+    # happens at the very end, on best.pt and the calibrated gamma.
+    test_pairs = None
+    if args.test_dataset:
+        test_pairs = select_pairs(
+            [p for p in load_test_pairs(args.test_dataset) if p.both_converged],
+            min_side=args.min_side,
+            max_side=args.max_side,
+            re_values=args.test_re_values,
+            scales=args.test_scales,
+            grids=args.test_grids,
+        )
+        if not test_pairs:
+            raise SystemExit(
+                f"[test] no pairs left in {args.test_dataset} after filtering"
+            )
+        print(
+            f"[test] {len(test_pairs)} pair(s) from {args.test_dataset} "
+            f"held for testing: "
+            f"Re={sorted({float(p.re) for p in test_pairs})} "
+            f"grids={sorted({p.grid_nx for p in test_pairs})}"
+        )
 
     if args.target == "dzeta" and args.loss in ("physics", "both"):
         # physics_residual() reconstructs the correction straight from the two heads,
@@ -1092,17 +1175,25 @@ def main():
     dtype = torch.float64 if args.precision == "f64" else torch.float32
 
     # Conditioning and amplitude statistics come from TRAIN pairs only.
+    #
+    # grid_nx is passed here for the same reason amp_stats is computed with the same
+    # formula make_target uses: these statistics standardise the feature batch_params
+    # builds, so the two must be the SAME quantity. Omitting it leaves rp_train on the
+    # legacy log2(scale)+5 while the batch carries log2(grid_nx) -- identical at
+    # LEGACY_MBASE, and silently offset on any sweep that moves the box.
     re = np.array([p.re for p in train_pairs], dtype=np.float64)
     scale = np.array([p.scale for p in train_pairs], dtype=np.float64)
+    grid_nx = np.array([p.grid_nx for p in train_pairs], dtype=np.float64)
     if args.use_convergence:
         rp_train = derive_params(
             re,
             scale,
             np.array([p.snap_error for p in train_pairs], dtype=np.float64),
             np.array([p.snapshot for p in train_pairs], dtype=np.float64),
+            grid_nx,
         )
     else:
-        rp_train = derive_params(re, scale)
+        rp_train = derive_params(re, scale, grid_nx=grid_nx)
     rp_stats = (
         torch.tensor(rp_train.mean(0), device=device, dtype=dtype),
         torch.tensor(rp_train.std(0) + 1e-8, device=device, dtype=dtype),
@@ -1340,6 +1431,61 @@ def main():
         json.dump(
             {"gamma": gamma, "val_gamma1": undamped, "val_damped": damped}, f, indent=2
         )
+
+    # --- held-out sweep ---------------------------------------------------------
+    # Last, deliberately: best.pt is loaded above and gamma is calibrated, so the test
+    # is scored with the SAME weights and damping as the reported validation number.
+    # Run before either and it silently uses the final epoch's weights at gamma = 1.
+    if test_pairs:
+        # rp_stats and amp_stats are the TRAINING statistics, and must be. The model
+        # was fitted against them; recomputing on the test sweep would both leak and
+        # hand the model differently-scaled inputs than it ever saw -- which would
+        # flatter a distribution shift into looking like generalisation.
+        test_loader = build_loader(test_pairs, args, shuffle=False)
+        test = evaluate(model, test_loader, device, dtype, args, rp_stats, amp_stats)
+
+        # How far out of distribution the sweep actually is, in the one quantity the
+        # amplitude head is standardised on. A large gap explains a large dAmp.
+        amps_test = [
+            np.log10(np.sqrt((r**2).mean()) / np.sqrt((s**2).mean()))
+            for s, _d, r in (p.load() for p in test_pairs)
+        ]
+        print(
+            f"\n[test] {args.test_dataset}: {len(test_pairs)} pair(s), "
+            f"gamma={gamma:.2f}, weights=best.pt"
+        )
+        print(
+            f"[test] loss={test['loss']:.6e} relL2={test['relL2']:.4f} "
+            f"improvement={test['improvement']:.4f} "
+            f"robust={test['improvement_robust']:.4f} dAmp={test['amp_log10']:.3f}"
+        )
+        print(
+            "[test] per-grid "
+            + "  ".join(
+                f"{g}:rel={m['rel']:.3f} imp={m['imp']:.2f}/{m['imp_med']:.2f} "
+                f"dAmp={m['amp']:.2f}"
+                for g, m in test["per_grid"].items()
+            )
+        )
+        print(
+            f"[test] log10(rms_res/rms_sp): test mean={np.mean(amps_test):.3f} "
+            f"std={np.std(amps_test):.3f}  against train "
+            f"mean={float(amp_stats[0]):.3f} std={float(amp_stats[1]):.3f} "
+            f"-- the distribution shift the amplitude head has to absorb"
+        )
+        with open(os.path.join(args.out_dir, "test.json"), "w") as f:
+            json.dump(
+                {
+                    "test_dataset": args.test_dataset,
+                    "n_pairs": len(test_pairs),
+                    "gamma": gamma,
+                    "re_values": sorted({float(p.re) for p in test_pairs}),
+                    "grids": sorted({int(p.grid_nx) for p in test_pairs}),
+                    **test,
+                },
+                f,
+                indent=2,
+            )
 
 
 if __name__ == "__main__":

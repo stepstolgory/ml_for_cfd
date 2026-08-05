@@ -44,32 +44,42 @@ DATASETS = {
         trust="Superseded",
         summary="Early sweep with a 5e6 iteration cap.",
         detail="Coarse grids are white rounding noise (residual autocorrelation -0.07), "
-               "so the correction target there is not learnable at all.",
+        "so the correction target there is not learnable at all.",
     ),
     "dataset_converged": dict(
         trust="NOT quotable",
         summary="DP reference never converged at >=512^2.",
         detail="At 1024^2 the DP field sits 3.7x further from truth than the SP->DP gap "
-               "it is supposed to define, so the training target is dominated by the "
-               "reference's own error. The apparent amplitude bimodality in these runs "
-               "was an artefact of where DP happened to stop (corr -0.84 with DP "
-               "iteration count, -0.12 with SP). Relative comparisons between runs on "
-               "this sweep are still meaningful; absolute numbers are not.",
+        "it is supposed to define, so the training target is dominated by the "
+        "reference's own error. The apparent amplitude bimodality in these runs "
+        "was an artefact of where DP happened to stop (corr -0.84 with DP "
+        "iteration count, -0.12 with SP). Relative comparisons between runs on "
+        "this sweep are still meaningful; absolute numbers are not.",
     ),
     "dataset_dpconv": dict(
         trust="Partly repaired",
         summary="DP fixed (point mode, 1e-11); SP still stopping early at 1024^2.",
         detail="5 of 17 SP runs at 1024^2 stopped 3-5x early on a window-mode plateau, "
-               "because the window threshold grows as N^2 and the fixed window width "
-               "fired on the decay curve.",
+        "because the window threshold grows as N^2 and the fixed window width "
+        "fired on the decay curve.",
     ),
     "dataset_spdpconv": dict(
-        trust="Current",
-        summary="Both convergence bugs fixed. Use this one.",
+        trust="Superseded",
+        summary="Both convergence bugs fixed",
         detail="Residual ladder is a clean ~4x per doubling (5/20/95/458/1928/5459 eps "
-               "for 32..1024). Amplitude sigma at 1024^2 is 0.262 against 0.915 before, "
-               "inside the log10(2)=0.30 budget. DPtime/SPtime rises 0.11/0.36/0.78/"
-               "1.71/2.45/2.76 across grids, versus a flat ~1.1 on the broken data.",
+        "for 32..1024). Amplitude sigma at 1024^2 is 0.262 against 0.915 before, "
+        "inside the log10(2)=0.30 budget. DPtime/SPtime rises 0.11/0.36/0.78/"
+        "1.71/2.45/2.76 across grids, versus a flat ~1.1 on the broken data.",
+    ),
+    "dataset_snap8": dict(
+        trust="Current",
+        summary="Contains zeta fields and 8 extra snapshots. Use this one.",
+        detail="Takes a long time to run, prefer the dataset_snap3 dataset for non-final runs.",
+    ),
+    "dataset_snap3": dict(
+        trust="Current",
+        summary="Contains zeta fields and 3 extra snapshots. Use this one.",
+        detail="Much shorter to run, snapshots seem to help.",
     ),
 }
 
@@ -88,21 +98,45 @@ DATASETS = {
 # head -- one arm of a comparison is not a ranking.
 # ---------------------------------------------------------------------------
 DECOMPOSITION = [
-    dict(job="14545701", split="val (20)", dataset="dataset_spdpconv",
-         actual=[0.697, 0.742, 1.037, 0.462, 0.937], actual_robust=0.775,
-         true_amp=[0.594, 0.445, 0.627, 0.395, 0.731], true_amp_robust=0.558,
-         true_shape=[0.247, 0.532, 0.753, 0.305, 0.372], true_shape_robust=0.442,
-         marg_amp=0.217, marg_shape=0.333),
-    dict(job="14545701", split="train (65)", dataset="dataset_spdpconv",
-         actual=[0.513, 0.681, 0.495, 0.528, 0.530], actual_robust=0.549,
-         true_amp=[0.515, 0.471, 0.368, 0.486, 0.458], true_amp_robust=0.460,
-         true_shape=[0.142, 0.406, 0.442, 0.356, 0.405], true_shape_robust=0.350,
-         marg_amp=0.090, marg_shape=0.199),
-    dict(job="14519804", split="val (20)", dataset="dataset_converged",
-         actual=[None] * 5, actual_robust=0.802,
-         true_amp=[None] * 5, true_amp_robust=None,
-         true_shape=[None] * 5, true_shape_robust=None,
-         marg_amp=0.214, marg_shape=0.511),
+    dict(
+        job="14545701",
+        split="val (20)",
+        dataset="dataset_spdpconv",
+        actual=[0.697, 0.742, 1.037, 0.462, 0.937],
+        actual_robust=0.775,
+        true_amp=[0.594, 0.445, 0.627, 0.395, 0.731],
+        true_amp_robust=0.558,
+        true_shape=[0.247, 0.532, 0.753, 0.305, 0.372],
+        true_shape_robust=0.442,
+        marg_amp=0.217,
+        marg_shape=0.333,
+    ),
+    dict(
+        job="14545701",
+        split="train (65)",
+        dataset="dataset_spdpconv",
+        actual=[0.513, 0.681, 0.495, 0.528, 0.530],
+        actual_robust=0.549,
+        true_amp=[0.515, 0.471, 0.368, 0.486, 0.458],
+        true_amp_robust=0.460,
+        true_shape=[0.142, 0.406, 0.442, 0.356, 0.405],
+        true_shape_robust=0.350,
+        marg_amp=0.090,
+        marg_shape=0.199,
+    ),
+    dict(
+        job="14519804",
+        split="val (20)",
+        dataset="dataset_converged",
+        actual=[None] * 5,
+        actual_robust=0.802,
+        true_amp=[None] * 5,
+        true_amp_robust=None,
+        true_shape=[None] * 5,
+        true_shape_robust=None,
+        marg_amp=0.214,
+        marg_shape=0.511,
+    ),
 ]
 
 DECOMP_NOTES = [
@@ -126,9 +160,9 @@ UNKNOWN_DATASET = dict(
     trust="Not recorded",
     summary="The log predates the [config] dataset= line.",
     detail="config.py's own comment records that job 14489066 trained on "
-           "dataset_converged while config.py said dataset_5e6, which is why that line "
-           "was added. These runs used 102 unfiltered pairs, consistent with "
-           "dataset_converged, but the log does not prove it.",
+    "dataset_converged while config.py said dataset_5e6, which is why that line "
+    "was added. These runs used 102 unfiltered pairs, consistent with "
+    "dataset_converged, but the log does not prove it.",
 )
 
 
@@ -194,16 +228,21 @@ def parse_log(path: str) -> list[dict]:
     return [_parse_block(bid, blines, name, path, job_id) for bid, blines in blocks]
 
 
-def _parse_block(block_id: str, lines: list[str], name: str, path: str,
-                 job_id: str) -> dict:
+def _parse_block(
+    block_id: str, lines: list[str], name: str, path: str, job_id: str
+) -> dict:
     text = "\n".join(lines)
     rec: dict = {
         "job_id": block_id,
         "log": name,
         "partition": "GPU" if "-gpu" in name else "CPU",
-        "model": ("Correction ResNet" if name.startswith(("cfd-correction", "cfd-cv"))
-                  else "CNN classifier" if name.startswith("cnn-cfd")
-                  else "other"),
+        "model": (
+            "Correction ResNet"
+            if name.startswith(("cfd-correction", "cfd-cv"))
+            else "CNN classifier"
+            if name.startswith("cnn-cfd")
+            else "other"
+        ),
         "log_mtime": datetime.fromtimestamp(
             os.path.getmtime(path), tz=timezone.utc
         ).strftime("%Y-%m-%d"),
@@ -218,8 +257,21 @@ def _parse_block(block_id: str, lines: list[str], name: str, path: str,
             rec["dataset"] = _kv(ln).get("dataset")
         elif ln.startswith("[config]"):
             kv = _kv(ln)
-            for k in ("precision", "width", "depth", "in_ch", "params",
-                      "receptive_field", "loss", "padding"):
+            for k in (
+                "precision",
+                "width",
+                "depth",
+                "in_ch",
+                "params",
+                "receptive_field",
+                "loss",
+                "padding",
+                "laplacian",
+                "r_sp",
+                "target",
+                "snapshots",
+                "convergence",
+            ):
                 if k in kv:
                     rec[k] = kv[k]
         elif ln.startswith("[data]") and "runs" in ln:
@@ -292,7 +344,7 @@ def _parse_block(block_id: str, lines: list[str], name: str, path: str,
             )
         # Spread over the whole second half says how noisy epoch-to-epoch selection is,
         # which is what a single split cannot distinguish from a real difference.
-        half = [_f(_kv(ln), "robust") for ln in eps[len(eps) // 2:]]
+        half = [_f(_kv(ln), "robust") for ln in eps[len(eps) // 2 :]]
         half = [v for v in half if v is not None]
         if len(half) >= 2:
             rec["robust_min_2ndhalf"] = round(min(half), 4)
@@ -311,8 +363,9 @@ def _parse_block(block_id: str, lines: list[str], name: str, path: str,
         secs = [float(s) for s in re.findall(r"\s([\d.]+)s$", "\n".join(eps), re.M)]
         if secs:
             rec["sec_per_epoch"] = round(sum(secs) / len(secs), 1)
-        rec["status"] = ("completed" if rec.get("epochs_run") == rec.get("epochs")
-                         else "TRUNCATED")
+        rec["status"] = (
+            "completed" if rec.get("epochs_run") == rec.get("epochs") else "TRUNCATED"
+        )
 
     # A Python traceback is the reliable signal that the job died, not the presence of
     # [epoch ...] lines: the CNN classifier logs its epochs through tqdm in a different
@@ -346,8 +399,11 @@ def attach_best_json(rec: dict) -> dict:
     if not hits:
         hits = sorted(glob.glob(os.path.join(RUNS, rec["job_id"] + "_*", "best.json")))
     if len(hits) > 1:
-        print(f"  WARNING: {rec['job_id']} matches {len(hits)} run dirs; using "
-              f"{os.path.dirname(hits[0])}", file=sys.stderr)
+        print(
+            f"  WARNING: {rec['job_id']} matches {len(hits)} run dirs; using "
+            f"{os.path.dirname(hits[0])}",
+            file=sys.stderr,
+        )
     if not hits:
         return rec
     rec["run_dir"] = os.path.basename(os.path.dirname(hits[0]))
@@ -363,6 +419,52 @@ def attach_best_json(rec: dict) -> dict:
         rec[f"imp_{g}"] = v.get("imp_med", v.get("imp"))
         rec[f"amp_{g}"] = v.get("amp")
         rec[f"n_{g}"] = v.get("n")
+
+    # test.json, written by cfd_resnet.main() when --test-dataset was given. It sits
+    # beside best.json rather than inside it so best.json's schema stays fixed for
+    # cv_readout and paired_cv, which read it by key. Absent for every run before
+    # 2026-08-04, hence the existence check rather than a default.
+    #
+    # Read AFTER best.json: test_val_gap needs best_robust, which is set just above.
+    tj = os.path.join(os.path.dirname(hits[0]), "test.json")
+    if os.path.exists(tj):
+        with open(tj) as fh:
+            t = json.load(fh)
+        rec["test_dataset"] = t.get("test_dataset")
+        rec["test_n"] = t.get("n_pairs")
+        rec["test_re"] = ",".join(f"{v:g}" for v in (t.get("re_values") or []))[:40]
+        rec["test_robust"] = t.get("improvement_robust")
+        rec["test_mean"] = t.get("improvement")
+        rec["test_dAmp"] = t.get("amp_log10")
+        # The headline comparison, computed rather than left to the eye: a test score
+        # above the validation one IS the generalisation gap this path exists to
+        # measure, and two adjacent columns is how that gets skimmed past.
+        if rec.get("best_robust") is not None and rec["test_robust"] is not None:
+            rec["test_val_gap"] = round(rec["test_robust"] - rec["best_robust"], 4)
+
+    # transfer_<sweep>.json, written by analyse_checkpoint.py --test-dataset. This is
+    # the ZERO-SHOT path -- no retraining -- so it is where the geometry-transfer
+    # numbers will come from, and it can be produced long after the run finished.
+    # Its "actual" aggregate is the same robust metric best.json reports.
+    for tf in sorted(glob.glob(os.path.join(os.path.dirname(hits[0]),
+                                            "transfer_*.json"))):
+        with open(tf) as fh:
+            x = json.load(fh)
+        agg = (x.get("aggregate") or {}).get(f"test:{x.get('test_dataset')}") or {}
+        if not agg:
+            continue
+        # Several transfer sweeps per run are possible; keep the first and note the
+        # rest rather than silently overwriting.
+        if rec.get("test_dataset"):
+            rec["notes_extra"] = (rec.get("notes_extra", "")
+                                  + f" also transfer:{x['test_dataset']}")
+            continue
+        rec["test_dataset"] = x.get("test_dataset")
+        rec["test_n"] = x.get("n_pairs")
+        rec["test_re"] = ",".join(f"{v:g}" for v in (x.get("re_values") or []))[:40]
+        rec["test_robust"] = round(agg["actual"], 4)
+        if rec.get("best_robust") is not None:
+            rec["test_val_gap"] = round(rec["test_robust"] - rec["best_robust"], 4)
 
     # Train-vs-val gap. train_robust comes from the [shrink] line, val from best.json,
     # and the ratio separates the two failure modes: bad on both is underfitting (more
@@ -389,6 +491,11 @@ COLUMNS = [
     ("params", "Params", 8),
     ("padding", "Padding", 10),
     ("loss", "Loss", 7),
+    ("laplacian", "Laplacian", 10),
+    ("r_sp", "r_sp", 7),
+    ("convergence", "Convergence", 13),
+    ("snapshots", "Snapshots", 12),
+    ("target", "Target", 10),
     ("receptive_field", "RF", 6),
     ("pairs", "Pairs", 7),
     ("min_side", "Min side", 9),
@@ -417,6 +524,14 @@ COLUMNS = [
     ("final_dAmp", "Final dAmp", 11),
     ("res_ratio_mean", "log10 res/sp mean", 18),
     ("res_ratio_std", "log10 res/sp std", 17),
+    # Held-out sweep (--test-dataset). Blank for every run that did not test.
+    ("test_dataset", "Test sweep", 20),
+    ("test_n", "Test n", 8),
+    ("test_re", "Test Re", 22),
+    ("test_robust", "Test ROBUST", 12),
+    ("test_mean", "Test mean", 11),
+    ("test_dAmp", "Test dAmp", 11),
+    ("test_val_gap", "Test-val gap", 13),
     ("notes", "Notes", 60),
 ]
 
@@ -424,31 +539,48 @@ COLUMNS = [
 def build_notes(rec: dict) -> str:
     out = []
     if rec.get("model") != "Correction ResNet":
-        out.append(f"{rec.get('model')} run -- a different task, so its metrics are "
-                   "not comparable with the correction runs below/above.")
+        out.append(
+            f"{rec.get('model')} run -- a different task, so its metrics are "
+            "not comparable with the correction runs below/above."
+        )
         return " ".join(out)
     if rec.get("status") == "FAILED":
-        where = (f"Ran to epoch {rec['epochs_run']} of {rec.get('epochs')}, then died. "
-                 if rec.get("epochs_run") else "Did not train. ")
+        where = (
+            f"Ran to epoch {rec['epochs_run']} of {rec.get('epochs')}, then died. "
+            if rec.get("epochs_run")
+            else "Did not train. "
+        )
         out.append(where + rec.get("failure", ""))
     if rec.get("status") == "TRUNCATED":
         out.append(f"Stopped at epoch {rec.get('epochs_run')} of {rec.get('epochs')}.")
     if not rec.get("dataset"):
         out.append("Dataset not recorded in the log.")
     elif rec.get("dataset_inferred"):
-        out.append(f"Dataset ({rec['dataset']}) INFERRED from a path in the log, not "
-                   "from a [config] line.")
+        out.append(
+            f"Dataset ({rec['dataset']}) INFERRED from a path in the log, not "
+            "from a [config] line."
+        )
     if isinstance(rec.get("final_relL2"), float) and rec["final_relL2"] > 2:
-        out.append(f"DIVERGED (final relL2 {rec['final_relL2']:.1f}); predates the "
-                   "per-sample RMS normalisation.")
+        out.append(
+            f"DIVERGED (final relL2 {rec['final_relL2']:.1f}); predates the "
+            "per-sample RMS normalisation."
+        )
     if rec.get("best_robust") is None and rec.get("best_mean_legacy") is not None:
-        out.append(f"Predates the robust aggregate; [done] value was the plain mean "
-                   f"({rec['best_mean_legacy']}).")
-    if rec.get("best_robust") is None and rec.get("best_mean_legacy") is None \
-            and rec.get("status") not in ("FAILED",):
+        out.append(
+            f"Predates the robust aggregate; [done] value was the plain mean "
+            f"({rec['best_mean_legacy']})."
+        )
+    if (
+        rec.get("best_robust") is None
+        and rec.get("best_mean_legacy") is None
+        and rec.get("status") not in ("FAILED",)
+    ):
         out.append("Predates the improvement ratio; only relL2 was reported.")
-    hurt = [g for g in GRIDS if isinstance(rec.get(f"imp_{g}"), (int, float))
-            and rec[f"imp_{g}"] > 1.0]
+    hurt = [
+        g
+        for g in GRIDS
+        if isinstance(rec.get(f"imp_{g}"), (int, float)) and rec[f"imp_{g}"] > 1.0
+    ]
     if hurt:
         out.append("Correction HURTS at " + ", ".join(g + "^2" for g in hurt) + ".")
     return " ".join(out)
@@ -457,7 +589,7 @@ def build_notes(rec: dict) -> str:
 def collect() -> list[dict]:
     recs = []
     for path in sorted(glob.glob(os.path.join(LOGS, "*.out"))):
-        for rec in parse_log(path):          # a CV job yields one record per fold
+        for rec in parse_log(path):  # a CV job yields one record per fold
             rec = attach_best_json(rec)
             meta = DATASETS.get(rec.get("dataset"), UNKNOWN_DATASET)
             rec["trust"] = meta["trust"]
@@ -490,7 +622,9 @@ def write_xlsx(recs: list[dict], out: str) -> None:
     for c, (_, label, wdt) in enumerate(COLUMNS, 1):
         cell = ws.cell(1, c, label)
         cell.fill, cell.font = head_fill, head_font
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.alignment = Alignment(
+            horizontal="center", vertical="center", wrap_text=True
+        )
         ws.column_dimensions[get_column_letter(c)].width = wdt
     ws.row_dimensions[1].height = 30
 
@@ -499,14 +633,31 @@ def write_xlsx(recs: list[dict], out: str) -> None:
             v = rec.get(key)
             cell = ws.cell(r, c, v if v is not None else "")
             cell.font = body
-            if key in ("best_robust", "final_robust", "best_mean", "final_mean",
-                       "damped_robust", "damped_mean", "plateau_robust",
-                       "train_robust", "robust_min_2ndhalf", "robust_max_2ndhalf"):
+            if key in (
+                "best_robust",
+                "final_robust",
+                "best_mean",
+                "final_mean",
+                "damped_robust",
+                "damped_mean",
+                "plateau_robust",
+                "train_robust",
+                "robust_min_2ndhalf",
+                "robust_max_2ndhalf",
+            ):
                 cell.number_format = "0.0000"
                 if isinstance(v, (int, float)):
                     cell.font = warn if v >= 1.0 else good
-            elif key in ("best_relL2", "final_relL2", "best_dAmp", "final_dAmp",
-                         "gamma", "plateau_sd", "res_ratio_mean", "res_ratio_std"):
+            elif key in (
+                "best_relL2",
+                "final_relL2",
+                "best_dAmp",
+                "final_dAmp",
+                "gamma",
+                "plateau_sd",
+                "res_ratio_mean",
+                "res_ratio_std",
+            ):
                 cell.number_format = "0.000"
             elif key == "train_val_gap":
                 cell.number_format = "0.00"
@@ -525,14 +676,19 @@ def write_xlsx(recs: list[dict], out: str) -> None:
 
     # ---- Sheet 2: per-grid -------------------------------------------------
     ws2 = wb.create_sheet("Per-grid")
-    hdr = (["Job ID", "Dataset", "Dataset trust", "Best ROBUST"]
-           + [f"imp {g}^2" for g in GRIDS]
-           + [f"dAmp {g}^2" for g in GRIDS] + ["Val samples per grid"])
+    hdr = (
+        ["Job ID", "Dataset", "Dataset trust", "Best ROBUST"]
+        + [f"imp {g}^2" for g in GRIDS]
+        + [f"dAmp {g}^2" for g in GRIDS]
+        + ["Val samples per grid"]
+    )
     widths = [11, 19, 16, 12] + [9] * len(GRIDS) + [10] * len(GRIDS) + [20]
     for c, (label, wdt) in enumerate(zip(hdr, widths), 1):
         cell = ws2.cell(1, c, label)
         cell.fill, cell.font = head_fill, head_font
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.alignment = Alignment(
+            horizontal="center", vertical="center", wrap_text=True
+        )
         ws2.column_dimensions[get_column_letter(c)].width = wdt
     ws2.row_dimensions[1].height = 30
 
@@ -540,8 +696,12 @@ def write_xlsx(recs: list[dict], out: str) -> None:
     for rec in recs:
         if not any(rec.get(f"imp_{g}") is not None for g in GRIDS):
             continue
-        vals = [rec["job_id"], rec.get("dataset") or "(not recorded)", rec.get("trust"),
-                rec.get("best_robust")]
+        vals = [
+            rec["job_id"],
+            rec.get("dataset") or "(not recorded)",
+            rec.get("trust"),
+            rec.get("best_robust"),
+        ]
         for c, v in enumerate(vals, 1):
             cell = ws2.cell(row, c, v if v is not None else "")
             cell.font = body
@@ -565,58 +725,99 @@ def write_xlsx(recs: list[dict], out: str) -> None:
             if isinstance(v, (int, float)):
                 cell.font = warn if v > 0.301 else good
         ns = {rec.get(f"n_{g}") for g in GRIDS if rec.get(f"n_{g}")}
-        ws2.cell(row, 5 + 2 * len(GRIDS),
-                 ", ".join(str(n) for n in sorted(ns)) if ns else "").font = body
+        ws2.cell(
+            row, 5 + 2 * len(GRIDS), ", ".join(str(n) for n in sorted(ns)) if ns else ""
+        ).font = body
         row += 1
-    ws2.cell(row + 1, 1, "imp red = the correction makes the field WORSE than not "
-                        "correcting at all (improvement ratio >= 1.0).").font = warn
-    ws2.cell(row + 2, 1, "dAmp red = above the log10(2) = 0.30 budget, where even a "
-                         "perfect shape cannot get the improvement below 1.0.").font = warn
-    ws2.cell(row + 3, 1, "Each value is a MEDIAN over the val samples at that grid -- "
-                         "see the sample count column before trusting one.").font = body
+    ws2.cell(
+        row + 1,
+        1,
+        "imp red = the correction makes the field WORSE than not "
+        "correcting at all (improvement ratio >= 1.0).",
+    ).font = warn
+    ws2.cell(
+        row + 2,
+        1,
+        "dAmp red = above the log10(2) = 0.30 budget, where even a "
+        "perfect shape cannot get the improvement below 1.0.",
+    ).font = warn
+    ws2.cell(
+        row + 3,
+        1,
+        "Each value is a MEDIAN over the val samples at that grid -- "
+        "see the sample count column before trusting one.",
+    ).font = body
     ws2.freeze_panes = "B2"
 
     # ---- Sheet 3: datasets -------------------------------------------------
     ws3 = wb.create_sheet("Datasets")
     for c, (label, wdt) in enumerate(
-            zip(["Dataset", "Status", "Summary", "Detail", "Runs trained on it"],
-                [20, 17, 46, 88, 34]), 1):
+        zip(
+            ["Dataset", "Status", "Summary", "Detail", "Runs trained on it"],
+            [20, 17, 46, 88, 34],
+        ),
+        1,
+    ):
         cell = ws3.cell(1, c, label)
         cell.fill, cell.font = head_fill, head_font
         cell.alignment = Alignment(horizontal="center", vertical="center")
         ws3.column_dimensions[get_column_letter(c)].width = wdt
     for r, (name, meta) in enumerate(DATASETS.items(), 2):
         users = [x["job_id"] for x in recs if x.get("dataset") == name]
-        for c, v in enumerate([name, meta["trust"], meta["summary"], meta["detail"],
-                               ", ".join(users) or "(none)"], 1):
+        for c, v in enumerate(
+            [
+                name,
+                meta["trust"],
+                meta["summary"],
+                meta["detail"],
+                ", ".join(users) or "(none)",
+            ],
+            1,
+        ):
             cell = ws3.cell(r, c, v)
             cell.font = warn if (c == 2 and v == "NOT quotable") else body
             cell.alignment = Alignment(wrap_text=True, vertical="top")
     r = len(DATASETS) + 2
     unrec = [x["job_id"] for x in recs if not x.get("dataset")]
-    for c, v in enumerate(["(not recorded)", UNKNOWN_DATASET["trust"],
-                           UNKNOWN_DATASET["summary"], UNKNOWN_DATASET["detail"],
-                           ", ".join(unrec) or "(none)"], 1):
+    for c, v in enumerate(
+        [
+            "(not recorded)",
+            UNKNOWN_DATASET["trust"],
+            UNKNOWN_DATASET["summary"],
+            UNKNOWN_DATASET["detail"],
+            ", ".join(unrec) or "(none)",
+        ],
+        1,
+    ):
         cell = ws3.cell(r, c, v)
         cell.font = warn if c == 2 else body
         cell.alignment = Alignment(wrap_text=True, vertical="top")
 
     # ---- Sheet 4: oracle decomposition ------------------------------------
     wsd = wb.create_sheet("Decomposition")
-    hdr = (["Job ID", "Split", "Dataset", "Variant"] + [f"{g}^2" for g in GRIDS]
-           + ["ROBUST"])
-    for c, (label, wdt) in enumerate(zip(hdr, [11, 12, 19, 12] + [9] * len(GRIDS) + [10]), 1):
+    hdr = (
+        ["Job ID", "Split", "Dataset", "Variant"]
+        + [f"{g}^2" for g in GRIDS]
+        + ["ROBUST"]
+    )
+    for c, (label, wdt) in enumerate(
+        zip(hdr, [11, 12, 19, 12] + [9] * len(GRIDS) + [10]), 1
+    ):
         cell = wsd.cell(1, c, label)
         cell.fill, cell.font = head_fill, head_font
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.alignment = Alignment(
+            horizontal="center", vertical="center", wrap_text=True
+        )
         wsd.column_dimensions[get_column_letter(c)].width = wdt
     wsd.row_dimensions[1].height = 28
 
     r = 2
     for d in DECOMPOSITION:
-        for label, key, rkey in (("actual", "actual", "actual_robust"),
-                                 ("true amp", "true_amp", "true_amp_robust"),
-                                 ("true shape", "true_shape", "true_shape_robust")):
+        for label, key, rkey in (
+            ("actual", "actual", "actual_robust"),
+            ("true amp", "true_amp", "true_amp_robust"),
+            ("true shape", "true_shape", "true_shape_robust"),
+        ):
             for c, v in enumerate([d["job"], d["split"], d["dataset"], label], 1):
                 wsd.cell(r, c, v).font = body
             for i, v in enumerate(d[key]):
@@ -625,33 +826,42 @@ def write_xlsx(recs: list[dict], out: str) -> None:
                 cell.number_format = "0.000"
                 if isinstance(v, (int, float)):
                     cell.font = warn if v > 1.0 else good
-            cell = wsd.cell(r, 5 + len(GRIDS),
-                            d[rkey] if d[rkey] is not None else "")
+            cell = wsd.cell(r, 5 + len(GRIDS), d[rkey] if d[rkey] is not None else "")
             cell.font = Font(name=FONT, size=10, bold=True)
             cell.number_format = "0.000"
             r += 1
         wsd.cell(r, 4, "marginal value").font = Font(name=FONT, size=10, italic=True)
         wsd.cell(r, 5, f"amplitude +{d['marg_amp']:.3f}").font = body
         wsd.cell(r, 7, f"shape +{d['marg_shape']:.3f}").font = body
-        wsd.cell(r, 9, "-> shape is the limit" if d["marg_shape"] > d["marg_amp"]
-                 else "-> amplitude is the limit").font = body
+        wsd.cell(
+            r,
+            9,
+            "-> shape is the limit"
+            if d["marg_shape"] > d["marg_amp"]
+            else "-> amplitude is the limit",
+        ).font = body
         r += 2
 
     wsd.cell(r, 1, "How to read this").font = Font(name=FONT, size=10, bold=True)
     r += 1
-    for line in ["Each row substitutes ONE head with its true value and re-scores. "
-                 "'true amp' is therefore the shape head working alone, and 'true "
-                 "shape' is the amplitude head alone. The gap from 'actual' is that "
-                 "head's marginal value -- how much a perfect version of it would buy."
-                 ] + DECOMP_NOTES:
+    for line in [
+        "Each row substitutes ONE head with its true value and re-scores. "
+        "'true amp' is therefore the shape head working alone, and 'true "
+        "shape' is the amplitude head alone. The gap from 'actual' is that "
+        "head's marginal value -- how much a perfect version of it would buy."
+    ] + DECOMP_NOTES:
         cell = wsd.cell(r, 1, line)
         cell.font = body
         cell.alignment = Alignment(wrap_text=True, vertical="top")
         wsd.merge_cells(start_row=r, start_column=1, end_row=r, end_column=10)
         wsd.row_dimensions[r].height = 30
         r += 1
-    cell = wsd.cell(r + 1, 1, "Reproduce: python analyse_checkpoint.py "
-                              "runs/<jobid>_<tag>/best.pt --split both")
+    cell = wsd.cell(
+        r + 1,
+        1,
+        "Reproduce: python analyse_checkpoint.py "
+        "runs/<jobid>_<tag>/best.pt --split both",
+    )
     cell.font = Font(name=FONT, size=10, bold=True)
 
     # ---- Sheet 5: how to read ---------------------------------------------
@@ -661,63 +871,105 @@ def write_xlsx(recs: list[dict], out: str) -> None:
         cell.fill, cell.font = head_fill, head_font
         ws4.column_dimensions[get_column_letter(c)].width = wdt
     glossary = [
-        ("Best ROBUST", "THE headline number, and what best.pt is selected on. Median "
-                        "improvement within each grid, then equal weight across grids. "
-                        "Below 1.0 the correction helps; at or above 1.0 it makes the "
-                        "field worse than leaving it alone."),
-        ("Best mean", "Plain mean of the improvement ratio over all val samples. Differs "
-                      "from ROBUST when one grid or one sample is an outlier -- a large "
-                      "gap between the two is itself the warning."),
-        ("Final vs Best", "'Best' is the selected epoch, 'Final' the last one. Selecting "
-                          "on val and then reporting that same val split is optimistic: "
-                          "in job 14545701 the converged plateau sat at ~0.845 while the "
-                          "selected epoch reported 0.775. Prefer Final when the run has "
-                          "plateaued, or cross-validate."),
-        ("Plateau robust", "Mean of the robust metric over the last 10 epochs, with "
-                           "'Plateau sd' its spread. This is the HONEST converged "
-                           "number. 'Best ROBUST' is selected on validation and then "
-                           "reported on that same split, so it is biased low: job "
-                           "14545701 reports 0.7749 from epoch 45 while its plateau is "
-                           "0.8445. Quote the plateau, or cross-validate."),
-        ("Min/Max (2nd half)", "Range of the robust metric over the second half of "
-                               "training. This is the noise floor for comparing two "
-                               "configurations on a single split -- a difference "
-                               "smaller than this range is not resolved."),
-        ("Train robust", "The same robust metric on the TRAINING set, from the "
-                         "[shrink] line. Only meaningful next to the val number."),
-        ("Val/Train gap", "Best ROBUST divided by Train robust. Near 1.0 the model is "
-                          "capacity-limited, so more width or depth or a longer "
-                          "schedule should help. Well above 1.0 it is "
-                          "generalisation-limited and MORE CAPACITY WILL MAKE IT "
-                          "WORSE -- what it needs is more data or a better split. "
-                          "14545701 sits at 1.41, which is why 'the model is underfit, "
-                          "add capacity' is stale advice."),
-        ("log10 res/sp", "Mean and std of log10(rms(residual)/rms(psi_sp)) over the "
-                         "training pairs -- how big the correction is relative to the "
-                         "field, and how much that varies. The std fell 1.351 "
-                         "(dataset_converged) -> 0.918 (dataset_spdpconv): the "
-                         "convergence fixes made the target far more consistent."),
-        ("relL2", "Error on the NORMALISED correction shape. Scale-free, so it cannot "
-                  "tell you whether the reconstructed field improved. 1.0 == predicting "
-                  "zeros. Never quote this as the result."),
-        ("dAmp", "|predicted - true| log10 amplitude error. Read it first when the "
-                 "improvement will not fall: a perfect shape still scores >= 1.0 unless "
-                 "dAmp < log10(2) = 0.30."),
-        ("Gamma", "Damping fitted on TRAIN that shrinks the whole correction toward "
-                  "zero. It exists because the improvement ratio is asymmetric in "
-                  "amplitude error -- under-predicting is bounded at 1.0, "
-                  "over-predicting is unbounded. Gamma = 1.00 means no damping helps, "
-                  "i.e. the amplitude head is well calibrated. It was 0.70 on the "
-                  "broken data and 1.00 on dataset_spdpconv."),
-        ("Pairs / Train / Val", "One pair = one (Re, grid) SP/DP run. With 5 grids and 4 "
-                                "held-out Re, 20 val pairs is only 4 per grid, so every "
-                                "per-grid figure is a median of four."),
-        ("Status", "FAILED = never trained (see Notes). TRUNCATED = hit the walltime; "
-                   "there is no --resume, so those lose everything past best.pt."),
-        ("Blank cells", "Genuinely missing, not zero. The log format grew over time: the "
-                        "earliest runs predate the improvement ratio, the robust "
-                        "aggregate, the amplitude head and the line recording which "
-                        "dataset was used."),
+        (
+            "Best ROBUST",
+            "THE headline number, and what best.pt is selected on. Median "
+            "improvement within each grid, then equal weight across grids. "
+            "Below 1.0 the correction helps; at or above 1.0 it makes the "
+            "field worse than leaving it alone.",
+        ),
+        (
+            "Best mean",
+            "Plain mean of the improvement ratio over all val samples. Differs "
+            "from ROBUST when one grid or one sample is an outlier -- a large "
+            "gap between the two is itself the warning.",
+        ),
+        (
+            "Final vs Best",
+            "'Best' is the selected epoch, 'Final' the last one. Selecting "
+            "on val and then reporting that same val split is optimistic: "
+            "in job 14545701 the converged plateau sat at ~0.845 while the "
+            "selected epoch reported 0.775. Prefer Final when the run has "
+            "plateaued, or cross-validate.",
+        ),
+        (
+            "Plateau robust",
+            "Mean of the robust metric over the last 10 epochs, with "
+            "'Plateau sd' its spread. This is the HONEST converged "
+            "number. 'Best ROBUST' is selected on validation and then "
+            "reported on that same split, so it is biased low: job "
+            "14545701 reports 0.7749 from epoch 45 while its plateau is "
+            "0.8445. Quote the plateau, or cross-validate.",
+        ),
+        (
+            "Min/Max (2nd half)",
+            "Range of the robust metric over the second half of "
+            "training. This is the noise floor for comparing two "
+            "configurations on a single split -- a difference "
+            "smaller than this range is not resolved.",
+        ),
+        (
+            "Train robust",
+            "The same robust metric on the TRAINING set, from the "
+            "[shrink] line. Only meaningful next to the val number.",
+        ),
+        (
+            "Val/Train gap",
+            "Best ROBUST divided by Train robust. Near 1.0 the model is "
+            "capacity-limited, so more width or depth or a longer "
+            "schedule should help. Well above 1.0 it is "
+            "generalisation-limited and MORE CAPACITY WILL MAKE IT "
+            "WORSE -- what it needs is more data or a better split. "
+            "14545701 sits at 1.41, which is why 'the model is underfit, "
+            "add capacity' is stale advice.",
+        ),
+        (
+            "log10 res/sp",
+            "Mean and std of log10(rms(residual)/rms(psi_sp)) over the "
+            "training pairs -- how big the correction is relative to the "
+            "field, and how much that varies. The std fell 1.351 "
+            "(dataset_converged) -> 0.918 (dataset_spdpconv): the "
+            "convergence fixes made the target far more consistent.",
+        ),
+        (
+            "relL2",
+            "Error on the NORMALISED correction shape. Scale-free, so it cannot "
+            "tell you whether the reconstructed field improved. 1.0 == predicting "
+            "zeros. Never quote this as the result.",
+        ),
+        (
+            "dAmp",
+            "|predicted - true| log10 amplitude error. Read it first when the "
+            "improvement will not fall: a perfect shape still scores >= 1.0 unless "
+            "dAmp < log10(2) = 0.30.",
+        ),
+        (
+            "Gamma",
+            "Damping fitted on TRAIN that shrinks the whole correction toward "
+            "zero. It exists because the improvement ratio is asymmetric in "
+            "amplitude error -- under-predicting is bounded at 1.0, "
+            "over-predicting is unbounded. Gamma = 1.00 means no damping helps, "
+            "i.e. the amplitude head is well calibrated. It was 0.70 on the "
+            "broken data and 1.00 on dataset_spdpconv.",
+        ),
+        (
+            "Pairs / Train / Val",
+            "One pair = one (Re, grid) SP/DP run. With 5 grids and 4 "
+            "held-out Re, 20 val pairs is only 4 per grid, so every "
+            "per-grid figure is a median of four.",
+        ),
+        (
+            "Status",
+            "FAILED = never trained (see Notes). TRUNCATED = hit the walltime; "
+            "there is no --resume, so those lose everything past best.pt.",
+        ),
+        (
+            "Blank cells",
+            "Genuinely missing, not zero. The log format grew over time: the "
+            "earliest runs predate the improvement ratio, the robust "
+            "aggregate, the amplitude head and the line recording which "
+            "dataset was used.",
+        ),
     ]
     for r, (k, v) in enumerate(glossary, 2):
         ws4.cell(r, 1, k).font = Font(name=FONT, size=10, bold=True)
@@ -727,10 +979,14 @@ def write_xlsx(recs: list[dict], out: str) -> None:
         ws4.row_dimensions[r].height = 46
     r = len(glossary) + 3
     ws4.cell(r, 1, "Regenerate:").font = Font(name=FONT, size=10, bold=True)
-    ws4.cell(r, 2, "cd machine_learning && python collect_runs.py  -- rebuilds this "
-                   "workbook from machine_learning/logs/*.out and runs/*/best.json. "
-                   "Values are extracted measurements, not formulas, so re-run it after "
-                   "each job rather than editing cells.").font = body
+    ws4.cell(
+        r,
+        2,
+        "cd machine_learning && python collect_runs.py  -- rebuilds this "
+        "workbook from machine_learning/logs/*.out and runs/*/best.json. "
+        "Values are extracted measurements, not formulas, so re-run it after "
+        "each job rather than editing cells.",
+    ).font = body
     ws4.cell(r, 2).alignment = Alignment(wrap_text=True, vertical="top")
     ws4.row_dimensions[r].height = 46
 
@@ -748,8 +1004,9 @@ def write_csv(recs: list[dict], out: str) -> None:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--csv", action="store_true", help="also write a .csv alongside")
     args = ap.parse_args(argv)
@@ -763,9 +1020,11 @@ def main(argv=None):
         print(f"{len(recs)} runs -> {os.path.normpath(c)}")
 
     for rec in recs:
-        print(f"  {rec['job_id']:>12}  {rec.get('status','?'):<10} "
-              f"{str(rec.get('dataset') or '(not recorded)'):<19} "
-              f"robust={rec.get('best_robust', '-')}")
+        print(
+            f"  {rec['job_id']:>12}  {rec.get('status', '?'):<10} "
+            f"{str(rec.get('dataset') or '(not recorded)'):<19} "
+            f"robust={rec.get('best_robust', '-')}"
+        )
     return 0
 
 

@@ -34,6 +34,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
+import os
 from types import SimpleNamespace
 
 import numpy as np
@@ -60,43 +62,15 @@ def correction_variants(model, batch, device, dtype, args, rp_stats, amp_mean, a
 
     `actual` goes through cfd_resnet.reconstruct() rather than being rebuilt here, for
     the same reason -- it is the code path training and evaluation actually take.
+    The decomposition is --target "c" only.
     """
     from cfd_resnet import _rms, make_input, reconstruct
-    from poisson import poisson_dirichlet
 
     amp_stats = (amp_mean, amp_std)
     x = make_input(batch, device, dtype, args, rp_stats)
     sp = batch["psi_sp"].to(device=device)
     res_true = batch["residual"].to(device=device)
     shape_p, amp_p = model(x)
-
-    if args.target == "dzeta":
-        zs = batch["zeta_sp"].to(device=device)
-        zd = batch["zeta_dp"].to(device=device)
-        r_sp = batch["r_sp"].to(device=device)
-
-        dzet_true = zd - zs
-        rms_r_sp, rms_dzet = _rms(r_sp), _rms(dzet_true)
-
-        shape_hat = shape_p.double()
-        shape_hat = shape_hat / (_rms(shape_hat) + 1e-300)
-        shape_true = dzet_true / (rms_dzet + 1e-300)
-
-        amp_pred_log = (amp_p.double() * amp_std + amp_mean).view(-1, 1, 1, 1)
-        amp_true_log = torch.log10(rms_dzet / (rms_r_sp + 1e-300))
-
-        dzet_actual = reconstruct(shape_p, amp_p, rms_r_sp, amp_stats)
-        dzet_true_amp = rms_dzet * shape_hat
-        dzet_true_shape = rms_r_sp * torch.pow(10.0, amp_pred_log) * shape_true
-
-        return {
-            "sp": sp,
-            "res_true": res_true,
-            "actual": poisson_dirichlet(dzet_actual - r_sp),
-            "true amp": poisson_dirichlet(dzet_true_amp - r_sp),
-            "true shape": poisson_dirichlet(dzet_true_shape - r_sp),
-            "dAmp": (amp_pred_log - amp_true_log).flatten(),
-        }
 
     rms_sp, rms_res = _rms(sp), _rms(res_true)
     shape_hat = shape_p.double()
@@ -283,6 +257,20 @@ def main(argv=None):
         help="Seed for the random pick, so a figure can be regenerated. Default: "
         "genuinely random (the chosen pair is always printed either way).",
     )
+    p.add_argument(
+        "--test-dataset",
+        default=None,
+        help="Score the checkpoint on a sweep it never trained on -- the zero-shot "
+        "transfer test. No retraining, so it needs no GPU. Training statistics are "
+        "kept, which is the point: the model must cope with the new distribution "
+        "rather than be re-standardised into it.",
+    )
+    p.add_argument("--test-re-values", type=float, nargs="+", default=None,
+                   help="Restrict the test sweep to these Re.")
+    p.add_argument("--test-scales", type=int, nargs="+", default=None,
+                   help="Restrict the test sweep to these scale values.")
+    p.add_argument("--test-grids", type=int, nargs="+", default=None,
+                   help="Restrict the test sweep to these grid sizes.")
     cli = p.parse_args(argv)
 
     ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
@@ -320,7 +308,7 @@ def main(argv=None):
         pick_held_out_re,
         split_pairs,
     )
-    from data import pairs_from_index
+    from data import load_test_pairs, pairs_from_index, select_pairs
 
     args = SimpleNamespace(**a)
     args.num_workers = cli.num_workers
@@ -363,10 +351,14 @@ def main(argv=None):
             np.array([q.snap_error for q in train_pairs], dtype=np.float64),
             np.array([q.snapshot for q in train_pairs], dtype=np.float64),
         )
+    # grid_nx last, and passed by keyword so it lands correctly whether or not
+    # snap_args supplied the two convergence columns. It must be here: these stats
+    # standardise what batch_params builds, and batch_params conditions on the grid.
     rp_train = derive_params(
         np.array([q.re for q in train_pairs], dtype=np.float64),
         np.array([q.scale for q in train_pairs], dtype=np.float64),
         *snap_args,
+        grid_nx=np.array([q.grid_nx for q in train_pairs], dtype=np.float64),
     )
     rp_stats = (
         torch.tensor(rp_train.mean(0), device=device, dtype=dtype),
@@ -412,19 +404,78 @@ def main(argv=None):
     if cli.split != "both":
         todo = {cli.split: todo[cli.split]}
 
+    # A sweep the checkpoint never trained on. This is the ZERO-SHOT transfer path:
+    # no retraining, so it costs one forward pass per pair and needs no GPU slot.
+    #
+    # rp_stats and amp_mean/amp_std above are the TRAINING statistics and stay that
+    # way -- they are what the weights were fitted against. Recomputing them on the
+    # test sweep would hand the model differently-scaled inputs than it ever saw and
+    # turn a distribution shift into something that looks like generalisation.
+    if cli.test_dataset:
+        test_pairs = select_pairs(
+            [p for p in load_test_pairs(cli.test_dataset) if p.both_converged],
+            min_side=args.min_side,
+            max_side=args.max_side,
+            re_values=cli.test_re_values,
+            scales=cli.test_scales,
+            grids=cli.test_grids,
+        )
+        if not test_pairs:
+            raise SystemExit(
+                f"[test] no pairs left in {cli.test_dataset} after filtering"
+            )
+        print(
+            f"\n  test sweep {cli.test_dataset}: {len(test_pairs)} pair(s)  "
+            f"Re={sorted({float(p.re) for p in test_pairs})}  "
+            f"grids={sorted({p.grid_nx for p in test_pairs})}"
+        )
+        todo[f"test:{cli.test_dataset}"] = test_pairs
+
     if cli.plot is not None:
         plot_sample(model, todo, cli, device, dtype, args, rp_stats, amp_mean, amp_std)
         return 0
 
-    out = {}
+    out, rows_by_split = {}, {}
     for name, ps in todo.items():
         loader = build_loader(ps, args, shuffle=False)
-        out[name] = report(
-            analyse(model, loader, device, dtype, args, rp_stats, amp_mean, amp_std),
-            name,
+        rows_by_split[name] = analyse(
+            model, loader, device, dtype, args, rp_stats, amp_mean, amp_std
         )
+        out[name] = report(rows_by_split[name], name)
 
-    if len(out) == 2:
+    # Persist the transfer result next to the checkpoint it came from. stdout is fine
+    # for reading once; a write-up needs the numbers on disk, and beside best.pt is
+    # where every other artefact for that run already lives (best.json, shrink.json).
+    if cli.test_dataset:
+        key = f"test:{cli.test_dataset}"
+        dest = os.path.join(
+            os.path.dirname(os.path.abspath(cli.checkpoint)),
+            f"transfer_{cli.test_dataset}.json",
+        )
+        payload = {
+            "checkpoint": os.path.abspath(cli.checkpoint),
+            "trained_on": a.get("dataset"),
+            "test_dataset": cli.test_dataset,
+            "n_pairs": len(todo[key]),
+            "re_values": sorted({float(p.re) for p in todo[key]}),
+            "grids": sorted({int(p.grid_nx) for p in todo[key]}),
+            "filters": {
+                "re_values": cli.test_re_values,
+                "scales": cli.test_scales,
+                "grids": cli.test_grids,
+                "min_side": args.min_side,
+                "max_side": args.max_side,
+            },
+            # The oracle decomposition per split, so the transfer number can be read
+            # against the val number it should be compared with.
+            "aggregate": out,
+            "per_pair": rows_by_split[key],
+        }
+        with open(dest, "w") as fh:
+            json.dump(payload, fh, indent=2)
+        print(f"\n[test] wrote {dest}")
+
+    if len(out) >= 2 and "train" in out and "val" in out:
         print("\n=== train vs val, 'true amp' (i.e. the shape head alone) ===")
         print(
             f"  train {out['train']['true amp']:.3f}   val {out['val']['true amp']:.3f}"
