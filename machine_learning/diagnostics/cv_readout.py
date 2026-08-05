@@ -61,19 +61,38 @@ def pearson(x, y):
 
 
 def load(job: str | None):
-    pattern = os.path.join(ML, "runs", f"{job or '*'}_cv*f*")
-    dirs = sorted(glob.glob(pattern))
+    # `job` may be several ids, comma-separated. A 15-fold sweep does not fit a 12 h
+    # wall, so it is routinely finished by a second job resuming at FOLD_START, whose
+    # folds land under the new SLURM_JOB_ID. Naming one id then reports half a sweep
+    # without saying so.
+    #     --job 14621620,14634553
+    jobs = [j.strip() for j in job.split(",") if j.strip()] if job else None
+    if jobs:
+        dirs = sorted(
+            d
+            for j in jobs
+            for d in glob.glob(os.path.join(ML, "runs", f"{j}_cv*f*"))
+        )
+        pattern = " , ".join(f"{j}_cv*f*" for j in jobs)
+    else:
+        pattern = os.path.join(ML, "runs", "*_cv*f*")
+        dirs = sorted(glob.glob(pattern))
     if not dirs:
         raise SystemExit(f"No CV run directories matching {pattern}")
-    if job is None:
-        job = os.path.basename(dirs[-1]).split("_")[0]
-        dirs = sorted(d for d in dirs if os.path.basename(d).startswith(job))
+    if jobs is None:
+        latest = os.path.basename(dirs[-1]).split("_")[0]
+        jobs = [latest]
+        dirs = sorted(d for d in dirs if os.path.basename(d).startswith(latest))
+    job = "+".join(jobs)
 
-    # train_robust, gamma and the per-epoch curve live in the job log, one block per fold.
+    # train_robust, gamma and the per-epoch curve live in the job log, one block per
+    # fold -- and one log per job id, so a resumed sweep needs all of them read.
     global NTRAIN, NPARAMS
-    log = os.path.join(ML, "logs", f"cfd-cv-gpu-{job}.out")
     trains, held, curves = {}, {}, {}
-    if os.path.exists(log):
+    for one_job in jobs:
+        log = os.path.join(ML, "logs", f"cfd-cv-gpu-{one_job}.out")
+        if not os.path.exists(log):
+            continue
         fold = None
         for ln in open(log, errors="replace"):
             m = re.search(r"\[cv\] fold (\d+)/", ln)
@@ -97,8 +116,14 @@ def load(job: str | None):
                 NPARAMS = m.group(1)
 
     folds = []
+    seen: set[int] = set()
     for d in dirs:
         f = int(re.search(r"f(\d+)$", os.path.basename(d)).group(1))
+        if f in seen:
+            raise SystemExit(
+                f"fold {f} appears in more than one of {jobs}. Name only the jobs that "
+                f"make up one sweep.")
+        seen.add(f)
         best = json.load(open(os.path.join(d, "best.json")))
         curve = curves.get(f, [])
         rec = dict(fold=f, epoch=best["epoch"], robust=best["improvement_robust"],

@@ -61,8 +61,19 @@ def load(job: str, tag: str | None = None) -> dict[int, dict]:
     Without it a multi-width job would collapse 20 directories onto 5 fold indices,
     with whichever width sorted last silently winning.
     """
+    # `job` may be several ids, comma-separated. A 12 h wall means a 15-fold sweep is
+    # routinely finished by a SECOND job that resumes at FOLD_START, and its folds land
+    # under the new SLURM_JOB_ID -- so the folds of one logical sweep are split across
+    # run directories with different prefixes. Without this, the readout silently
+    # reports whichever half you name.
+    #     --candidate 14621620,14634553
+    jobs = [j.strip() for j in job.split(",") if j.strip()]
     mid = f"_{tag}_" if tag else "_*"
-    dirs = sorted(glob.glob(os.path.join(ML, "runs", f"{job}{mid}cv*f*")))
+    dirs = sorted(
+        d
+        for j in jobs
+        for d in glob.glob(os.path.join(ML, "runs", f"{j}{mid}cv*f*"))
+    )
     if not dirs:
         raise SystemExit(
             f"No run directories for job {job}"
@@ -70,8 +81,11 @@ def load(job: str, tag: str | None = None) -> dict[int, dict]:
             + f" under {ML}/runs")
 
     # Refuse to average across widths in one job -- see the docstring.
-    tags = {m.group(1) for d in dirs
-            if (m := re.match(rf"{job}_(.+)_cv\d+f\d+$", os.path.basename(d)))}
+    tags = set()
+    for d in dirs:
+        for j in jobs:
+            if m := re.match(rf"{j}_(.+)_cv\d+f\d+$", os.path.basename(d)):
+                tags.add(m.group(1))
     if len(tags) > 1:
         raise SystemExit(
             f"Job {job} holds several configurations {sorted(tags)}. Pass "
@@ -79,32 +93,40 @@ def load(job: str, tag: str | None = None) -> dict[int, dict]:
             f"{sorted(tags)[0]}.")
 
     held, config = {}, None
-    for pat in (f"cfd-cv-gpu-{job}.out", f"cfd-capacity-gpu-{job}.out",
-                f"cfd-correction-{job}.out"):
-        path = os.path.join(ML, "logs", pat)
-        if not os.path.exists(path):
-            continue
-        fold = None
-        for ln in open(path, errors="replace"):
-            # Two banner formats, and missing the second is not harmless: without a
-            # fold number the held-out Re never gets recorded, the partition check
-            # below degrades to "cannot check", and a capacity job is exactly the
-            # case where the comparison spans two sweeps and most needs checking.
-            #     [cv] fold 3/14                      correction_cv_gpu.slurm
-            #     [cap] width 256  fold 3  elapsed    capacity_sweep_gpu.slurm
-            if m := re.search(r"\[cv\] fold (\d+)/", ln):
-                fold = int(m.group(1))
-            elif m := re.search(r"\[cap\] width \S+\s+fold (\d+)\s", ln):
-                fold = int(m.group(1))
-            if (m := re.search(r"holding out Re=\[([^\]]*)\]", ln)) and fold is not None:
-                held[fold] = tuple(round(float(x), 6) for x in m.group(1).split(","))
-            if config is None and (m := re.search(r"^\[config\] (precision=.*)$", ln)):
-                config = m.group(1).strip()
-        break
+    for j in jobs:
+        # One log per job id, so a resumed sweep needs every job's log read -- the
+        # held-out Re for folds 12-14 lives in the RESUMING job's log, not the
+        # original's, and without it the partition check below silently degrades.
+        for pat in (f"cfd-cv-gpu-{j}.out", f"cfd-capacity-gpu-{j}.out",
+                    f"cfd-correction-{j}.out"):
+            path = os.path.join(ML, "logs", pat)
+            if not os.path.exists(path):
+                continue
+            fold = None
+            for ln in open(path, errors="replace"):
+                # Two banner formats, and missing the second is not harmless: without a
+                # fold number the held-out Re never gets recorded, the partition check
+                # below degrades to "cannot check", and a capacity job is exactly the
+                # case where the comparison spans two sweeps and most needs checking.
+                #     [cv] fold 3/14                      correction_cv_gpu.slurm
+                #     [cap] width 256  fold 3  elapsed    capacity_sweep_gpu.slurm
+                if m := re.search(r"\[cv\] fold (\d+)/", ln):
+                    fold = int(m.group(1))
+                elif m := re.search(r"\[cap\] width \S+\s+fold (\d+)\s", ln):
+                    fold = int(m.group(1))
+                if (m := re.search(r"holding out Re=\[([^\]]*)\]", ln)) and fold is not None:
+                    held[fold] = tuple(round(float(x), 6) for x in m.group(1).split(","))
+                if config is None and (m := re.search(r"^\[config\] (precision=.*)$", ln)):
+                    config = m.group(1).strip()
+            break
 
     out = {}
     for d in dirs:
         f = int(re.search(r"f(\d+)$", os.path.basename(d)).group(1))
+        if f in out:
+            raise SystemExit(
+                f"fold {f} appears in more than one of {jobs}. Two jobs claiming the "
+                f"same fold is ambiguous -- name only the jobs that make up one sweep.")
         best = json.load(open(os.path.join(d, "best.json")))
         rec = dict(robust=best["improvement_robust"], dAmp=best["amp_log10"],
                    per_grid=[best["per_grid"][g]["imp_med"] for g in GRIDS],
