@@ -40,7 +40,6 @@ contains
         !  Set the boundary conditions on the bottom edge
 
         if (rank == 0) then
-
             do i = b+1, b+wb-1
                 psi(i, 0) = slope_b * real(i-b, wp)
             end do
@@ -48,7 +47,6 @@ contains
             do i = b+wb, m
                 psi(i, 0) = flux
             end do
-
             write(*,fmt='(''Characteristic speed: '', g12.7 )') v_infill
 
         end if
