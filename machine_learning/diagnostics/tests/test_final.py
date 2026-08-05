@@ -78,6 +78,125 @@ for name in (
         print(f"  import {name:<20} FAILED: {type(exc).__name__}: {exc}")
         sys.exit(1)
 
+print()
+print("=" * 70)
+print("Conditioning feature: log2(grid), not log2(scale)")
+print("=" * 70)
+
+# This cannot be checked by reproducing a past run. Every existing sweep has
+# grid = 32*scale, so log2(grid) = log2(scale) + 5 EXACTLY and the two formulas are
+# numerically identical -- a reproduce test passes whether or not grid_nx is actually
+# threaded through. It only diverges once the box base moves, which is precisely the
+# transfer sweep the feature was changed for. So assert the divergence directly.
+import numpy as _np  # noqa: E402
+
+from cfd_resnet import LEGACY_MBASE, derive_params  # noqa: E402
+
+_re, _sc = _np.array([2.0]), _np.array([16.0])
+
+_legacy = float(derive_params(_re, _sc)[0, 1])
+_same = float(derive_params(_re, _sc, grid_nx=_np.array([LEGACY_MBASE * 16.0]))[0, 1])
+_moved = float(derive_params(_re, _sc, grid_nx=_np.array([24.0 * 16.0]))[0, 1])
+
+print(f"  scale=16, no grid_nx (legacy fallback) : log2_grid = {_legacy:.6f}")
+print(f"  scale=16, grid_nx = {LEGACY_MBASE}*16 = {LEGACY_MBASE * 16:<4}   : "
+      f"log2_grid = {_same:.6f}")
+print(f"  scale=16, grid_nx = 24*16 = 384        : log2_grid = {_moved:.6f}")
+
+if abs(_legacy - _same) > 1e-12:
+    print("  !! fallback disagrees with grid_nx at the legacy base -- every past "
+          "checkpoint would be re-analysed under a shifted feature")
+    sys.exit(1)
+if abs(_moved - _same) < 1e-6:
+    print("  !! grid_nx is being ignored: a 24-base grid gives the same feature as a "
+          "32-base one, so the box-size transfer test cannot be interpreted")
+    sys.exit(1)
+print("  fallback matches at the legacy base, and grid_nx bites when the box moves")
+
+print()
+print("=" * 70)
+print("Held-out sweep loading: --test-dataset must read the OTHER sweep")
+print("=" * 70)
+
+# _reroot() rebuilds every stored psi path under config.DATASET_DIR, eagerly, at Pair
+# construction. Read a second sweep's index without redirecting that and you get the
+# second sweep's index ROWS re-rooted onto the FIRST sweep's FILES -- and because every
+# sweep shares the re_<re>/<single|double>/psi_<n>.dat layout, a same-named file
+# usually exists, so it loads silently and scores the training data. A transfer test
+# that quietly evaluates the training set looks like success, which is why this is
+# checked rather than trusted.
+import glob as _glob  # noqa: E402
+
+import config  # noqa: E402
+from data import load_test_pairs, pairs_from_index, select_pairs  # noqa: E402
+
+_train_sweep = config.DATASET_NAME
+_indexed = {
+    os.path.basename(d)
+    for d in _glob.glob(os.path.join(config.DATA_DIR, "datasets", "*"))
+    if os.path.exists(os.path.join(d, "dataset_index.csv"))
+} - {_train_sweep}
+# Prefer a sweep whose provenance is known, so the check reads the same way on every
+# machine; fall back to whatever is indexed rather than skipping.
+_others = [s for s in ("dataset_spdpconv", "dataset_snap8", "dataset_snap3")
+           if s in _indexed] or sorted(_indexed)
+
+if not _others:
+    print(f"  SKIP: only one indexed sweep present ({_train_sweep}); the re-rooting "
+          f"check needs two")
+else:
+    _other = _others[0]
+    _saved_dir = config.DATASET_DIR
+    _tp = load_test_pairs(_other)
+    print(f"  training sweep = {_train_sweep}, test sweep = {_other} "
+          f"({len(_tp)} pairs)")
+
+    _bad = [p for p in _tp if f"/datasets/{_other}/" not in p.single_psi]
+    if _bad:
+        print(f"  !! {len(_bad)} pair(s) re-rooted onto the WRONG sweep, e.g. "
+              f"{_bad[0].single_psi}")
+        print("     a transfer test would silently score the TRAINING data")
+        sys.exit(1)
+    print(f"  every path points into {_other}")
+
+    if config.DATASET_DIR != _saved_dir:
+        print(f"  !! config.DATASET_DIR left at {config.DATASET_DIR}, expected "
+              f"{_saved_dir} -- the redirect must be scoped")
+        sys.exit(1)
+    print("  config.DATASET_DIR restored after loading")
+
+    if not os.path.exists(_tp[0].single_psi):
+        print(f"  !! {_tp[0].single_psi} does not exist")
+        sys.exit(1)
+    print("  the field it points at exists on disk")
+
+# select_pairs: the filters must actually reduce the set. `if (x for x in xs)` is a
+# generator OBJECT and always truthy, so a bare genexp silently keeps everything --
+# which is exactly what --test-re-values did until 2026-08-04.
+_pool = [p for p in pairs_from_index() if p.both_converged]
+_re0 = sorted({float(p.re) for p in _pool})[0]
+_g0 = sorted({int(p.grid_nx) for p in _pool})[0]
+
+_by_re = select_pairs(_pool, re_values=[_re0])
+_by_grid = select_pairs(_pool, grids=[_g0])
+print(f"  select_pairs re={_re0:g}: {len(_by_re)} of {len(_pool)} pairs")
+print(f"  select_pairs grid={_g0}: {len(_by_grid)} of {len(_pool)} pairs")
+if len(_by_re) >= len(_pool) or not all(abs(p.re - _re0) < 1e-9 for p in _by_re):
+    print("  !! the Re filter is not filtering (bare generator expression?)")
+    sys.exit(1)
+if len(_by_grid) >= len(_pool) or not all(p.grid_nx == _g0 for p in _by_grid):
+    print("  !! the grid filter is not filtering")
+    sys.exit(1)
+
+try:
+    select_pairs(_pool, re_values=[99999.0])
+    print("  !! an absent Re was accepted instead of aborting")
+    sys.exit(1)
+except SystemExit as exc:
+    if "not present" not in str(exc):
+        raise
+print("  filters reduce the set, and an absent value aborts by name")
+
 # ------------------------------------------------------------------ real work, not just imports
 print()
 print("=" * 70)
