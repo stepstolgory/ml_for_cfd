@@ -537,24 +537,47 @@ one: irrotational flow is linear in ψ with linear BCs and IEEE negation is exac
 information. At Re ≥ 0 it does differ, but a ReLU convnet is not sign-equivariant, so a
 failure would confound "does not generalise" with "has never seen a negative field".
 
-**9b. Intermediate scales.** Scales 3, 6, 12, 24 → grids 96, 192, 384, 768, all with
-`log2_scale` values (1.585, 2.585, 3.585, 4.585) never seen, all *interior* to the trained
-range. Integer scales, so no solver change.
+**9b. Intermediate scales.** ✅ **DONE — `dataset_midscale`.** Scales 3, 6, 12, 24 → grids
+96, 192, 384, 768, none of them a power of two, all *interior* to the trained range.
+Integer scales, so no solver change.
+
+> **This is the clean unseen-grid test, and it turned out to subsume 9c.** Its
+> `(grid, eff_re)` coverage sits exactly **on** the training envelope — ratio 1.00 at every
+> grid — so nothing but the grid size moves. Acceptance passes. One caveat: it was run at
+> `NSNAP=3` rather than 0, which costs disk and nothing else (snapshot rows are excluded
+> from evaluation by default, and the converged rows' `snap_error` comes from
+> `single_error` either way). It has one early-stopped SP run, **80** at Re = 0.25.
 
 ```bash
 SCALES="3 6 12 24" sbatch --export=ALL,OUTROOT=.../dataset_midscale,NSNAP=0 scripts/submit_archer2.slurm
 ```
 
-**9c. Box size.** Only after Step 5 has landed.
+**9c. Box size.** ❌ **ABANDONED — the question is empty, and the sweep that was run does
+not ask it.** `dataset_mbase24` exists; keep it as a Level 3 geometry set, not as this.
 
-```bash
-sbatch --export=ALL,OUTROOT=.../dataset_mbase24,MBASE=24,NSNAP=0 scripts/submit_archer2.slurm
-```
+> **Two independent reasons, both measured 2026-08-06** (`diagnostics/geometry_span.py`).
+>
+> **The sweep that ran is a geometry change.** `-bbase/-hbase/-wrbase/-wbbase` are in base
+> units exactly like `-mbase`, so `MBASE=24` with the default holes puts the bottom hole at
+> 0.417 of the box instead of 0.3125 and makes it 33 % wider. It is **relL2 0.4939** from
+> the training geometry — larger than the whole trained Re span (0.3688). A failure on it
+> is ambiguous between "unseen geometry" and "wrong conditioning variable", which is the
+> exact ambiguity Step 5 was landed to remove.
+>
+> **And the question Step 5 was meant to unblock no longer exists.** `derive_params`
+> returns `eff_re`, `log2(grid_nx)` and `is_irrot` — **`scale` is not a feature**, so there
+> is nothing to decouple. Scaling the holes properly (`MBASE=96`, `bbase 30 hbase 45
+> wrbase 15 wbbase 15`) reproduces the training geometry **bit-identically**, and at the
+> standard `RES` that sweep sits exactly 3× outside the training `(grid, eff_re)`
+> envelope; scale `RES` by 1/3 to fix that and it *is* `mbase32` at 3× the scale. **Any
+> exactly-clean box-size sweep is bit-identical to the corresponding `mbase32` sweep.**
+>
+> Exact hole scaling also forces `32 | MBASE`, since `b_wid = 5·MBASE/32` and
+> `gcd(5,32) = 1` — 24 can never be exact. Rounded (`bbase 8 hbase 11 wrbase 4 wbbase 4`)
+> gets to relL2 0.0552, which is integer rounding alone.
 
-Use `MBASE=24`, not 25: the solver needs `n` divisible by `ntasks`, and 25 restricts you to
-{1, 5, 25} decompositions.
-
-`NSNAP=0` throughout — these are test sets, so snapshots are pointless.
+`NSNAP=0` throughout — these are test sets, so snapshots are pointless. (`midscale` was
+run at 3 by accident; harmless, see above.)
 
 ---
 
@@ -672,9 +695,14 @@ at 0.019, inside the paired noise floor. A null here is a result, not a failure.
 | Job dies at import with a numpy ABI `ValueError` | A pandas import reached the training path | `test_final.py` reproduces it; keep `cfd_resnet.py` free of pandas/scipy |
 | Test sweep evaluates suspiciously well | `_reroot` rebuilds paths under `config.DATASET_DIR`, so a second sweep's index rows land on the *training* sweep's files — and since every sweep shares the `re_*/…/psi_*.dat` layout, it loads silently | Fixed 2026-08-04 by the scoped `data._dataset_dir`; `test_final.py` asserts it. If it recurs, that assertion is the canary |
 | Transfer score much worse than validation on data you expect to match | The test sweep's index predates the `snap_error` column, so a `--snapshots train` model gets `log10 = −8` instead of the real error | Re-index the sweep with the current `dataset.py`. Measured at 0.3783 → 0.8598 on bit-identical fields |
-| New grid size batches at 2 samples | `build_loader`'s `caps` dict lists 32–1024 only and falls back to the minimum | Harmless for forward-only eval; add an entry if training |
-| Solver silently ignores a flag | The argument parser has **no `case default`** | Check `run_conditions.txt` and `strings` on the binary, never the log alone |
+| ~~New grid size batches at 2 samples~~ | ~~`caps` lists 32–1024 only~~ | **Fixed 2026-08-06** — `caps` is keyed on `set(dataset.grid_sizes)`. It had been silently affecting every transfer sweep (`midscale` is 96/192/384/768) |
+| Solver silently ignores a flag | The argument parser has **no `case default`** | Check `run_conditions.txt` and `strings` on the binary, never the log alone. The binary is now per-job: read `build_dir` off the `[sweep]` banner |
 | `[cv] 0 of N folds completed` in ~80 s | `FOLD_START` ≥ `CV_FOLDS`, so `seq` produced nothing | Job 14629554 did exactly this; check the resume index |
+| An `--export` value is ignored, or the sweep runs one scale | `--export` is **comma-delimited**, so `SCALES=3,6,12,24` arrives as `SCALES=3` | Set list-valued variables in the submitting shell: `SCALES="3 6 12 24" sbatch --export=ALL,… `. Check the `[sweep] scales` banner |
+| `make: ftn: Command not found` | The job did not inherit the login environment — usually a malformed `--export` (above) | The build now checks `FC` first and prints what is on `PATH`. `FC=mpif90` builds anywhere |
+| `cp: … Text file busy` when two sweeps run | They shared `F-MPI/build`, so one copied onto a binary the other was executing | **Fixed 2026-08-06** — `BUILD_DIR=build/$SLURM_JOB_ID` per job |
+| A sweep's last table row is not the fold you think | `job_id` was string-sorted, so `…f10` preceded `…f8` | **Fixed 2026-08-06** with a natural sort key. It had already caused a wrong sweep mean |
+| `--no-params` aborts at startup | The convergence planes ride inside the params vector | Pass `CONVERGENCE=0` too — and note that makes it a two-variable change against a `--snapshots train` baseline |
 
 ---
 
@@ -686,22 +714,36 @@ at 0.019, inside the paired noise floor. A null here is a result, not a failure.
 - Dead ζ-retarget tooling deleted; double `r_sp` load fixed.
 - `zeta_redundancy.py` run and its verdict recorded, with `--zeta-sp` added only if the
   measurement justifies it.
-- Conditioning moved to `log2(grid_nx)`, which unblocks the box-size test at zero cost.
+- Conditioning moved to `log2(grid_nx)`. This turned out to make the box-size test
+  *unnecessary* rather than possible — see below.
 - Run log records every model-changing flag plus folds completed.
-- `--test-dataset` evaluation path with condition filtering.
-- Three transfer sweeps generated, accepted, and the no-hole transfer scored zero-shot.
+- `--test-dataset` evaluation path with condition filtering, and `--plot-split` so the
+  figure can be drawn from the test sweep rather than a random split.
+- Geometry knobs on the sweep script, plus `FC`, `BUILD_DIR`, `ONLY_RUNS`, `DRYRUN` and a
+  `[sweep]` banner; `PARAMS` and `CONVERGENCE` on the GPU script.
+- `dataset_midscale` and `dataset_mbase24` generated, indexed and put through acceptance.
 
-**Then, in priority order**
+**Still to run**
 
-1. **`--snapshots train --no-convergence-feature`**, one 15-fold run. The snapshot result
-   currently measures the *training scheme* (`in_ch=10` against the baseline's 8, because
-   `--snapshots train` also switches on the two convergence planes). This arm separates the
-   data-volume effect from the conditioning planes and makes the claim attributable.
-2. **`snap8` + `--snapshots train`**, background only, in 12 h chunks. Low value now that
-   `snap3` has answered the question; it only tests whether more rungs help further.
-3. **Level 2 extrapolation** — 1000² before 2048², because scale 31.25 puts `log2_scale` at
-   4.97 (inside the trained range) while 2048² is 6 (outside it). Needs `NUMITER=2e7` and
-   `-windowsize 160000`.
+1. **The Level 3 geometry sweeps** — `dataset_geomfar` (`BBASE=2 HBASE=25`) and
+   `dataset_geomwide` (`BBASE=16 HBASE=8 WRBASE=3 WBBASE=8`), both `NSNAP=0`, then
+   zero-shot with `analyse_checkpoint --test-dataset`. **This is the priority**: it is the
+   only open question that is not a variation on something already answered, and it needs
+   no GPU.
+2. **Level 2, 2048²** — `NUMITER=2e7`, `MAX_TASKS=1024`, `sbatch --nodes=8`, 8–9 Re.
+   `-windowsize` is now automatic (grid-anchored: 160000 at 2048²). Check the result
+   against `ladder_fit.py`'s predicted median interval **[21 440, 39 947]**, not by eye.
+3. **Re = 3.7 and Re = −1 held out** — `HELD_RE` on `correction_gpu.slurm`, no new data.
+   A smoke test at n = 5, but free, and the only endpoint test that exists.
+4. **The three early-stopped SP runs** — repair with `ONLY_RUNS` (HANDOFF, "Repairing a
+   few runs in a finished sweep") or exclude those Re at evaluation. Excluding is usually
+   the better trade on a test set.
+5. **`snap8` + `--snapshots train`**, background only. Low value now that `snap3` has
+   answered the question; it only tests whether more rungs help further.
 
 **Do not re-open:** `--laplacian`, `--r-sp`, the ζ retarget, `single_error` as a feature,
-or width 256. All are recorded as settled in HANDOFF with the measurements that closed them.
+width 256, **`--no-convergence-feature`** (job 14653101, all 4 folds above 7.0), **a
+box-size `MBASE` sweep** (logically empty — `scale` is not a conditioning feature, and any
+clean version is bit-identical to an `mbase32` sweep), **`-wbbase 0` as a way to remove a
+hole** (it is a one-cell hole at full flux), and **any sweep needing `re_in > 3.7`** (it
+diverges at every scale). All recorded as settled in HANDOFF with the measurements.

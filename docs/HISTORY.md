@@ -1423,6 +1423,94 @@ Caveat worth stating: n = 5 folds, so this rules out a *large* gain, not a small
 already known to be under 0.08, and §2b is a better use of the slot.
 
 
+## Completed work items — moved out of HANDOFF 2026-08-06
+
+The generalisation-stage infrastructure, the two bugs it uncovered, and one closed
+experiment. All of it is settled; HANDOFF carries only the conclusions.
+
+### Tutorial Step 8 — geometry knobs, and the two bugs that blocked them
+
+**`--export` never worked for any sweep parameter.** Every one was a plain assignment, so
+Slurm exported the value and the script overwrote it one line later. Only `OUTROOT`,
+`RESUME` and `COMPILER` ever took. The tutorial's own Step 9 command,
+`--export=ALL,OUTROOT=…,SCALES="3 6 12 24",NSNAP=0`, therefore ran the **default** scales
+with snapshots **on**, into the right directory — and the scales had to be edited by hand.
+All parameters are now `${VAR:-default}`, with a `[sweep]` banner printing every resolved
+value and `DRYRUN=1` printing every command line without launching.
+
+**And a second, worse one on top of it:** `--export` is *itself* comma-delimited, so
+`SCALES=4,8,16,32` arrives as `SCALES=4` plus three bare tokens. That is the correct fix
+for the first bug being defeated by the syntax used to apply it. Worse, the malformed list
+broke environment inheritance badly enough that the Cray wrapper left `PATH`, surfacing as
+
+```
+make: ftn: Command not found
+make: *** [Makefile:75: build/precision_mpi.o] Error 127
+```
+
+— a Makefile line number pointing at neither `--export` nor the module system. The working
+form sets list-valued variables in the submitting shell. The build now also loads
+`PrgEnv-*` explicitly, takes `FC=` as an override, and checks the wrapper exists before
+building, printing which of `ftn`/`mpif90`/`gfortran`/`crayftn`/`module` are on `PATH`.
+
+**Three more found in the same pass**, all silent: `MBASE` sized the rank-divisibility
+check but never reached the solver, so setting it validated the wrong grid; rank counts
+used `min(n, MAX_TASKS)`, a divisor only for power-of-two grids, which skipped scale 32 at
+`NBASE=24` outright; and the window width was anchored on scale 16 rather than N = 512,
+the same thing only at `MBASE=32`.
+
+### Concurrent sweeps — the shared build directory
+
+Both drivers built into the same `F-MPI/build`, which breaks concurrency twice over:
+`build_prec()` runs `make clean` between precisions, so a second sweep deletes the first's
+objects mid-compile; and copying onto a binary another sweep is executing fails with
+`ETXTBSY`, *"Text file busy"*. The Makefile already threads `$(BUILDDIR)` through every
+rule, so a per-job override was the whole fix — no build-system change. Verified by
+reproducing the failure: copying onto a running binary gives the exact error, while
+rebuilding into a separate directory during a run succeeds.
+
+### The fold-ordering bug, and a wrong sweep mean
+
+`collect_runs.runs()` ended with `sorted(recs, key=lambda r: str(r["job_id"]))`, and a CV
+`job_id` is `<job>_cv15f<N>` — so a plain string sort put `…f10` before `…f8`. A 15-fold
+sweep finished across two submissions reached `ml_run_log.xlsx` as folds 0–7, 10–14, 8, 9.
+Every value was correct and only the row order was wrong, which is the worst way for a
+table to be wrong: the last row is not the fold you think it is.
+
+**It cost a wrong reading of the depth-8 sweep.** Fold 9's plateau, `0.5275 ± 0.0119`, was
+taken for the sweep mean of `0.6147 ± 0.3367`, turning a null into an apparent −0.065 win.
+Fixed with a natural sort key in `collect_runs`, `cv_readout` and `capacity_readout`.
+
+`cv_readout` now also reports the pooled plateau statistic over all folds × epochs, and
+prints the **variance split** — on the depth-8 sweep, 99.7 % of the pooled sum of squares
+is between-fold, so dropping that term leaves 0.019, which is epoch-to-epoch wobble and
+not an error bar on a configuration. It names the fold as the unit of replication and
+shows both standard errors side by side, because counting the 150 epochs as independent
+shrinks the interval by √10.
+
+A genuine measurement fell out of it: the **within-fold plateau scatter**, pooled across
+15 folds, is **0.0191** (depth 8) and **0.0132** (depth 6) — against 0.0065 from a single
+fold, and landing on the σ = 0.019 paired re-run floor by an independent route.
+
+### The retracted `dataset_highre` recipe — kept so it is not re-derived
+
+Proposed 2026-08-06 to fill the `(grid, eff_re)` corner the sweep design never visits: at
+1024² the model has only ever seen `eff_re ≤ 0.116`, against 3.7 at 32², because
+`eff_re = re_in/scale` ties high Reynolds number to coarse grids. The proposal was
+
+```
+RES="4 6 8 11 14" SCALES="8 16 32"   # eff_re up to 0.44 at 1024^2
+```
+
+on the reasoning that stability is a condition on the solver's post-scaling `re`, so a
+fine grid could carry a much larger `re_in`.
+
+**That reasoning is wrong and the sweep is impossible.** The user measured it the same
+day: `re_in > 3.7` diverges at *every* scale, including grid 128. The ceiling is on the
+input Reynolds number, so `eff_re ≤ 3.7/scale` is a hard solver constraint and the
+training envelope is the reachable envelope. Recorded because the argument is seductive —
+the `re = re_in/scalefactor` line in `cfd_mpi.f90` reads as though it should work.
+
 ## Retired diagnostics — removed from `machine_learning/diagnostics/` 2026-08-04
 
 Five scripts were deleted. Their findings are preserved here, because the rule that

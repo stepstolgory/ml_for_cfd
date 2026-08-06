@@ -54,13 +54,18 @@ bound** on the error a deployed model would make.
 **A technical risk specific to Level 2, worth knowing before the 2048² sweep is run.**
 The network is fully convolutional with normalised coordinate planes, so the *shape*
 head transfers to any resolution by construction. But the model conditions on
-`log2_scale`, and the trained range is scales 1–32, i.e. log2 0–5. 2048² is scale 64 →
-log2 **6**, outside it: the amplitude head would be extrapolating on a conditioning
+**`log2(grid_nx)`**, and the trained range is grids 32–1024, i.e. log2 **5–10**. 2048² is
+log2 **11**, outside it: the amplitude head would be extrapolating on a conditioning
 feature it has never seen, and the true amplitude grows ~4× per doubling. 1000×1000 is
-the *safer* extrapolation test despite sounding harder — scale 31.25 → log2 4.97, inside
-the range. The measured N²·ε ladder (5/20/95/458/1928/5459 eps across the five grids)
+the *safer* extrapolation test despite sounding harder — log2(1000) = 9.97, inside the
+range. The measured N²·ε ladder (5/20/95/458/1928/5459 eps across the five grids)
 is a candidate structural prior: impose that scaling on the amplitude head rather than
 asking it to learn the extrapolation.
+
+> Restated 2026-08-06. This paragraph used to be written in terms of `log2_scale` (trained
+> 0–5, 2048² at 6), which was correct until tutorial Step 5 moved the conditioning to the
+> grid. **The conclusion is unchanged** — 2048² outside, 1000² inside — because
+> `log2(grid) = log2(scale) + 5` on every sweep with a 32 base. Only the numbers moved.
 
 ## How this project is worked on — show the numbers, commit the script
 
@@ -146,11 +151,35 @@ ever removing it by hand.
 
 ---
 
-## Where things stand — 2026-08-04
+## Where things stand — 2026-08-06
 
 **Train on `dataset_snap3` with `--snapshots train`. Use width 128. Level 1 is met, at
 0.62, and snapshots improve on it. Adding physics as an input plane is a closed line, and
-so is retargeting the network — all four attempts failed. What is left is generalisation.**
+so is retargeting the network — all four attempts failed. What is left is generalisation:
+Level 3 geometry sweeps are specified and ready to submit, Level 2 has one reachable axis
+and one that the solver forbids.**
+
+> ### The solver's hard limit: `re_in > 3.7` diverges at EVERY scale
+>
+> **Measured by the user 2026-08-06, and it closes an axis this file previously proposed.**
+> The Jacobi stability ceiling is on the **input** Reynolds number, not on the solver's
+> post-scaling `re = re_in/scalefactor`. `re_in = 4` blows up at grid 128 just as it does
+> at grid 32.
+>
+> That was not the working assumption. The natural reading of `re = re_in/scalefactor` is
+> that the limit applies to the scaled value, so a fine grid could carry a much larger
+> `re_in`. It cannot.
+>
+> **What it forbids.** The model conditions on `eff_re = re_in/scale`, so its trained
+> envelope is `eff_re ≤ 3.7/scale` — 3.7 at 32², 0.116 at 1024². A sweep filling the
+> "high physical Re at a fine grid" corner would need `re_in > 3.7`, so **that corner is
+> physically unreachable with this solver** and the envelope is a hard constraint rather
+> than a design choice. A `dataset_highre` sweep was proposed on 2026-08-06 and is
+> **retracted** on this basis; the recipe is in HISTORY so nobody re-derives it.
+>
+> **What it leaves.** `2048²` is the only reachable Level 2 axis (see §5), and Re = 3.7
+> or −1 held out is the only endpoint test. Not fixed and not to be fixed — noted so no
+> future sweep is designed against a ceiling that is not there.
 
 | | |
 |---|---|
@@ -163,8 +192,14 @@ so is retargeting the network — all four attempts failed. What is left is gene
 | **Sweep script** | `scripts/submit_archer2.slurm` is now set to **`NSNAP=3`**, output root **`dataset_snap3`** (2026-08-03) — four SP fields per configuration, three snapshots plus the converged one. `SNAPRATIO` stays 1.4; re-measured at three rungs, and the retained ladder still spans 47× → 1.35× the converged correction, so this is a coarser sampling of the same interval and not a shorter one (`diagnostics/README.md`, "Three rungs keep the span"). **The sweep ran on ARCHER2 2026-08-03 and `dataset_snap3` exists**; index and acceptance are the next step, and the commands are under "Preparing `dataset_snap3`". |
 | **Branch** | **`machine_learning` carries everything, and is the branch to work on.** The ζ/snapshot arc merged into it 2026-08-02 (`zeta_field` / `r_sp_input` retired); **`dzeta_input` merged into it 2026-08-04 and is also retired** — 14 commits, the whole §2b arc from go/no-go to refutation, plus `poisson.py`, the ζ plumbing, the fold-pool fix and the HANDOFF/HISTORY split. `main` is the fallback. **Do not branch for the next experiment unless it is genuinely speculative**: the last two topic branches each carried one idea to a negative result, and both were merged anyway because most of their content was infrastructure, not the idea. Note the remote lags — `origin/machine_learning` needs a push after this merge. |
 | **§2b, the ζ retarget** | **CLOSED — it did not work.** Built in full and trained: job 14630530, `snap8`, `--snapshots none`, `--target dzeta`, width 128, 15 folds, plateau robust **2.716 ± 1.881** against 0.6240. Four times worse with an interval an order of magnitude wider, so this is a refutation, not an unresolved comparison. Step 0 had already measured the premise false — `ac(dzet)` 0.9972 vs `ac(c)` 0.9995 — and named it as the first thing to suspect. Full account in HISTORY. **Do not re-open.** `--target c` remains bit-identical to pre-retarget, so nothing else moved. |
-| **Snapshots** | **YES, and it is the first thing since width 128 that has worked.** Paired on 15 folds, `snap3` + `--snapshots train` against `14567818`: **−0.0681, 95 % CI [−0.1310, −0.0052], 13/15 folds better** — clear of zero and ~3.5× the paired noise floor. Two caveats travel with it: the *damped* metric does **not** separate (−0.0443, CI [−0.1045, +0.0158]), and `--snapshots train` also switches on the two convergence planes, so this measures the snapshot **training scheme**, not extra data alone. See below. |
-| **What is still open** | Whether the method transfers to a geometry it was not trained on. That is now the only large open question, and it is about the *data*, not the target — which is where every recent result has pointed. |
+| **Snapshots** | **YES, and it is the first thing since width 128 that has worked.** Paired on 15 folds, `snap3` + `--snapshots train` against `14567818`: **−0.0681, 95 % CI [−0.1310, −0.0052], 13/15 folds better** — clear of zero and ~3.5× the paired noise floor. One caveat travels with it: the *damped* metric does **not** separate (−0.0443, CI [−0.1045, +0.0158]). The second caveat this row used to carry — that `--snapshots train` bundles the two convergence planes, so the gain could not be attributed — **is now answered and is not a caveat**: see the next row. |
+| **The convergence planes** | **LOAD-BEARING, not a bundled extra — and this closes what was the #1 follow-up.** `--snapshots train --no-convergence-feature`, 4 folds, all **above 7.0** robust against a ~0.53 baseline, so the run was stopped early. That is ~26–34 σ on a fold-to-fold σ of 0.19–0.25, with all four folds agreeing: 4 folds is conclusive and 15 would only narrow an interval around it. **Mechanism, and it is the one the feature was designed against.** With `snap3`, 3 of every 4 training samples are snapshots whose corrections span 47× → 1.35× the converged one; validation is converged-only; and the two planes are the only thing distinguishing the regimes (the error populations *overlap* at 1024², so a threshold would not work either). Remove them and the network sees four near-identical inputs per configuration with targets spanning ~47×, and predicts a central value — an amplitude over-prediction of `f ≈ 7–8`, exactly what `improvement ≈ √((f−1)² + f²ε²)` gives for a score of 7. **So the components are not separable, and asking to attribute the −0.0681 to "data volume alone" is not a meaningful question.** Report snapshot augmentation as a *scheme*: extra data plus the conditioning that makes it usable. |
+| **Level 3 sweeps** | **Specified, not yet run.** `dataset_geomfar` (`BBASE=2 HBASE=25`) and `dataset_geomwide` (`BBASE=16 HBASE=8 WRBASE=3 WBBASE=8`), both `NSNAP=0`. Moved holes, *not* a removed hole — `-wbbase 0` does not remove one (see "Questions that are settled"). Measured justification in `diagnostics/geometry_span.py`: moving the holes shifts the field **0.53–0.69** against **0.3688** for the whole trained Re span, and at Re ≥ 0 moves the correction shape about as much as Re does. **Weight the sweep toward Re ≥ 0** — at Re = −1 the correction shape barely moves (corr +0.99), so those rows test almost nothing. |
+| **Transfer sweeps already on disk** | `dataset_midscale` (grids 96/192/384/768 from `MBASE=32` scales 3/6/12/24) and `dataset_mbase24`. **Both have early-stopped SP runs at their finest grid** and neither is a box-size test — see the two rows below. `midscale` is the clean unseen-grid test: its `(grid, eff_re)` coverage sits exactly **on** the training envelope, ratio 1.00 at every grid, so nothing but the grid size moves. |
+| **`dataset_mbase24`** | **A geometry sweep, not a box-size sweep**, and it cannot answer what it was built for. The hole parameters are in base units like `-mbase`, so `MBASE=24` with the default holes puts the bottom hole at 0.417 of the box instead of 0.3125 and makes it 33 % wider. Measured: it is **relL2 0.4939** from the training geometry — larger than the whole trained Re span (0.3688) and comparable to a deliberate transfer geometry (0.5292). Keep it as a **Level 3** test set; a failure on it cannot be read as a conditioning result. |
+| **Box-size testing** | **Logically empty after Step 5 — do not run `mbase96` or anything like it.** `derive_params` returns only `eff_re`, `log2(grid_nx)` and `is_irrot`; **`scale` is not a feature**, surviving only inside `eff_re`. So there is nothing left to decouple. And an `MBASE=96` sweep at the standard `RES` sits exactly **3× outside** the training `(grid, eff_re)` envelope at every grid, so a failure would be an unseen-Reynolds result, not a box-size one. Scale `RES` by 1/3 to fix that and it becomes **bit-identical** to `mbase32` at 3× the scale (verified, relL2 0.0000). Any exactly-clean box-size sweep is bit-identical to the corresponding `mbase32` sweep. |
+| **Sweep acceptance** | `midscale` passes; `mbase24` **fails** the windowsize band. But the band `[250k, 430k]` is an **absolute** range calibrated on 1024² and both sweeps top out at 768², so it also gave **two false negatives**. Cohort-relative, three runs stopped at ≤0.52× their sweep's median iterations while every other run is ≥0.87×: `mbase24` runs **92** (Re 1.0) and **116** (Re 2.5), `midscale` run **80** (Re 0.25). All three have *lower* recorded error as well as fewer iterations — the dip an early stop catches. Repair with `ONLY_RUNS`, or exclude those Re at evaluation. |
+| **What is still open** | Whether the method transfers to a geometry it was not trained on (Level 3, sweeps specified above), and 2048² (Level 2, §5). Everything else is closed. |
 
 > ### Two dead snapshot sweeps, and the one live rule that came out of them
 >
@@ -358,11 +393,22 @@ list rather than requiring the directories be merged by hand.
    both or the result is overstated.
 2. **`--snapshots train` also switches on the convergence feature** — `paired_cv` prints
    `in_ch=8` for the baseline against `in_ch=10` for the candidate. `log10(snap_error)`
-   and the converged flag come in as two extra conditioning planes. That coupling is
-   deliberate (`main()` disables the feature without snapshots, where both planes would be
-   constants), but it means this measures the snapshot **training scheme**, not extra data
-   in isolation. Attributing the gain to data volume specifically needs a third arm,
-   `--snapshots train --no-convergence-feature`, at the cost of one more 15-fold run.
+   and the converged flag come in as two extra conditioning planes, so this measures the
+   snapshot **training scheme**, not extra data in isolation.
+
+   **That is now a finding rather than a caveat, and the third arm has been run.** Job
+   **14653101** (`snap3`, `--snapshots train --no-convergence-feature`, width 128) was
+   stopped after 4 folds with **every fold above 7.0** — against a baseline of ~0.53, so
+   the correction is making the field about ten times worse than predicting nothing. At
+   a fold-to-fold σ of 0.19–0.25 that is 26–34 σ with 4 of 4 folds agreeing, so stopping
+   early was correct; the remaining eleven would only narrow an interval around a
+   conclusion that is not in doubt.
+
+   **So the two are not separable, because they are not independent.** The planes are not
+   an extra that `--snapshots train` happens to bundle — they are a *precondition* for
+   snapshot augmentation to work at all. Report the −0.0681 as the effect of a **scheme**
+   (extra data plus the conditioning that makes it usable); "we cannot attribute the
+   gain" is the wrong framing and should not be repeated in the write-up.
 3. **Three rungs, not eight.** This is `snap3`. Whether the fuller `snap8` ladder does
    better is untested — job 14610381 tried and finished 2 of 15 folds.
 
@@ -439,10 +485,10 @@ all in the status table above; the evidence is in HISTORY under "Completed work 
 solve verified against scipy to 4e-16 and against a real 512² pair to 3.4e-4, with
 `diagnostics/tests/test_poisson.py` behind it. Correct, tested, currently unused.
 
-### 4. Three experiments on the snapshot data — two done, one owed
+### 4. Three experiments on the snapshot data — all three done, one physics item left
 
-*Reference. Scheduling is in the tutorial: the `--no-convergence-feature` arm is its first
-follow-up item; the physics loss is not scheduled at all.*
+*Reference. The `--no-convergence-feature` arm was the tutorial's first follow-up and is
+now closed; the physics loss is not scheduled at all and is the only item still open here.*
 
 All at width 128, all cross-validated, all paired against the leave-one-out result on the
 same folds.
@@ -460,9 +506,13 @@ same folds.
   14621620 + 14634553, paired **−0.0681, CI [−0.1310, −0.0052], 13/15 better**. It did
   beat the unaugmented folds on the *unaugmented* test set, which was the condition set
   here. Full result and its three caveats — damped does not separate, the convergence
-  planes come with it, and this is 3 rungs not 8 — under "Do snapshots help". **The one
-  follow-up worth a slot** is `--snapshots train --no-convergence-feature`, which would
-  separate the data-volume effect from the two extra conditioning planes.
+  planes come with it, and this is 3 rungs not 8 — under "Do snapshots help".
+  ~~**The one follow-up worth a slot** is `--snapshots train --no-convergence-feature`.~~
+  **DONE 2026-08-06, job 14653101 — and it does not decompose the way the question
+  assumed.** Every one of 4 folds above **7.0**, i.e. ten times worse than predicting
+  nothing, so the run was stopped. The conditioning planes turn out to be a
+  *precondition* for snapshot augmentation, not a bundled extra. See "Do snapshots
+  help", caveat 2.
 - **The physics loss, re-tested properly.** The earlier rejection (job 14519841) does not
   hold, for two reasons: `physics_residual()` masked to Re = −1 while `pick_held_out_re()`
   draws validation from the *interior*, so Re = −1 was always in training and validation
@@ -477,30 +527,53 @@ same folds.
 *Reference for the constraints. The tutorial lists this as its third follow-up item and
 does not schedule it in scope; the numbers below are what it points back to.*
 
+> **Only two of the three axes below are reachable, and the numbers were rewritten
+> 2026-08-06.** The conditioning feature is `log2(grid_nx)` since tutorial Step 5, not
+> `log2(scale)`, so the trained range is **5–10** (grids 32–1024) rather than 0–5. The
+> conclusions are unchanged — 1000² inside, 2048² outside — but the figures this section
+> used to quote were the pre-Step-5 ones.
+
 1. **Re = 3.7 held out** — ready now, no new data:
    `sbatch --export=ALL,HELD_RE=3.7,WIDTH=128 archer2/correction_gpu.slurm`. Caveat: 5
    validation samples, one per grid. A smoke test, not a measurement. `HELD_RE=-1` is more
    interesting — a different flow regime rather than a larger Reynolds number.
+   **This is the only endpoint test available**, because `--cv-folds` and `--held-out-re`
+   both draw from the interior by construction.
 2. **1000×1000 before 2048²**, counter-intuitively. 1000 is not a multiple of the 32 base
-   so it needs `-mbase/-nbase`, but scale 31.25 puts `log2_scale` at 4.97, **inside** the
-   trained range of 0–5. **2048² is scale 64 → `log2_scale` = 6, outside it**, so the
-   amplitude head would extrapolate on a conditioning feature it has never seen while the
-   true amplitude grows ~4× per doubling. The network is fully convolutional with
-   normalised coordinate planes, so the *shape* head transfers by construction — the risk
-   is entirely in the amplitude head.
-3. **2048² sweep.** The N²·ε ladder is fitted and justifies the extrapolation: exponent
-   **2.058**, 95 % CI **[1.922, 2.193]**, R² 0.916 on 85 pairs, N² inside the interval
-   (`diagnostics/ladder_fit.py`). It predicts a 2048² median of **29 265 eps**, and the
-   median should land in **[21 440, 39 947]** — check the sweep against *that*, not the much
-   wider single-run interval. Needs `NUMITER=2e7` (8e6 is *below* the projected DP
-   requirement of up to 1.29e7 — hitting the cap reproduces the exact bug that produced
-   `dataset_converged`), `-windowsize 160000` (the stopping margin scales as N²),
-   `MAX_TASKS=1024`, and 8–9 Re rather than 17 since it is a held-out test set. ~7 h at 8
-   nodes.
+   so it needs `-mbase/-nbase`, but `log2(1000) = 9.97` is **inside** the trained 5–10.
+   **2048² is `log2(grid) = 11`, outside it**, so the amplitude head would extrapolate on
+   a conditioning feature it has never seen while the true amplitude grows ~4× per
+   doubling. The network is fully convolutional with normalised coordinate planes, so the
+   *shape* head transfers by construction — the risk is entirely in the amplitude head.
+   **Marginal value is lower than it looks:** `dataset_midscale` already covers
+   96/192/384/768, none of them powers of two, so "a grid the model has not seen" is
+   tested. 1000² only moves it nearer the top of the range.
+3. **2048² sweep** — the headline Level 2 claim, and now cheaper to launch than this
+   section used to say. The N²·ε ladder is fitted and justifies the extrapolation:
+   exponent **2.058**, 95 % CI **[1.922, 2.193]**, R² 0.916 on 85 pairs, N² inside the
+   interval (`diagnostics/ladder_fit.py`). It predicts a 2048² median of **29 265 eps**,
+   and the median should land in **[21 440, 39 947]** — check the sweep against *that*,
+   not the much wider single-run interval. Needs `NUMITER=2e7` (8e6 is *below* the
+   projected DP requirement of up to 1.29e7 — hitting the cap reproduces the exact bug
+   that produced `dataset_converged`), `MAX_TASKS=1024` with `sbatch --nodes=8`, and 8–9
+   Re rather than 17 since it is a held-out test set. ~7 h at 8 nodes.
+   **`-windowsize` no longer needs setting by hand:** the sweep script anchors it on the
+   grid, so 2048² gets `10000 × 2048²/512² = 160000` automatically — exactly the value
+   this section used to instruct you to pass.
 
-**Before evaluating at any new resolution:** `build_loader`'s `caps` dict in
-`cfd_resnet.py` lists 32–1024 only and falls back to `min(...)` = 2. Add an entry and check
-peak memory — forward-only under `no_grad` should be cheap, but it has never been run.
+> **The fourth axis does not exist.** A "high physical Re at a fine grid" sweep was
+> proposed on 2026-08-06 to fill the corner where `eff_re` is large and the grid is fine,
+> and it is **impossible**: `re_in > 3.7` diverges at every scale, so `eff_re ≤ 3.7/scale`
+> is a hard solver constraint rather than a sweep-design choice. The training envelope
+> *is* the reachable envelope. See the note under "Where things stand"; the retracted
+> recipe is in HISTORY so it is not re-derived.
+
+**Evaluating at a new resolution is no longer blocked.** `build_loader`'s `caps` dict used
+to be a hardcoded 32–1024, so any other grid fell through to the sampler's minimum of 2 —
+silently, and it had already been happening on every transfer sweep (`midscale` is
+96/192/384/768). It is now keyed on `set(dataset.grid_sizes)`, identical on 32–1024 so no
+trained result moves. Peak memory at 2048² forward-only under `no_grad` still has never
+been measured.
 
 ### 6. Level 3 — transfer — THE PRIORITY, and the tutorial builds it
 
@@ -599,7 +672,7 @@ rule this would now be deprioritised. **It should not be**, for two reasons:
 ### The freeze
 
 End date 28 August, minus report and presentation time. **Freeze new experiments around
-14 August** — that is **10 days from 2026-08-04**. After that: regenerate
+14 August** — that is **8 days from 2026-08-06**. After that: regenerate
 `docs/ml_run_log.xlsx`, re-read the decompositions at the final configuration, and write
 up. A result landing the week before the deadline cannot be checked properly, and this
 project's history is largely a history of results that needed checking.
@@ -637,6 +710,40 @@ more than three half-run experiments.
   mode, and the bridge between them is the inverse Laplacian that `poisson_check.py`
   already showed failing at inference. The earlier guess that r_sp was rounding noise is
   **wrong** — it is 87.8× the rounding floor at 1024².
+- **Can the snapshot gain be attributed to data volume alone?** **No — the question does
+  not decompose.** Job **14653101** (`snap3`, `--snapshots train --no-convergence-feature`,
+  width 128) put **all 4 folds above 7.0** against a ~0.53 baseline and was stopped early;
+  at σ = 0.19–0.25 that is 26–34 σ with 4 of 4 agreeing. Removing `log10(snap_error)` and
+  the `is_conv` flag leaves the network unable to tell a snapshot from a converged field —
+  which is what the feature was added for, and the error populations *overlap* at 1024²,
+  so it cannot be recovered from the input. **The planes are a precondition for snapshot
+  augmentation, not an optional extra**, and the −0.0681 is the effect of the whole
+  scheme. **Do not re-run this arm**, and do not describe the snapshot result as
+  "unattributable". *Mechanism inferred, not yet measured — see the amplitude check below.*
+- **Can the convergence planes be dropped, to attribute the snapshot gain to data volume?**
+  **No, and the question does not decompose.** Job 14653101, `--snapshots train
+  --no-convergence-feature`, stopped after 4 folds with **all 4 above 7.0** against a ~0.53
+  baseline. The planes are a *precondition* for snapshot augmentation, not a bundled
+  extra: without them a snapshot and a converged field are indistinguishable inputs with
+  targets spanning 47×, and the network predicts a central value — `f ≈ 7–8` amplitude
+  over-prediction. Report snapshot augmentation as a **scheme**. Do not re-run this.
+- **Does `-wbbase 0` remove the bottom hole?** **No — it is a one-cell hole at full flux.**
+  `-wbbase 0 -bbase 10` is **bit-identical** to `-wbbase 1 -bbase 9` (relL2 0.000e+00),
+  and the run converges and records `b_width=0`, so QC and the index both accept it. There
+  is no width that means "absent": the BC has two level sets joined by one ramp per hole,
+  so a single hole leaves the inlet flux nowhere to go. `-wrbase 0` zeroes the whole BC
+  instead, giving `psi ≡ 0`, `bnorm = 0` and `error = NaN`. The solver refuses widths < 1
+  since 2026-08-06. **Level 3 moves the holes.** (`diagnostics/geometry_span.py`)
+- **Is a box-size (`MBASE`) sweep worth running?** **No — it is logically empty after
+  Step 5.** `derive_params` returns `eff_re`, `log2(grid_nx)` and `is_irrot`; `scale` is
+  not a feature, so there is nothing left to decouple. `MBASE=96` at the standard `RES`
+  sits exactly 3× outside the training `(grid, eff_re)` envelope, and scaling `RES` to fix
+  that makes it **bit-identical** to `mbase32` at 3× the scale. Any exactly-clean box-size
+  sweep is bit-identical to the corresponding `mbase32` sweep. `dataset_midscale` is the
+  clean unseen-grid test and already exists.
+- **Can a sweep reach high physical Re at a fine grid?** **No.** `re_in > 3.7` diverges at
+  every scale (measured 2026-08-06), so `eff_re ≤ 3.7/scale` is a hard solver constraint.
+  The corner is unreachable; do not design a sweep against it.
 - **What is the paired noise floor?** **σ = 0.019.** Two runs of an identical
   configuration (14567818, 14562431) differ by +0.0014 ± 0.0192 — GPU non-determinism.
   Any paired effect smaller than this is not a result.
@@ -1028,6 +1135,35 @@ other twelve. `sweep_acceptance.py` runs this check, so it no longer has to be d
 > now cost three GPU allocations whose only symptom was a *missing* log field. An
 > `ERROR: unrecognised argument` abort would convert the whole class from silent to loud,
 > and it is a dozen lines.
+
+### Repairing a few runs in a finished sweep
+
+Added 2026-08-06 for the three early-stopped SP runs in `dataset_mbase24` (92, 116) and
+`dataset_midscale` (80). The constraint that shapes the whole procedure:
+**`merge_sp_repair.py` can only splice a repair into a base sweep if the run numbers
+match**, and run numbers come from sweep *position* —
+`nrun = 1 + ((prec_i·N_RES + re_i)·N_SCALES + scale_i)`. So a repair must **not** trim
+`RES` or `SCALES` to the runs it wants: that changes `N_RES`/`N_SCALES` and renumbers
+everything. Keep the full lists and select with `ONLY_RUNS`.
+
+**Look the numbers up in the base sweep's `inputs.dat`** rather than recomputing them —
+the `run_number` column is authoritative and the arithmetic is exactly what goes wrong.
+
+```bash
+cd /work/e609/e609/smikoyan && SCALES="4 8 16 32" ONLY_RUNS="92 116" sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_mbase24_repair,MBASE=24,NBASE=24,NSNAP=0,WINDOWSIZE_BASE=40000 scripts/submit_archer2.slurm
+```
+
+```bash
+cd /work/e609/e609/smikoyan && python3 scripts/merge_sp_repair.py --base data/datasets/dataset_mbase24 --repair data/datasets/dataset_mbase24_repair --out data/datasets/dataset_mbase24_fixed
+```
+
+`merge_sp_repair` replaces `psi_<nrun>.dat` and patches the metadata row, but **not**
+`zet_` or snapshot files. On a sweep with `NSNAP > 0` the repaired run's snapshots are
+still the early-stopped ones, so copy them across before indexing.
+
+**Weigh this against simply excluding.** Three pairs of 136 are affected. Dropping the
+affected Re at evaluation (`--test-re-values`, listing the values to *keep*) costs 4 and 8
+pairs and needs no sweep at all. On a test set that is usually the better trade.
 
 ### Building the dataset on ARCHER2
 
@@ -1457,3 +1593,44 @@ Three things about the construction, because the obvious reading is wrong on eac
 > `diagnostics/README.md` records for them. The fix is to move each script's `use_dataset`
 > call below the import, or give `poisson_check` a `__main__` guard — left alone because it
 > changes which sweep three published-number diagnostics read. **Decide before the write-up.**
+
+### Flags added 2026-08-06 — geometry, repair, and the arms that had no knob
+
+Solver (`F-MPI` only):
+
+| flag | default | what it does |
+|---|---|---|
+| *(guard)* | — | `-wrbase`/`-wbbase` **< 1 now aborts**, after the broadcast so every rank stops together. A zero-width hole is a one-cell hole at full flux, not an absent one. |
+
+`scripts/submit_archer2.slurm` — **every** parameter is now `${VAR:-default}` and therefore
+overridable. Before this, only `OUTROOT`, `RESUME` and `COMPILER` were; the rest were plain
+assignments that overwrote whatever `--export` had set, silently.
+
+| knob | default | what it does |
+|---|---|---|
+| `WRBASE WBBASE HBASE BBASE` | 5 5 15 10 | Hole widths and positions, in base units. Widths must be ≥ 1. |
+| `MBASE NBASE` | 32 32 | Box size at scale 1. **`NBASE` is the decomposed axis** — it drives the rank-divisibility check. `MBASE` used to size that check without reaching the solver, so setting it validated the wrong grid. |
+| `FC` | `ftn` | Fortran wrapper. `FC=mpif90` builds anywhere. The build now *checks* it exists and prints what is on PATH rather than failing inside the Makefile. |
+| `BUILD_DIR` | `build/$SLURM_JOB_ID` | Per-job build output, which is what makes **concurrent sweeps possible** — see "Checking a sweep". `BUILD_DIR=build` shares one deliberately. |
+| `ONLY_RUNS` | *(all)* | Run only these run numbers. **This is what makes a repair sweep possible**: `merge_sp_repair.py` needs matching run numbers, and those come from sweep position, so a repair must keep the full `RES`/`SCALES` and select here instead of trimming them. |
+| `DRYRUN` | 0 | Print every resolved command line, build and launch nothing. |
+| `PRECISIONS RES SCALES CONVMODES TOLS NUMITER V_INFILL NSNAP SNAPRATIO WINDOWSIZE_BASE MAX_TASKS` | as before | Now actually overridable. |
+
+`machine_learning/archer2/correction_cv_gpu.slurm`:
+
+| knob | default | what it does |
+|---|---|---|
+| `PARAMS` | 1 | `0` passes `--no-params`, dropping the `eff_re`/`log2(grid)`/`is_irrot` conditioning planes. |
+| `CONVERGENCE` | 1 | `0` passes `--no-convergence-feature`. **Not independent of `PARAMS`** — the convergence planes ride inside the params vector, so `cfd_resnet.py:1253` aborts on `--no-params` without it. The script refuses the combination up front. `PARAMS=0` therefore implies a **two-variable** change against a `--snapshots train` baseline; test no-params against `14567818` (`--snapshots none`) instead if you want one variable. |
+
+**The resume line now echoes the full knob set.** It used to print `FOLD_START` alone, so a
+resumed job silently reverted to `dataset_spdpconv`, `WIDTH=64`, `DEPTH=6`,
+`SNAPSHOTS=none` — `--export=ALL` propagates the *submitting* shell, and a fresh login
+shell has none of these.
+
+> **`--export` is itself comma-delimited. Never put a comma in a value.**
+> `--export=ALL,SCALES=3,6,12,24` arrives as `ALL` / `SCALES=3` / `6` / `12` / `24`. Set
+> list-valued variables in the submitting shell and let `ALL` carry them:
+> `SCALES="3 6 12 24" sbatch --export=ALL,OUTROOT=… …`. This cost a job on 2026-08-06: the
+> malformed list broke environment inheritance badly enough that `ftn` left `PATH`, and it
+> surfaced as `make: ftn: Command not found` against a Makefile line number.

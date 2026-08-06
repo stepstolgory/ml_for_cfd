@@ -376,6 +376,17 @@ their own binary flag.
 > is. And check for sentinel values being silently treated as real numbers — this is a
 > very common, very quiet bug.
 
+> **Amended 2026-08-04, and the rule above is what forced the amendment.** `log2_scale`
+> was still the config-file parameter, not the one the system responds to: the amplitude
+> follows the **grid**, and `grid = 32·scale` only on sweeps with a 32 base. The feature
+> is now `log2(grid_nx)`, read from the field's own shape. On every sweep to date the two
+> differ by an exact additive constant that standardisation removes, so **every past
+> result reproduces unchanged** — but they part company the moment `-mbase` moves, which
+> is precisely when a transfer test would be reading them.
+>
+> A second-order consequence, measured 2026-08-06: once `scale` is not a feature at all,
+> a box-size sweep has nothing left to test. See HANDOFF, "Questions that are settled".
+
 ### 3.8 Augmentation must preserve the input→target relationship
 
 The original plan proposed random 256×256 crops to escape `batch_size=1`. That was

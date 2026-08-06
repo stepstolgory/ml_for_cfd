@@ -174,13 +174,28 @@ interrupted sweep can simply be re-run to **resume**.
 ### On ARCHER2 — `scripts/submit_archer2.slurm`
 
 The `srun` + Cray-modules counterpart. Copy the repo to a `/work` directory
-(compute nodes don't mount `/home`), edit the sweep parameters and budget code
-at the top of the script, then submit from the repository root:
+(compute nodes don't mount `/home`), set the budget code at the top, then submit
+from the repository root:
 
 ```bash
 sbatch scripts/submit_archer2.slurm                            # PrgEnv-cray (default)
 sbatch --export=ALL,COMPILER=gnu scripts/submit_archer2.slurm  # PrgEnv-gnu (no half)
 ```
+
+**Every sweep parameter is overridable from `--export`** — precisions, Reynolds
+numbers, scales, tolerances, box size and hole geometry (`WRBASE WBBASE HBASE
+BBASE MBASE NBASE`), `NSNAP`, `V_INFILL`, the compiler (`FC`), the build
+directory, and `ONLY_RUNS` for repairing individual runs. Nothing needs editing
+in the file.
+
+> **Two rules, both learned the hard way.** `--export` is itself
+> **comma-delimited**, so a list value must go in the submitting shell —
+> `SCALES="3 6 12 24" sbatch --export=ALL,OUTROOT=…` — or it silently truncates
+> to its first element. And **check before you spend an allocation**: `DRYRUN=1`
+> prints every resolved command line and launches nothing, while the `[sweep]`
+> banner records every knob in the first seconds of a real job.
+
+Sweeps build into `F-MPI/build/<job id>/`, so several can run concurrently.
 
 Post-process the result **locally** afterwards with `dataset.py`.
 
@@ -286,12 +301,19 @@ normalised shape and cannot express this.
 defect that invalidates the absolute numbers of anything trained on them — three a
 convergence bug, two a snapshot-dump bug. The Datasets sheet of `docs/ml_run_log.xlsx`
 records which and why, and `docs/HANDOFF.md`, "Dataset lineage", is the short version.
-**Train on `dataset_spdpconv`**, or on **`dataset_snap8`** if you need the vorticity dump
-or the convergence snapshots — its converged half is bit-identical to `dataset_spdpconv`,
-so the two are comparable by construction.
+**Train on `dataset_snap3` with `--snapshots train`** for the current best configuration,
+or on **`dataset_spdpconv`** for anything that has to be comparable with older runs;
+`dataset_snap8` is the same sweep with a fuller snapshot ladder. The converged half of all
+three is bit-identical, so they are comparable by construction.
 
 Check any new sweep with `machine_learning/diagnostics/sweep_acceptance.py` before
 training on it. Both of the snapshot-dump defects above would have been caught on the day.
+
+> **Read its windowsize check cohort-relatively.** The early-stop band is an *absolute*
+> iteration range calibrated on 1024² runs, so on a sweep whose finest grid is smaller it
+> both misses real early stops and can flag borderline ones. Compare each run at the
+> finest grid against that sweep's own median instead: anything below ~0.7× is suspect,
+> and an early stop shows *lower* recorded error as well as fewer iterations.
 
 `docs/HANDOFF.md` is the working document: current state and what to do next, and
 nothing else — once work is finished its narrative moves to `docs/HISTORY.md`, so
