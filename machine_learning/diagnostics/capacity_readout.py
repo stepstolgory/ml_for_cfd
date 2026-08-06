@@ -40,8 +40,14 @@ def sd(v):
     return math.sqrt(sum((x - m) ** 2 for x in v) / (len(v) - 1))
 
 
+def natural_key(text) -> list:
+    """f8 before f10. See collect_runs.natural_key for why plain string sort is wrong."""
+    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", str(text))]
+
+
 def load(job=None):
-    dirs = sorted(glob.glob(os.path.join(ML, "runs", f"{job or '*'}_w*_cv*f*")))
+    dirs = sorted(glob.glob(os.path.join(ML, "runs", f"{job or '*'}_w*_cv*f*")),
+                  key=natural_key)
     if not dirs:
         raise SystemExit("No capacity-sweep run directories found (…_w<W>_cv<K>f<N>)")
     if job is None:

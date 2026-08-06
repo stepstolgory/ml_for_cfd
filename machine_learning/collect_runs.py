@@ -166,6 +166,24 @@ UNKNOWN_DATASET = dict(
 )
 
 
+def natural_key(text) -> list:
+    """Sort key that orders embedded numbers numerically: f8 before f10.
+
+    A plain string sort on `job_id` put `14646356_cv15f10` before
+    `14646356_cv15f8`, so a 15-fold sweep finished across two submissions came out
+    of `runs()` as folds 0-7, 10-14, 8, 9. Every per-fold number was correct and the
+    ROW ORDER was not, which is the worst way for a table to be wrong -- reading the
+    last row as a summary is then off by one fold and nothing looks amiss. That
+    happened: fold 9's plateau (0.5275) was quoted as the sweep mean (0.6147).
+
+    Types stay comparable by position because re.split with a capturing group always
+    alternates non-digit, digit, non-digit, ..., beginning with a (possibly empty)
+    non-digit -- so even indices are always str and odd indices always int, and two
+    keys can never compare an int against a str at the same index.
+    """
+    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", str(text))]
+
+
 def _kv(line: str) -> dict[str, str]:
     """Pull key=value tokens out of a log line, ignoring bracketed prefixes."""
     return dict(re.findall(r"(\w+)=([^\s]+)", line))
@@ -595,7 +613,7 @@ def collect() -> list[dict]:
             rec["trust"] = meta["trust"]
             rec["notes"] = build_notes(rec)
             recs.append(rec)
-    return sorted(recs, key=lambda r: str(r["job_id"]))
+    return sorted(recs, key=lambda r: natural_key(r["job_id"]))
 
 
 # ---------------------------------------------------------------------------

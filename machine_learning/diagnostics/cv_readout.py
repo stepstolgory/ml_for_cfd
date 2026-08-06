@@ -42,6 +42,16 @@ NTRAIN = None
 NPARAMS = None
 
 
+def natural_key(text) -> list:
+    """Sort key that orders embedded numbers numerically: f8 before f10.
+
+    Same key as collect_runs.natural_key, duplicated rather than imported because
+    diagnostics/ does not import from the training path (collect_runs pulls in the
+    xlsx writer). See that docstring for why plain string sort was wrong.
+    """
+    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", str(text))]
+
+
 def mean(v):
     return sum(v) / len(v)
 
@@ -69,20 +79,24 @@ def load(job: str | None):
     jobs = [j.strip() for j in job.split(",") if j.strip()] if job else None
     if jobs:
         dirs = sorted(
-            d
-            for j in jobs
-            for d in glob.glob(os.path.join(ML, "runs", f"{j}_cv*f*"))
+            (
+                d
+                for j in jobs
+                for d in glob.glob(os.path.join(ML, "runs", f"{j}_cv*f*"))
+            ),
+            key=natural_key,
         )
         pattern = " , ".join(f"{j}_cv*f*" for j in jobs)
     else:
         pattern = os.path.join(ML, "runs", "*_cv*f*")
-        dirs = sorted(glob.glob(pattern))
+        dirs = sorted(glob.glob(pattern), key=natural_key)
     if not dirs:
         raise SystemExit(f"No CV run directories matching {pattern}")
     if jobs is None:
         latest = os.path.basename(dirs[-1]).split("_")[0]
         jobs = [latest]
-        dirs = sorted(d for d in dirs if os.path.basename(d).startswith(latest))
+        dirs = sorted((d for d in dirs if os.path.basename(d).startswith(latest)),
+                      key=natural_key)
     job = "+".join(jobs)
 
     # train_robust, gamma and the per-epoch curve live in the job log, one block per
@@ -130,7 +144,13 @@ def load(job: str | None):
                    mean=best["improvement"], dAmp=best["amp_log10"],
                    per_grid=[best["per_grid"][g]["imp_med"] for g in GRIDS],
                    train_robust=trains.get(f), re=held.get(f),
-                   plateau=(mean(curve[-10:]) if len(curve) >= 10 else None))
+                   plateau=(mean(curve[-10:]) if len(curve) >= 10 else None),
+                   # The scatter WITHIN the plateau window, kept so the pooled
+                   # statistic below can separate epoch-to-epoch wobble from
+                   # fold-to-fold spread. They differ by ~20x and only one of them
+                   # is an error bar on a configuration.
+                   plateau_sd=(sd(curve[-10:]) if len(curve) >= 10 else None),
+                   plateau_n=(len(curve[-10:]) if len(curve) >= 10 else 0))
         sp = os.path.join(d, "shrink.json")
         if os.path.exists(sp):
             s = json.load(open(sp))
@@ -160,13 +180,16 @@ def main(argv=None):
     print("1. IS THE CORRECTION HELPING AT ALL?")
     print("=" * 76)
     print(f"  {'fold':>5} {'held-out Re':>22} {'epoch':>6} {'robust':>8} "
-          f"{'gamma':>6} {'damped':>8} {'train':>7} {'val/train':>10}")
+          f"{'gamma':>6} {'damped':>8} {'train':>7} {'val/train':>10} "
+          f"{'plateau':>8} {'+-sd':>7}")
     for f in folds:
         gap = f["robust"] / f["train_robust"] if f.get("train_robust") else float("nan")
         print(f"  {f['fold']:>5} {str(f['re'] or '?'):>22} {f['epoch']:>6} "
               f"{f['robust']:>8.4f} {f.get('gamma', float('nan')):>6.2f} "
               f"{f.get('damped', float('nan')):>8.4f} "
-              f"{f.get('train_robust', float('nan')):>7.4f} {gap:>10.2f}")
+              f"{f.get('train_robust', float('nan')):>7.4f} {gap:>10.2f} "
+              f"{f['plateau'] if f.get('plateau') is not None else float('nan'):>8.4f} "
+              f"{f['plateau_sd'] if f.get('plateau_sd') is not None else float('nan'):>7.4f}")
 
     print(f"\n  undamped : {m:.4f} +- {s:.4f}   95% CI [{lo:.4f}, {hi:.4f}]")
     damped = [f["damped"] for f in folds if f.get("damped") is not None]
@@ -192,6 +215,44 @@ def main(argv=None):
               f"{max(f['robust'] - f['plateau'] for f in folds):+.4f}")
         print(f"  The plateau is the honest number: {'it also sits' if phi < 1.0 else 'its interval reaches'}"
               f" {'entirely below 1.0.' if phi < 1.0 else 'past 1.0.'}")
+
+        # Pooled over every plateau EPOCH, not just the per-fold means. Reported
+        # because the obvious way to combine the folds by hand is the grouped-sample
+        # formula, and it is worth having the answer printed rather than rebuilt in a
+        # spreadsheet -- that route has already produced a wrong sweep mean once.
+        #
+        #   xbar = sum(n_i xbar_i) / sum(n_i)
+        #   s    = sqrt{ [ sum (n_i - 1) s_i^2  +  sum n_i (xbar_i - xbar)^2 ] /
+        #                (sum n_i - 1) }
+        #
+        # With equal n_i the grand mean is just the mean of the fold means, so the
+        # only new information is the variance split -- and that split is the point.
+        pn = [f["plateau_n"] for f in folds]
+        psds = [f["plateau_sd"] for f in folds]
+        if all(pn) and all(x is not None for x in psds):
+            N = sum(pn)
+            grand = sum(n * p for n, p in zip(pn, plats)) / N
+            within = sum((n - 1) * s_ * s_ for n, s_ in zip(pn, psds))
+            between = sum(n * (p - grand) ** 2 for n, p in zip(pn, plats))
+            pooled = math.sqrt((within + between) / (N - 1))
+            frac = 100.0 * between / (within + between) if (within + between) else 0.0
+            print(f"\n  pooled over all {len(folds)} x {pn[0]} = {N} plateau epochs:")
+            print(f"    grand mean : {grand:.4f}")
+            print(f"    pooled sd  : {pooled:.4f}"
+                  f"   (within-fold {within:.4f} + between-fold {between:.4f}, "
+                  f"{frac:.1f}% between)")
+            print(f"    within-fold sd alone: "
+                  f"{math.sqrt(within / (N - 1)):.4f}"
+                  f"   <- epoch-to-epoch wobble, NOT an error bar on the run")
+            print(f"  THE UNIT OF REPLICATION IS THE FOLD, so n = {n}, not {N}.")
+            print(f"    se on the fold means : {pse:.4f}   <- use this")
+            print(f"    se if epochs counted : {pooled / math.sqrt(N):.4f}"
+                  f"   <- {pse / (pooled / math.sqrt(N)):.1f}x too small")
+            w_sd = math.sqrt(within / (N - 1))
+            print(f"  {pn[0]} epochs inside one fold are the same model scored {pn[0]} times;")
+            print(f"  the within-fold sd is {ps / w_sd:.0f}x smaller than the fold-to-fold")
+            print("  spread, so counting epochs as independent samples shrinks the")
+            print("  interval by ~sqrt(epochs) and manufactures significance.")
     print()
     # Read the verdict off the interval rather than asserting it. The sentence here
     # used to be written for the 5-fold sweep (mean 1.0324) and said "ABOVE it ...
