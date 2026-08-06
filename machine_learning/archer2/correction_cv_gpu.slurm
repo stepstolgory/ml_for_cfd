@@ -128,7 +128,9 @@ if [ "${TARGET}" != "c" ]; then TARGET_ARG="--target ${TARGET}"; fi
 #
 # This had NO knob until 2026-08-06, so --export=ALL,PARAMS=0 was silently ignored and
 # the job ran a duplicate baseline -- the exact failure mode the [cv] banner exists to
-# catch, which is why `params=` is printed below. Read it in the first minute.
+# catch, which is why `use_params=` is printed below. Read it in the first minute.
+# The field is use_params=, not params=: cfd_resnet's [config] banner already uses
+# `params` for the PARAMETER COUNT, and collect_runs parses that into a column.
 #
 # What it tests: the amplitude head conditions on Re and grid size, and the correction
 # amplitude spans orders of magnitude across grids, so removing them should hurt. If it
@@ -169,7 +171,7 @@ cd "${SLURM_SUBMIT_DIR}"
 echo "[cv] dataset=${DATASET} folds=${CV_FOLDS} from=${FOLD_START} width=${WIDTH}" \
   "depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING} loss=${LOSS}" \
   "laplacian=${LAPLACIAN} r_sp=${R_SP} snapshots=${SNAPSHOTS} target=${TARGET}" \
-  "params=${PARAMS} convergence=${CONVERGENCE}"
+  "use_params=${PARAMS} convergence=${CONVERGENCE}"
 echo "[cv] walltime budget ${WALL_SECONDS}s, reserving ${RESERVE}s"
 
 # --- sanity check: is a GPU actually visible? --------------------------------

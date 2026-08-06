@@ -81,6 +81,32 @@ DATASETS = {
         summary="Contains zeta fields and 3 extra snapshots. Use this one.",
         detail="Much shorter to run, snapshots seem to help.",
     ),
+    # --- transfer TEST sets. Never trained on; scored zero-shot with
+    # analyse_checkpoint.py --test-dataset. "Test set" rather than "Current" so a
+    # training run against one of these stands out in the log as a mistake.
+    "dataset_midscale": dict(
+        trust="Test set",
+        summary="Unseen grid sizes, everything else held fixed. The clean one.",
+        detail="MBASE=32 at scales 3/6/12/24 -> grids 96/192/384/768, none a power of "
+        "two and all interior to the trained range. Its (grid, eff_re) coverage sits "
+        "exactly ON the training envelope, ratio 1.00 at every grid, so nothing but "
+        "the grid size moves. Acceptance passes. Two caveats: run at NSNAP=3 by "
+        "accident (costs disk, nothing else -- snapshot rows are excluded from "
+        "evaluation and the converged rows' snap_error comes from single_error "
+        "either way), and run 80 (Re=0.25, 768^2) stopped early at 0.28x the cohort "
+        "median iterations. Repair it or drop Re=0.25 when scoring.",
+    ),
+    "dataset_mbase24": dict(
+        trust="Test set",
+        summary="A GEOMETRY sweep, not the box-size sweep it was built as.",
+        detail="MBASE=24 was run with the default 32-base hole parameters, which are "
+        "in base units too -- so every hole moved and widened in relative terms: "
+        "bottom hole at 0.417 of the box instead of 0.3125, and 33% wider. Measured "
+        "relL2 0.4939 from the training geometry, larger than the whole trained Re "
+        "span (0.3688). Usable as a Level 3 geometry test set; a failure on it CANNOT "
+        "be read as a conditioning result. Runs 92 (Re=1.0) and 116 (Re=2.5) at 768^2 "
+        "stopped early. See diagnostics/geometry_span.py, part 4.",
+    ),
 }
 
 # ---------------------------------------------------------------------------
@@ -154,6 +180,18 @@ DECOMP_NOTES = [
     "scores BETTER on val (0.462) than train (0.528).",
     "Cross-dataset deltas are indicative only -- 14519804 trained on the unconverged "
     "dataset_converged.",
+    "STALENESS WARNING (2026-08-06): every row above is width 64 on dataset_spdpconv or "
+    "dataset_converged, i.e. three model generations behind the current configuration "
+    "(width 128, dataset_snap3, --snapshots train). The 1.5:1 shape-over-amplitude "
+    "ratio is therefore a claim about the OLD model and has not been re-measured at "
+    "width 128. Re-derive before the write-up -- HANDOFF's freeze checklist asks for "
+    "exactly this -- with: python analyse_checkpoint.py runs/14621620_cv15f0/best.pt "
+    "--split both. It is one forward pass per oracle variant over both splits, so "
+    "budget tens of minutes on CPU rather than seconds.",
+    "The transfer figure is drawn from the same decomposition: analyse_checkpoint "
+    "--test-dataset <sweep> --plot writes the shape/amplitude/combined breakdown for "
+    "one pair of a sweep the model never saw, which is the field-level companion to "
+    "the Test ROBUST column on the Runs sheet.",
 ]
 
 UNKNOWN_DATASET = dict(
@@ -289,6 +327,9 @@ def _parse_block(
                 "target",
                 "snapshots",
                 "convergence",
+                # NOT the same as `params` above, which is the parameter COUNT. This is
+                # whether the conditioning planes are fed at all (--no-params).
+                "use_params",
             ):
                 if k in kv:
                     rec[k] = kv[k]
@@ -512,6 +553,7 @@ COLUMNS = [
     ("laplacian", "Laplacian", 10),
     ("r_sp", "r_sp", 7),
     ("convergence", "Convergence", 13),
+    ("use_params", "Params fed", 11),
     ("snapshots", "Snapshots", 12),
     ("target", "Target", 10),
     ("receptive_field", "RF", 6),
@@ -982,11 +1024,57 @@ def write_xlsx(recs: list[dict], out: str) -> None:
             "there is no --resume, so those lose everything past best.pt.",
         ),
         (
+            "Params / Params fed",
+            "TWO DIFFERENT THINGS with almost the same name. 'Params' is the "
+            "PARAMETER COUNT of the network (1798k at width 128). 'Params fed' "
+            "is whether the conditioning planes -- effective Re, log2(grid), "
+            "the irrotational flag -- are fed at all, i.e. the inverse of "
+            "--no-params. Recorded explicitly since 2026-08-06; before that a "
+            "no-params run was distinguishable only by arithmetic on in_ch.",
+        ),
+        (
+            "Convergence",
+            "Whether the two convergence planes -- log10(snap_error) and the "
+            "converged flag -- are fed. They ride INSIDE the params vector, so "
+            "'Params fed' False forces this False too. Switching them off "
+            "while training on snapshots is settled and catastrophic: job "
+            "14653101 scored above 7.0 on all 4 folds it ran, against ~0.53. "
+            "They are a precondition for snapshot augmentation, not an extra.",
+        ),
+        (
+            "Snapshots",
+            "Where partially converged SP fields are allowed. 'train' augments "
+            "the training set and validates on CONVERGED PAIRS ONLY -- the only "
+            "setting whose score is comparable with the rest of this sheet. "
+            "'both' also validates on snapshots, which measures an easier task.",
+        ),
+        (
+            "Test sweep / Test ROBUST / Test-val gap",
+            "Zero-shot evaluation on a sweep the model never trained on, from "
+            "test.json (written by cfd_resnet --test-dataset) or "
+            "transfer_<sweep>.json (written by analyse_checkpoint, no "
+            "retraining). The gap is Test ROBUST minus Best ROBUST: positive "
+            "means it generalised worse than it validated, which IS the "
+            "quantity a transfer claim rests on. Re-index any old sweep before "
+            "using it as a test set -- a missing snap_error column moved a "
+            "score 0.3783 -> 0.8598 on bit-identical fields.",
+        ),
+        (
             "Blank cells",
             "Genuinely missing, not zero. The log format grew over time: the "
             "earliest runs predate the improvement ratio, the robust "
             "aggregate, the amplitude head and the line recording which "
             "dataset was used.",
+        ),
+        (
+            "Row order",
+            "By job id, then by FOLD NUMBER. Until 2026-08-06 this was a plain "
+            "string sort, which put _cv15f10 before _cv15f8 -- so a 15-fold "
+            "sweep split across two jobs came out as folds 0-7, 10-14, 8, 9. "
+            "Every value was right and only the order was wrong, which is how "
+            "fold 9's plateau got read as the sweep mean. If you are reading a "
+            "single row as a summary, you are reading it wrong: use "
+            "diagnostics/cv_readout.py --job a,b.",
         ),
     ]
     for r, (k, v) in enumerate(glossary, 2):

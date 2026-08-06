@@ -1293,7 +1293,12 @@ def main():
         f"receptive_field={model.receptive_field} loss={args.loss} "
         f"padding={args.padding_mode} laplacian={args.use_laplacian} "
         f"r_sp={args.use_r_sp} target={args.target} "
-        f"snapshots={args.snapshots} convergence={args.use_convergence}"
+        f"snapshots={args.snapshots} convergence={args.use_convergence} "
+        # Recorded explicitly rather than left to be inferred from in_ch. --no-params
+        # drops three planes (five with the convergence pair), so a run without it was
+        # distinguishable only by arithmetic on in_ch -- and collect_runs' `params`
+        # column is the PARAMETER COUNT, which is a different thing with the same name.
+        f"use_params={args.use_params}"
     )
 
     optimiser = torch.optim.Adam(
