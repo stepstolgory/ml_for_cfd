@@ -46,6 +46,17 @@ def natural_key(text) -> list:
 
 
 def load(job=None):
+    """Gather a capacity sweep, keyed on (width, fold) rather than fold alone.
+
+    A capacity job trains several widths inside one SLURM job, so its run directories
+    are `<job>_w<W>_cv<K>f<N>` and both width and fold have to come out of the name.
+    That is the difference from `cv_readout.load`, and the reason `paired_cv.py` needs
+    `--baseline-tag`/`--candidate-tag` for these: without it, twenty directories would
+    collapse onto five fold indices.
+
+    Sorted with `natural_key` for the same reason as everywhere else -- a plain string
+    sort puts `f10` before `f8`, and `dirs[-1]` picks the job when `job` is omitted.
+    """
     dirs = sorted(glob.glob(os.path.join(ML, "runs", f"{job or '*'}_w*_cv*f*")),
                   key=natural_key)
     if not dirs:

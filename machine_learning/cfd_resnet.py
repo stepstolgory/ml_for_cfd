@@ -569,6 +569,22 @@ def physics_residual(shape_pred, amp_pred, batch, device, amp_stats):
 
 
 def build_loader(pairs, args, shuffle):
+    """The DataLoader for a set of pairs, in whichever size mode `args` asks for.
+
+    `--size-mode fcn` (the one used) keeps every field at its native resolution, so
+    batches are grouped by grid size -- fields of different sizes cannot be stacked.
+    `expand` pads everything to config.MAX_SIDE_LENGTH and is kept for comparison.
+
+    Which optional input planes the dataset builds is derived HERE rather than passed
+    in, so the trainer, analyse_checkpoint.py and the tests cannot disagree about it.
+    `plot_sample` in analyse_checkpoint.py mirrors this derivation deliberately and
+    must be kept in step -- it builds a one-pair dataset directly.
+
+    Every `args` lookup that can be absent goes through `getattr`. This function is
+    handed ad-hoc namespaces from three places, including ones rebuilt from checkpoints
+    that predate a flag, so a bare attribute access is a live breakage risk rather than
+    a style question -- see the comment below.
+    """
     transform = expand_transform if args.size_mode == "expand" else identity
     # getattr for the same reason make_input uses it: build_loader is handed ad-hoc
     # namespaces by analyse_checkpoint.py (rebuilt from a

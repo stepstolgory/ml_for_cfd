@@ -90,6 +90,27 @@ def pearson(x, y):
 
 
 def load(job: str | None):
+    """Gather one CV sweep into a list of per-fold records, sorted by fold number.
+
+    Two sources per fold, and both are needed: `best.json` / `shrink.json` in the run
+    directory give the selected epoch's metrics and the fitted gamma, while the job LOG
+    gives the held-out Re, the train-set robust value and the per-epoch curve the
+    plateau is computed from. That is why copying run directories under a single job
+    prefix does not work as a way to merge a split sweep -- the log blocks do not come
+    with them, and gamma and the held-out Re silently go missing for the copied folds.
+
+    `job` may name several ids, comma-separated, and they are unioned; a fold appearing
+    under more than one is an error rather than a silent overwrite, since that means the
+    ids are not one sweep. Omitting `job` takes the newest sweep on disk.
+
+    Ordering is by fold NUMBER. The directory glob is sorted with `natural_key` because
+    a plain string sort puts `_cv15f10` before `_cv15f8` -- which is what decides
+    `dirs[-1]` when `job` is omitted, and which cost a wrong sweep mean when the same
+    flaw was present in `collect_runs`.
+
+    Returns `(job_label, folds)`; each fold carries `plateau` and `plateau_sd` over the
+    last 10 epochs, so `main` can report the pooled statistic and its variance split.
+    """
     # `job` may be several ids, comma-separated. A 15-fold sweep does not fit a 12 h
     # wall, so it is routinely finished by a second job resuming at FOLD_START, whose
     # folds land under the new SLURM_JOB_ID. Naming one id then reports half a sweep

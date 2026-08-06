@@ -219,6 +219,23 @@ def resolve_plot_split(todo, cli):
 
 
 def plot_sample(model, splits, cli, device, dtype, args, rp_stats, amp_mean, amp_std):
+    """Draw the shape/amplitude/combined breakdown for ONE pair drawn from `splits`.
+
+    `splits` has already been narrowed by `resolve_plot_split`, so which split this
+    draws from is decided there; `pick_pair` then chooses within it and prints what it
+    picked, because a random sample you cannot identify afterwards is not a diagnostic.
+
+    Builds a one-pair dataset directly rather than scanning the full loader for a
+    match, which means it must mirror `build_loader`'s want_r_sp/want_zeta derivation
+    by hand -- see the comment at that call. The two must move together: they did not
+    until 2026-08-06, and plotting an --r-sp or --target dzeta checkpoint died on a
+    missing batch key.
+
+    Returns nothing; the figure goes to `cli.plot` (a path) or to the screen, and the
+    per-variant improvement ratios are printed. This is the field-level companion to
+    the aggregate table `report()` prints -- one sample, so read it for structure
+    rather than for a number.
+    """
     from torch.utils.data import default_collate
 
     from create_cfd_dataset import create_dataset, identity
