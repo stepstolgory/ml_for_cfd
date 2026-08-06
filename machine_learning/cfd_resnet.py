@@ -601,9 +601,15 @@ def build_loader(pairs, args, shuffle):
         # each grid size. Activation memory scales with area, so halve the batch for
         # each doubling of the side, relative to 256^2, with a floor of 2 -- the whole
         # point is to stop taking one-sample gradient steps.
+        # Keyed on the grid sizes ACTUALLY PRESENT, not a hardcoded 32..1024. The
+        # tuple was the six trained grids, so any other size missed the dict and
+        # SizeGroupedBatchSampler fell back to its minimum of 2 -- silently, and
+        # increasingly wrongly as the transfer sweeps arrived: dataset_midscale is
+        # 96/192/384/768 and got batch 2 at every one of them, and a 2048^2 Level 2
+        # sweep would too. Identical on 32..1024, so no trained result moves.
         caps = {
-            s: max(2, args.batch_size // max(1, (s // 256) ** 2))
-            for s in (32, 64, 128, 256, 512, 1024)
+            int(s): max(2, args.batch_size // max(1, (int(s) // 256) ** 2))
+            for s in set(dataset.grid_sizes)
         }
         loader = DataLoader(
             dataset,
