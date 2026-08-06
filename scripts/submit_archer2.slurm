@@ -57,18 +57,38 @@
 #   sbatch --export=ALL,OUTROOT=...,SCALES="3 6 12 24",NSNAP=0 ...
 # ran the DEFAULT scales with snapshots on, into the right directory.
 #
-# Overridable: OUTROOT RESUME COMPILER PRECISIONS RES SCALES CONVMODES TOLS
+# Overridable: OUTROOT RESUME COMPILER FC PRECISIONS RES SCALES CONVMODES TOLS
 #              NUMITER V_INFILL NSNAP SNAPRATIO WINDOWSIZE_BASE MAX_TASKS
 #              WRBASE WBBASE HBASE BBASE MBASE NBASE DRYRUN
 #
-#   # a moved-hole transfer sweep, no snapshots (test set), comma-separated lists:
+# ***  --export IS ITSELF COMMA-DELIMITED. NEVER PUT A COMMA IN A VALUE.  ***
+#
+# sbatch splits --export on commas, so
+#     --export=ALL,SCALES=3,6,12,24,NSNAP=0
+# arrives as ALL / SCALES=3 / 6 / 12 / 24 / NSNAP=0 -- the sweep runs ONE scale and
+# the bare numbers are read as names of variables to propagate. It is silent, and it
+# is the same failure the ${VAR:-default} change was made to stop.
+#
+# For a LIST-valued variable, set it in the submitting shell and let ALL carry it:
+#
+#   SCALES="3 6 12 24" RES="0 1 2 3" \
+#     sbatch --export=ALL,OUTROOT=/work/.../dataset_midscale,NSNAP=0 \
+#            scripts/submit_archer2.slurm
+#
+# Scalars are safe inline, since they contain no commas:
+#
 #   sbatch --export=ALL,OUTROOT=/work/.../dataset_geomfar,BBASE=2,HBASE=25,NSNAP=0 \
 #          scripts/submit_archer2.slurm
 #
+# A quoted value also survives (--export=ALL,SCALES="3 6 12 24") because the shell
+# passes it as one word and only commas split it -- but the environment form above
+# has one less thing to get wrong.
+#
 # CHECK IT FIRST. DRYRUN=1 prints every resolved command line and launches nothing:
-#   DRYRUN=1 SCALES=3,6 NSNAP=0 SLURM_SUBMIT_DIR=$PWD bash scripts/submit_archer2.slurm
-# The [sweep] banner at the top of the log does the same job for a real run, and a
-# MISSING field there is the stale-sync signature.
+#   DRYRUN=1 SCALES="3 6" NSNAP=0 SLURM_SUBMIT_DIR=$PWD bash scripts/submit_archer2.slurm
+# The [sweep] banner at the top of the log does the same job for a real run: it prints
+# `scales`, so a truncated list is visible in the first seconds. A MISSING field there
+# is the stale-sync signature.
 #
 # Tip: building can also be done once on the login node beforehand (faster than
 # inside the allocation); if the build/cfd_<prec>.exe executables already exist
@@ -81,15 +101,50 @@
 #   cray (default) : ARCHER2's default PrgEnv-cray (CCE) — supports half
 #   gnu            : PrgEnv-gnu (gfortran) — no half precision
 # cray-mpich comes with either PrgEnv module set and provides the MPI library.
+#
+# This block used to do NOTHING for cray, on the assumption that PrgEnv-cray is
+# already loaded. That assumption is not always true in a batch job -- a job whose
+# environment was not fully inherited has no `ftn` on PATH, and the failure surfaces
+# hundreds of lines later as
+#     make: ftn: Command not found
+#     make: *** [Makefile:75: build/precision_mpi.o] Error 127
+# which names the Makefile and says nothing about modules. So: load the module
+# explicitly, and CHECK the wrapper before building.
 COMPILER="${COMPILER:-cray}"
+
+# `module` is a shell function from the module-system init script, and a
+# non-interactive batch shell does not always have it. Source it if it is missing;
+# do not fail if it cannot be found, because the check below is the real gate.
+if ! command -v module >/dev/null 2>&1; then
+  for _init in /opt/cray/pe/modules/*/init/bash /usr/share/lmod/lmod/init/bash \
+    /etc/profile.d/modules.sh /etc/profile.d/lmod.sh; do
+    if [[ -r "$_init" ]]; then
+      # shellcheck disable=SC1090
+      . "$_init" && break
+    fi
+  done
+fi
+
 case "$COMPILER" in
-cray) ;; # PrgEnv-cray is the ARCHER2 default
-gnu) module load PrgEnv-gnu ;;
+cray)
+  # `|| true`: on a login node PrgEnv-cray is already loaded and reloading is a
+  # no-op, but a missing module system must not take the job down here -- the
+  # command -v test below gives a far better message.
+  command -v module >/dev/null 2>&1 && module load PrgEnv-cray 2>/dev/null || true
+  ;;
+gnu)
+  command -v module >/dev/null 2>&1 && module load PrgEnv-gnu 2>/dev/null || true
+  ;;
 *)
   echo "ERROR: COMPILER must be 'cray' or 'gnu' (got '$COMPILER')" >&2
   exit 1
   ;;
 esac
+
+# The Fortran wrapper to build with. `ftn` is the Cray driver and is what ARCHER2
+# wants; override it when the Cray PE is unavailable or when building anywhere else:
+#   sbatch --export=ALL,FC=mpif90 scripts/submit_archer2.slurm
+FC="${FC:-ftn}"
 
 set -euo pipefail
 
@@ -371,7 +426,7 @@ echo "[sweep] windowsize  : $WINDOWSIZE_BASE at 512^2, x(N/512)^2 above"
 echo "[sweep] v_infill    : $V_INFILL"
 echo "[sweep] nsnap       : $NSNAP   snapratio: $SNAPRATIO"
 echo "[sweep] geometry    : wrbase=$WRBASE wbbase=$WBBASE hbase=$HBASE bbase=$BBASE mbase=$MBASE nbase=$NBASE"
-echo "[sweep] max_tasks   : $MAX_TASKS   compiler: $COMPILER   dryrun: $DRYRUN"
+echo "[sweep] max_tasks   : $MAX_TASKS   compiler: $COMPILER   fc: $FC ($(command -v "$FC" 2>/dev/null || echo 'NOT ON PATH'))   dryrun: $DRYRUN"
 
 # --- Validate before spending the allocation --------------------------------
 # Every check here is for something that used to fail SILENTLY: a width of 0 ran
@@ -397,14 +452,41 @@ _avail_tasks=$((${SLURM_JOB_NUM_NODES:-1} * ${SLURM_NTASKS_PER_NODE:-128}))
 ((MAX_TASKS <= _avail_tasks)) ||
   _fatal "MAX_TASKS=$MAX_TASKS exceeds the $_avail_tasks tasks this allocation requested (#SBATCH --nodes x --ntasks-per-node)"
 
+# The compiler, checked HERE rather than discovered by make. `ftn: Command not found`
+# from inside a Makefile names a line number and an object file and points at neither
+# the module system nor this script, so it reads like a build bug when it is an
+# environment one.
+if ((DRYRUN == 0)) && ! command -v "$FC" >/dev/null 2>&1; then
+  echo "ERROR: Fortran wrapper '$FC' is not on PATH, so the build cannot start." >&2
+  echo "" >&2
+  echo "  COMPILER=$COMPILER, and 'ftn' comes from the Cray programming" >&2
+  echo "  environment. Usual causes, most likely first:" >&2
+  echo "" >&2
+  echo "  1. The job did not inherit the login environment. sbatch --export takes a" >&2
+  echo "     COMMA-separated list, so any --export that does NOT begin with ALL"  >&2
+  echo "     replaces the environment wholesale. Check the submit line starts" >&2
+  echo "     --export=ALL,..." >&2
+  echo "  2. The module system is not initialised in this shell. Try adding" >&2
+  echo "     'module load PrgEnv-cray' to the submit script, or submit from a" >&2
+  echo "     login shell that has it loaded." >&2
+  echo "  3. You are not on ARCHER2. Build with the local MPI wrapper instead:" >&2
+  echo "     sbatch --export=ALL,FC=mpif90 scripts/submit_archer2.slurm" >&2
+  echo "" >&2
+  echo "  Currently on PATH:" >&2
+  for _c in ftn mpif90 gfortran crayftn module; do
+    printf '    %-10s %s\n' "$_c" "$(command -v "$_c" 2>/dev/null || echo '-- not found')" >&2
+  done
+  exit 1
+fi
+
 # --- Build every precision with the ftn wrapper ------------------------------
 build_prec() {
   local prec="$1"
   make -C "$SRC_DIR" clean >/dev/null
   if [[ "$prec" == "double" ]]; then
-    make -C "$SRC_DIR" FC=ftn
+    make -C "$SRC_DIR" FC="$FC"
   else
-    make -C "$SRC_DIR" FC=ftn PREC="$prec"
+    make -C "$SRC_DIR" FC="$FC" PREC="$prec"
   fi
   cp "$SRC_DIR/build/cfd.exe" "$SRC_DIR/build/cfd_${prec}.exe"
 }
@@ -504,10 +586,10 @@ export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run her
 } >>"$COND_FILE"
 
 # --- Sweep ------------------------------------------------------------------
-# Commas accepted everywhere, and preferred when overriding via --export: Slurm
-# splits --export on commas but passes a quoted value through intact, so both
-# SCALES=3,6,12,24 and SCALES="3 6 12 24" work -- the comma form just has fewer
-# ways to lose its quoting between the shell, sbatch and the job script.
+# Commas are accepted here so a value can be written either way -- but DO NOT pass a
+# comma-separated list through `sbatch --export`. See the header: --export is itself
+# comma-delimited, so SCALES=3,6,12,24 arrives as SCALES=3 and three stray tokens.
+# Set list-valued variables in the submitting shell and let --export=ALL carry them.
 read -r -a RES_ARR <<<"${RES//,/ }"
 read -r -a SCALE_ARR <<<"${SCALES//,/ }"
 read -r -a PREC_ARR <<<"${PRECISIONS//,/ }"

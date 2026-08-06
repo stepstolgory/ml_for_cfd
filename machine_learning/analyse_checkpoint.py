@@ -29,6 +29,15 @@ call for completely different fixes.
 Usage:
     python analyse_checkpoint.py runs/<jobid>/best.pt
     python analyse_checkpoint.py logs/best.pt --split both
+
+    # zero-shot on a sweep the model never trained on -- no retraining, no GPU slot
+    python analyse_checkpoint.py runs/<jobid>/best.pt --test-dataset dataset_geomfar
+
+    # and the field-level view OF THAT SWEEP. --plot draws one sample; with a test
+    # sweep loaded it is drawn from the test sweep by default, because that is the
+    # thing you asked to look at. --plot-split val|train|test overrides.
+    python analyse_checkpoint.py runs/<jobid>/best.pt --test-dataset dataset_geomfar \
+        --plot transfer.png --grid 256
 """
 
 from __future__ import annotations
@@ -181,6 +190,34 @@ def pick_pair(splits, cli):
     return candidates[int(rng.randint(len(candidates)))]
 
 
+def resolve_plot_split(todo, cli):
+    """Narrow `todo` to the split --plot-split names, resolving the `test` alias.
+
+    Default is `auto`, which means the TEST sweep when there is one. Drawing at random
+    across train+val+test would give a test sample only about a third of the time, and
+    a transfer figure you have to re-roll for is not a diagnostic -- the point of
+    passing --test-dataset alongside --plot is to look at the sweep the model never
+    trained on. `pick_pair` prints the split it drew from either way.
+    """
+    test_key = next((k for k in todo if k.startswith("test:")), None)
+    want = cli.plot_split
+    if want == "auto":
+        return {test_key: todo[test_key]} if test_key else todo
+    if want == "test":
+        if test_key is None:
+            raise SystemExit(
+                "[plot] --plot-split test needs --test-dataset <sweep>; "
+                f"only {sorted(todo)} are loaded"
+            )
+        return {test_key: todo[test_key]}
+    if want not in todo:
+        raise SystemExit(
+            f"[plot] --plot-split {want} but that split is not loaded "
+            f"(have {sorted(todo)}). --split controls which of train/val is built."
+        )
+    return {want: todo[want]}
+
+
 def plot_sample(model, splits, cli, device, dtype, args, rp_stats, amp_mean, amp_std):
     from torch.utils.data import default_collate
 
@@ -195,7 +232,20 @@ def plot_sample(model, splits, cli, device, dtype, args, rp_stats, amp_mean, amp
 
     # One-pair dataset rather than scanning the full loader for a match (smoke_test.py
     # builds its single real batch the same way).
-    dataset = create_dataset(identity, dim=None, pairs=[pair])
+    #
+    # want_r_sp/want_zeta mirror build_loader's derivation. They were left at their
+    # defaults here, so plotting a checkpoint trained with --r-sp or --target dzeta
+    # built a batch without the plane the model expects and died in correction_variants
+    # on a missing key -- a crash rather than a wrong figure, but only because the key
+    # is absent rather than zero.
+    target = getattr(args, "target", "c")
+    dataset = create_dataset(
+        identity,
+        dim=None,
+        pairs=[pair],
+        want_r_sp=getattr(args, "use_r_sp", False) or target == "dzeta",
+        want_zeta=target == "dzeta",
+    )
     batch = default_collate([dataset[0]])
     v = correction_variants(
         model, batch, device, dtype, args, rp_stats, amp_mean, amp_std
@@ -243,6 +293,14 @@ def main(argv=None):
         metavar="PATH",
         help="Draw the shape/amplitude/combined breakdown for ONE sample. Give a path "
         "to save a PNG, or pass --plot with no path to show it interactively.",
+    )
+    p.add_argument(
+        "--plot-split",
+        choices=["auto", "val", "train", "test"],
+        default="auto",
+        help="Which split the plotted sample is drawn from. 'test' means the "
+        "--test-dataset sweep. Default 'auto' = the test sweep when one is given, "
+        "otherwise whatever --split loaded.",
     )
     p.add_argument(
         "--grid", type=int, default=None, help="Pin the plotted sample's grid."
@@ -432,7 +490,15 @@ def main(argv=None):
         todo[f"test:{cli.test_dataset}"] = test_pairs
 
     if cli.plot is not None:
-        plot_sample(model, todo, cli, device, dtype, args, rp_stats, amp_mean, amp_std)
+        chosen = resolve_plot_split(todo, cli)
+        plot_sample(model, chosen, cli, device, dtype, args, rp_stats, amp_mean,
+                    amp_std)
+        # Plotting is one forward pass on one pair; the tables and transfer_<sweep>.json
+        # are a full pass over every split. Say so rather than leaving someone to wonder
+        # why --test-dataset --plot wrote a figure and no json.
+        if cli.test_dataset:
+            print(f"\n[plot] figure only. For the numbers and "
+                  f"transfer_{cli.test_dataset}.json, re-run without --plot.")
         return 0
 
     out, rows_by_split = {}, {}

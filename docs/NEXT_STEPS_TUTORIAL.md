@@ -421,8 +421,19 @@ reduce the set), because getting it wrong is silent and flattering.
 > seconds of the job, and `DRYRUN=1` prints every command line without launching:
 >
 > ```bash
-> DRYRUN=1 SCALES=3,6,12,24 NSNAP=0 SLURM_SUBMIT_DIR=$PWD bash scripts/submit_archer2.slurm
+> DRYRUN=1 SCALES="3 6 12 24" NSNAP=0 SLURM_SUBMIT_DIR=$PWD bash scripts/submit_archer2.slurm
 > ```
+>
+> **3. Never put a comma inside an `--export` value** — `--export` is comma-delimited, so
+> `SCALES=3,6,12,24` arrives as `SCALES=3`. Set list-valued variables in the submitting
+> shell (`SCALES="3 6 12 24" sbatch --export=ALL,... `) and check the `[sweep] scales`
+> banner line. Scalars like `BBASE=2` are safe inline.
+>
+> **4. The build now checks its compiler.** `ftn` comes from the Cray programming
+> environment, and the script previously assumed it was loaded — when it was not, the
+> failure surfaced as `make: ftn: Command not found` against a Makefile line number,
+> naming neither modules nor this script. It now loads `PrgEnv-cray` explicitly, tests
+> the wrapper before building, prints what is on PATH, and takes `FC=` as an override.
 >
 > **2. `WBBASE=0` does not remove a hole** — it produces a one-cell hole carrying the
 > full flux, bit-identical to `-wbbase 1 -bbase 9`, recorded as `b_width=0` and passing
@@ -531,7 +542,7 @@ failure would confound "does not generalise" with "has never seen a negative fie
 range. Integer scales, so no solver change.
 
 ```bash
-sbatch --export=ALL,OUTROOT=.../dataset_midscale,SCALES="3 6 12 24",NSNAP=0 scripts/submit_archer2.slurm
+SCALES="3 6 12 24" sbatch --export=ALL,OUTROOT=.../dataset_midscale,NSNAP=0 scripts/submit_archer2.slurm
 ```
 
 **9c. Box size.** Only after Step 5 has landed.

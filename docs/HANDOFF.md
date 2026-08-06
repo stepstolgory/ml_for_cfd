@@ -958,11 +958,24 @@ not**, and assuming otherwise wastes the run. Two facts drive everything below:
 > prints every command line without building or launching anything:
 >
 > ```bash
-> DRYRUN=1 SCALES=3,6,12,24 NSNAP=0 SLURM_SUBMIT_DIR=$PWD bash scripts/submit_archer2.slurm
+> DRYRUN=1 SCALES="3 6 12 24" NSNAP=0 SLURM_SUBMIT_DIR=$PWD bash scripts/submit_archer2.slurm
 > ```
 >
-> Prefer comma-separated lists when overriding: `SCALES=3,6,12,24` has fewer ways to lose
-> its quoting between the shell, `sbatch` and the job script than `SCALES="3 6 12 24"`.
+> **4. `--export` is itself comma-delimited, so a comma inside a value truncates it.**
+> Corrected 2026-08-06, having briefly been recorded here the wrong way round.
+> `--export=ALL,SCALES=3,6,12,24,NSNAP=0` reaches sbatch as `ALL` / `SCALES=3` / `6` /
+> `12` / `24` / `NSNAP=0`: the sweep runs **one** scale and the bare numbers are read as
+> names of variables to propagate. Silent, and the same failure `${VAR:-default}` was
+> meant to end. **Set list-valued variables in the submitting shell** and let `ALL`
+> carry them:
+>
+> ```bash
+> SCALES="3 6 12 24" sbatch --export=ALL,OUTROOT=/work/.../dataset_midscale,NSNAP=0 scripts/submit_archer2.slurm
+> ```
+>
+> Scalars are safe inline. A quoted value (`--export=ALL,SCALES="3 6 12 24"`) also
+> survives, since only commas split — but the environment form has less to get wrong.
+> Either way the `[sweep] scales` banner line shows what actually arrived.
 
 So check the **binary** and the **script**, both available the moment the job starts, and
 treat the log as end-to-end confirmation later rather than as the early alarm:
