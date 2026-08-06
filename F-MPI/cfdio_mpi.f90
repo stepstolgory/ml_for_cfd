@@ -9,7 +9,7 @@ module cfdio
     ! that plots them) are disabled: velocity is derived in post-processing
     ! (calc_vel) at full precision and plotting is done in Python. Set to
     ! .true. to restore them.
-    logical, parameter :: write_field_outputs = .true.
+    logical, parameter :: write_field_outputs = .false.
 
 contains
 

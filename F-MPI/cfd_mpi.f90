@@ -443,6 +443,46 @@ program cfd
 
     re = real(re_in / dble(scalefactor), wp)
 
+    !  Consistency check: a hole must be at least one cell wide.
+    !
+    !  A zero-width hole is NOT "no hole", and the difference is silent. boundarypsi
+    !  splits the wall into two level sets, psi=0 and psi=flux, joined by one ramp per
+    !  hole; delta-psi across a ramp is the flux through it. At wb=0 the ramp loop runs
+    !  zero times but the constant-flux loop still starts at i=b instead of i=b+wb, so
+    !  the 0 -> flux transition survives, compressed into a SINGLE CELL. Measured at
+    !  32^2: '-wbbase 0 -bbase 10' is bit-identical to '-wbbase 1 -bbase 9' -- a
+    !  one-cell hole carrying the full flux, i.e. the fastest jet the grid can hold,
+    !  shifted one cell left. The run converges and records b_width=0, so nothing
+    !  downstream can tell.
+    !
+    !  There is no value that WOULD work, because this boundary condition cannot express
+    !  one hole. The flux entering through the right hole has to leave somewhere; with a
+    !  single hole there is no steady incompressible solution, and the discretisation
+    !  answers by putting the whole jump in one cell rather than by failing. wr=0 is the
+    !  other face of it: flux = v_infill*wr = 0 zeroes the entire boundary condition, so
+    !  psi == 0 everywhere, bnorm = 0, and error = error/bnorm is NaN for the whole run.
+    !
+    !  To remove a hole you need a second outlet elsewhere (a top- or left-wall hole,
+    !  which is new boundary code). To make a DIFFERENT geometry, move the holes with
+    !  -bbase/-hbase and resize them with widths >= 1.
+    !
+    !  Checked after the broadcast so every rank has the values and stops together.
+
+    if (wrbase < 1 .or. wbbase < 1) then
+
+        if (rank == 0) then
+            write(*,*) 'ERROR: -wrbase and -wbbase must both be >= 1 (got ', &
+                    wrbase, ' and ', wbbase, ')'
+            write(*,*) '       A width of 0 does not remove a hole -- it becomes a'
+            write(*,*) '       one-cell hole carrying the full flux. Move the holes'
+            write(*,*) '       with -bbase/-hbase instead.'
+        end if
+
+        call mpi_finalize(ierr)
+        stop
+
+    end if
+
     !  Calculate local size
 
     ln = n/size

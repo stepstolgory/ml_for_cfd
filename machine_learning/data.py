@@ -222,11 +222,17 @@ def geometry_from_key(key: str) -> dict[str, float]:
     in psi_halo, and floats cannot subscript -- plus v_infill as a float, defaulted to
     1.0 when the key carries no `vi` token.
 
-    Absence is signalled by a token being MISSING, never by a zero value. A hole of
-    width 0 is a legitimate geometry -- it is what "remove a hole" means for the Level
-    3 transfer test -- so guarding on the value would reject the one case this parser
-    exists to support. Hence the empty dict, and the presence check after the loop
-    rather than a sentinel in it.
+    Absence is signalled by a token being MISSING, never by a zero value -- the guard
+    is on the token, and stays that way because conflating "absent" with "zero" is how
+    a parser starts inventing defaults.
+
+    It is NOT, however, because width 0 is a geometry worth supporting. This docstring
+    used to say a zero-width hole was what "remove a hole" means for the Level 3
+    transfer test. Measured false 2026-08-06 (diagnostics/geometry_span.py): the
+    solver's boundary condition cannot express one hole, and `-wbbase 0` silently
+    produced a ONE-CELL hole carrying the full flux -- bit-identical to
+    `-wbbase 1 -bbase 9`. The solver now refuses widths < 1, so no sweep can contain
+    bw0 and this parser will never see one. Transfer sweeps MOVE the holes instead.
     """
     geometry: dict[str, float] = {}
     for col in key.split("_"):

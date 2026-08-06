@@ -26,8 +26,9 @@ By the end of this tutorial you will have:
 - Removed the dead ζ-retarget tooling and one real performance bug.
 - A **`--test-dataset` evaluation path**, so a model trained on one sweep can be scored on
   a different one containing scales, Reynolds numbers and geometries it never saw.
-- A **no-hole solver sweep** and the two other generalisation sweeps, generated in
-  parallel on CPU.
+- A **moved-hole solver sweep** and the two other generalisation sweeps, generated in
+  parallel on CPU. (This was a *no-hole* sweep until 2026-08-06, when `-wbbase 0` was
+  measured to produce a one-cell jet rather than no hole — Step 8.)
 - A conditioning-feature fix that makes the box-size test interpretable.
 - A run log that records every flag that changes the model.
 
@@ -407,7 +408,32 @@ reduce the set), because getting it wrong is silent and flattering.
 
 ---
 
-### Step 8 — Add geometry knobs to the sweep script
+### Step 8 — Add geometry knobs to the sweep script ✅ DONE 2026-08-06 — and it found two bugs
+
+> **Result.** The knobs are in (`WRBASE WBBASE HBASE BBASE MBASE NBASE`), but two
+> things had to be fixed first, and both change what Steps 9–10 can ask for.
+>
+> **1. `--export` did not work for anything.** Every sweep parameter was a plain
+> assignment, so an exported value was set and then immediately overwritten. Only
+> `OUTROOT`, `RESUME` and `COMPILER` ever took. The Step 9 commands below therefore ran
+> the **default** scales with snapshots **on**, into the right directory. All parameters
+> are now `${VAR:-default}`, a `[sweep]` banner prints every resolved value in the first
+> seconds of the job, and `DRYRUN=1` prints every command line without launching:
+>
+> ```bash
+> DRYRUN=1 SCALES=3,6,12,24 NSNAP=0 SLURM_SUBMIT_DIR=$PWD bash scripts/submit_archer2.slurm
+> ```
+>
+> **2. `WBBASE=0` does not remove a hole** — it produces a one-cell hole carrying the
+> full flux, bit-identical to `-wbbase 1 -bbase 9`, recorded as `b_width=0` and passing
+> QC. The solver now refuses widths < 1 and the script validates them. **Step 9a as
+> written below is not runnable**; see the replacement under it and
+> `diagnostics/geometry_span.py` for the measurements.
+>
+> Also fixed while in there: rank counts now take the largest divisor of the grid rather
+> than `min(n, MAX_TASKS)`, which silently skipped scale 32 at `NBASE=24`; and the
+> window width is anchored on the grid (N=512) rather than on scale 16, which are the
+> same thing only at `MBASE=32`.
 
 **What.** Let `submit_archer2.slurm` pass box size and hole geometry to the solver.
 
@@ -466,15 +492,39 @@ GPU, so all three generate while the depth-8 run occupies the GPU.
 **Priority order** (drop the intermediate-Re and combined datasets — the first duplicates
 leave-one-Re-out, the second is redundant given the singles):
 
-**9a. No hole — the priority.** The only test of geometry transfer, and the only one that
-asks a question the last three results have not answered.
+**9a. Moved holes — the priority.** The only test of geometry transfer, and the only one
+that asks a question the last three results have not answered.
+
+> **This was "no hole" until 2026-08-06 and that is not buildable.** `WBBASE=0` gives a
+> one-cell hole at full flux, not the absence of one, and the solver now refuses it. The
+> boundary condition has exactly two level sets joined by one ramp per hole, so removing
+> one leaves the inlet flux nowhere to go — genuinely removing a hole needs a second
+> outlet on another wall, i.e. new boundary code, plus new `inputs.dat` columns. Moving
+> the holes needs neither and measures as a large enough change:
+> field distance **0.53–0.69** against **0.3688** for the widest trained Re span
+> (`diagnostics/geometry_span.py`).
 
 ```bash
-sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_nohole,WBBASE=0,NSNAP=0 scripts/submit_archer2.slurm
+sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_geomfar,BBASE=2,HBASE=25,NSNAP=0 scripts/submit_archer2.slurm
 ```
 
-Start with the bottom hole removed. Trim `RES` to the values the solver stays stable at —
-removing a hole changes the flow and the high-Re end may diverge.
+```bash
+sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_geomwide,BBASE=16,HBASE=8,WRBASE=3,WBBASE=8,NSNAP=0 scripts/submit_archer2.slurm
+```
+
+Two geometries, not one, so the transfer result has a spread rather than a single number.
+
+**Weight `RES` toward Re ≥ 0.** At Re = −1 the correction shape is nearly unchanged by
+geometry (corr **+0.99**), because the irrotational correction is the box's global Poisson
+mode — those rows would be near-duplicates of training data. At Re ≥ 0 geometry moves the
+correction about as much as Re does, which is the difficulty a transfer test wants. Trim
+the high-Re end to what stays stable; moving the holes changes the flow.
+
+**Not `v_infill = -1`.** Reversing the flow looks like a cheap third geometry and is not
+one: irrotational flow is linear in ψ with linear BCs and IEEE negation is exact, so
+`-v -1` reproduces `−ψ_sp` and `−c` **bit-for-bit** and 6 of the 17 Re carry zero new
+information. At Re ≥ 0 it does differ, but a ReLU convnet is not sign-equivariant, so a
+failure would confound "does not generalise" with "has never seen a negative field".
 
 **9b. Intermediate scales.** Scales 3, 6, 12, 24 → grids 96, 192, 384, 768, all with
 `log2_scale` values (1.585, 2.585, 3.585, 4.585) never seen, all *interior* to the trained
@@ -509,13 +559,13 @@ result*, which is worse than no result.
 ```bash
 cd /work/e609/e609/smikoyan
 module -q load pytorch/2.9.1a0 && source pyenvs/cfd-ml/bin/activate
-python scripts/dataset.py qc    data/datasets/dataset_nohole/inputs.dat
-python scripts/dataset.py index data/datasets/dataset_nohole/inputs.dat
+python scripts/dataset.py qc    data/datasets/dataset_geomfar/inputs.dat
+python scripts/dataset.py index data/datasets/dataset_geomfar/inputs.dat
 ```
 
 ```bash
 cd machine_learning/diagnostics
-CFD_DATASET=dataset_nohole python sweep_acceptance.py --reference dataset_spdpconv --fields
+CFD_DATASET=dataset_geomfar python sweep_acceptance.py --reference dataset_spdpconv --fields
 ```
 
 > The `--reference` comparison will **not** match on a geometry sweep — the fields are
@@ -545,18 +595,18 @@ path, and it is why the geometry test costs no GPU slot:
 ```bash
 cd machine_learning
 ../.venv/bin/python analyse_checkpoint.py runs/14621620_cv15f0/best.pt \
-  --split val --test-dataset dataset_nohole
+  --split val --test-dataset dataset_geomfar
 ```
 
 It prints a `test:<sweep>` block next to `val` with the same oracle decomposition, and
-writes `transfer_dataset_nohole.json` beside `best.pt`. `--split val` keeps the validation
+writes `transfer_dataset_geomfar.json` beside `best.pt`. `--split val` keeps the validation
 block alongside it, which is the number the transfer score must be read against.
 
 `collect_runs.py` picks both `test.json` and `transfer_*.json` up into `ml_run_log.xlsx`
 as `Test sweep / Test n / Test Re / Test ROBUST / Test-val gap`, so a transfer result
 reaches the log without being transcribed by hand.
 
-**Warm the cache first** (`CFD_DATASET=dataset_nohole python data.py`) or the pre-pass
+**Warm the cache first** (`CFD_DATASET=dataset_geomfar python data.py`) or the pre-pass
 parses raw text.
 
 ---

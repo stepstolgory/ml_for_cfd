@@ -508,10 +508,45 @@ peak memory — forward-only under `no_grad` should be cheap, but it has never b
 
 Same method and architecture on a different geometry. The solver flags are **verified to
 exist** — `-wrbase -wbbase -hbase -bbase -mbase -nbase`, `F-MPI/cfd_mpi.f90:241-274`,
-defaults 5 / 5 / 15 / 10 / 32 / 32 — and the solver writes the resulting geometry into
+defaults 5 / 5 / 15 / 10 / 32 / 32 — and the solver writes the *hole* geometry into
 `inputs.dat` itself (`F-MPI/cfdio_mpi.f90:152`), so the key, `geometry_from_key` and
-`psi_halo` all follow automatically. What is missing is only that
-`scripts/submit_archer2.slurm` never passes them; that is tutorial Step 8.
+`psi_halo` all follow automatically. `scripts/submit_archer2.slurm` passes them **since
+2026-08-06** (tutorial Step 8).
+
+> **MOVE the holes; you cannot remove one.** Measured 2026-08-06,
+> `diagnostics/geometry_span.py`, and it changed what this section asks for.
+>
+> `-wbbase 0` is not "no bottom hole" — it is a **one-cell hole carrying the full flux**,
+> bit-identical to `-wbbase 1 -bbase 9` (relL2 0.000e+00), converging and recording
+> `b_width=0`. `boundarypsi` splits the wall into two level sets, `psi=0` and `psi=flux`,
+> joined by one ramp per hole; delta-psi across a ramp *is* the flux through it, so with
+> one hole the inlet flux has nowhere to go and the discretisation answers by putting the
+> whole jump in one cell. `-wrbase 0` is the other face: `flux = v·wr = 0` zeroes the
+> entire BC, giving `psi ≡ 0`, `bnorm = 0` and `error = NaN`. The solver now refuses both.
+> A genuine hole removal needs a second outlet on another wall — ~30 lines of new boundary
+> code, plus new `inputs.dat` columns, i.e. a dataset schema change. Not before the freeze.
+>
+> **Moving them is enough.** Field distance from the default geometry is **0.53–0.69**
+> against **0.3688** for irrotational → Re 3.7, the widest span the model is trained
+> across. At Re ≥ 0 the correction *shape* moves about as much as Re moves it, and the
+> amplitude adds only ~0.4 decades — the right difficulty, on an axis never sampled.
+>
+> **Weight the sweep toward Re ≥ 0.** At Re = −1 geometry barely moves the correction
+> (shape corr **+0.99**), because the irrotational correction is the box's global Poisson
+> mode. Those rows would test almost nothing.
+>
+> **Not `v_infill = -1`.** Irrotational flow is linear in ψ with linear BCs and IEEE
+> negation is exact, so `-v -1` reproduces `−ψ_sp` and `−c` **bit-for-bit** — 6 of the 17
+> Re carry zero new information. Re ≥ 0 does differ (quadratic advection), but a ReLU
+> convnet is not sign-equivariant, so a failure would confound "does not generalise" with
+> "has never seen a negative field". Free spin-off: for irrotational pairs `(−ψ_sp, −c)`
+> is an exactly valid pair, so sign-flip augmentation costs no solver time — untested.
+>
+> **A box-size sweep is a separate decision.** `inputs.dat` records the hole geometry but
+> **not** `mbase`/`nbase`, so an `MBASE` sweep is not self-describing: its rows key
+> identically to a default-box run at the same scale. That is a schema change, with the
+> ripple into `scripts/dataset.py` and `data.py` it implies. Moved-hole sweeps have no
+> such problem.
 
 **Two corrections to the framing above, both from results since it was written.**
 
@@ -912,6 +947,22 @@ not**, and assuming otherwise wastes the run. Two facts drive everything below:
 2. **The solver's argument parser has no `case default`**, so an unrecognised flag is
    silently ignored. A stale binary accepts `-snapratio`, drops it, and runs the old ladder
    without a word. The log alone cannot distinguish that from success.
+
+> **3. Until 2026-08-06, `--export` did nothing for a solver sweep.** Every parameter in
+> `scripts/submit_archer2.slurm` was a plain assignment, so an exported value was set and
+> then overwritten by the script one line later. Only `OUTROOT`, `RESUME` and `COMPILER`
+> ever took — which is why the tutorial's `SCALES="3 6 12 24",NSNAP=0` command would have
+> run the default scales with snapshots on, into the right directory, and why the scales
+> had to be edited by hand. All parameters are now `${VAR:-default}`, the job prints a
+> **`[sweep]` banner** of every resolved value in its first seconds, and **`DRYRUN=1`**
+> prints every command line without building or launching anything:
+>
+> ```bash
+> DRYRUN=1 SCALES=3,6,12,24 NSNAP=0 SLURM_SUBMIT_DIR=$PWD bash scripts/submit_archer2.slurm
+> ```
+>
+> Prefer comma-separated lists when overriding: `SCALES=3,6,12,24` has fewer ways to lose
+> its quoting between the shell, `sbatch` and the job script than `SCALES="3 6 12 24"`.
 
 So check the **binary** and the **script**, both available the moment the job starts, and
 treat the log as end-to-end confirmation later rather than as the early alarm:
@@ -1360,8 +1411,16 @@ Three things about the construction, because the obvious reading is wrong on eac
   `run_params` (re, scale), `grid_nx`, `snap_error` and `snapshot`.
 - **The geometry is parsed from the key, not hardcoded.** `geometry_from_key` reads
   `rw`/`rl`/`bw`/`bl` (and optional `vi`), so the channel stays correct under the Level 3
-  geometry change. A hole of **width 0 is legitimate** — that is what "remove a hole" means —
-  so the guard is on a token being *absent*, never on a value being zero.
+  geometry change. The guard is on a token being *absent*, never on a value being zero —
+  conflating the two is how a parser starts inventing defaults.
+  **The justification for that used to be wrong and is corrected here.** This line read
+  "a hole of width 0 is legitimate — that is what 'remove a hole' means". **Measured false
+  2026-08-06** (`diagnostics/geometry_span.py`): `-wbbase 0` does not remove the hole, it
+  produces a **one-cell hole at full flux**, bit-identical to `-wbbase 1 -bbase 9`, while
+  recording `b_width=0` and passing QC. The boundary condition has exactly two level sets
+  joined by one ramp per hole, so a single hole leaves the inlet flux nowhere to go; there
+  is no width that means "absent". The solver now refuses widths < 1, so no sweep can
+  contain `bw0`. **Level 3 moves the holes instead** — see §6.
 - **`poisson_check.py`, `dp_quality.py`, `poisson_why.py` and `verify_fix.py` now import the
   shared helpers** instead of carrying their own copies. All four outputs verified unchanged.
 

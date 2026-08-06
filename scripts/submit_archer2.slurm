@@ -48,6 +48,28 @@
 #   sbatch scripts/submit_archer2.slurm                             # Cray (default)
 #   sbatch --export=ALL,COMPILER=gnu scripts/submit_archer2.slurm   # GNU (no half)
 #
+# EVERY sweep parameter below is overridable from --export. Until 2026-08-06 they
+# were plain assignments, so an --export value was set in the environment and then
+# immediately overwritten by the script -- silently, because Slurm exports whatever
+# it is given and bash never complains about an unread variable. Only OUTROOT,
+# RESUME and COMPILER worked. Anything else had to be edited by hand, and a command
+# like the one in docs/NEXT_STEPS_TUTORIAL.md Step 9,
+#   sbatch --export=ALL,OUTROOT=...,SCALES="3 6 12 24",NSNAP=0 ...
+# ran the DEFAULT scales with snapshots on, into the right directory.
+#
+# Overridable: OUTROOT RESUME COMPILER PRECISIONS RES SCALES CONVMODES TOLS
+#              NUMITER V_INFILL NSNAP SNAPRATIO WINDOWSIZE_BASE MAX_TASKS
+#              WRBASE WBBASE HBASE BBASE MBASE NBASE DRYRUN
+#
+#   # a moved-hole transfer sweep, no snapshots (test set), comma-separated lists:
+#   sbatch --export=ALL,OUTROOT=/work/.../dataset_geomfar,BBASE=2,HBASE=25,NSNAP=0 \
+#          scripts/submit_archer2.slurm
+#
+# CHECK IT FIRST. DRYRUN=1 prints every resolved command line and launches nothing:
+#   DRYRUN=1 SCALES=3,6 NSNAP=0 SLURM_SUBMIT_DIR=$PWD bash scripts/submit_archer2.slurm
+# The [sweep] banner at the top of the log does the same job for a real run, and a
+# MISSING field there is the stale-sync signature.
+#
 # Tip: building can also be done once on the login node beforehand (faster than
 # inside the allocation); if the build/cfd_<prec>.exe executables already exist
 # this script will rebuild them anyway — delete the build block below if you
@@ -97,9 +119,9 @@ OUTROOT="${OUTROOT:-${SLURM_SUBMIT_DIR}/data/datasets/dataset_snap3}"
 # "half" to PRECISIONS and its tolerance (e.g. "1e-3", ~half's reachable
 # residual floor) to TOLS. Emulated half is portable single-precision code, so
 # it will build under COMPILER=gnu too -- no compiler-specific handling needed.
-PRECISIONS="double single"                                              # half (16-bit) is unsupported on ARCHER2 (see note above)
-RES="-1 0 0.25 0.5 0.75 1 1.25 1.5 1.75 2 2.25 2.5 2.75 3 3.25 3.5 3.7" # e.g. "100 400 1000"; 'irrot'/-1 = irrotational (no -r)
-SCALES="1 2 4 8 16 32"
+PRECISIONS="${PRECISIONS:-double single}"                                              # half (16-bit) is unsupported on ARCHER2 (see note above)
+RES="${RES:--1 0 0.25 0.5 0.75 1 1.25 1.5 1.75 2 2.25 2.5 2.75 3 3.25 3.5 3.7}" # e.g. "100,400,1000"; 'irrot'/-1 = irrotational (no -r)
+SCALES="${SCALES:-1 2 4 8 16 32}"
 
 # Convergence mode, index-matched to PRECISIONS. THIS IS NOT THE SAME FOR BOTH.
 #
@@ -120,14 +142,14 @@ SCALES="1 2 4 8 16 32"
 #           with DP iteration count and only -0.12 with SP iteration count, so
 #           most of what the model was being asked to learn was an artefact of
 #           where the reference stopped.
-CONVMODES="point window"
+CONVMODES="${CONVMODES:-point window}"
 
 # Iteration cap only -- runs exit as soon as they converge. DP now runs far
 # longer than before: reaching 1e-12 at 1024^2 needs ~3.7e6 iterations against
 # the ~1.1e6 it previously used, at roughly 4.9e5 iterations per decade
 # (2.3/(1-rho)). 8e6 leaves headroom; raise it further before adding scale 64,
 # where 1-rho falls 4x and the same target needs ~1e7.
-NUMITER=8000000
+NUMITER="${NUMITER:-8000000}"
 
 # Convergence tolerance, index-matched to PRECISIONS. Both are grid-independent.
 #
@@ -163,7 +185,7 @@ NUMITER=8000000
 # 1e-11 gives ~0.1% contamination at 1024^2 (versus 370% now), is at least as
 # tight as the current behaviour at every grid, and costs ~4.3 decades from where
 # DP stops today, i.e. ~2.1e6 extra iterations at 1024^2 (2.3/(1-rho) per decade).
-TOLS="1e-11 1e-8"
+TOLS="${TOLS:-1e-11 1e-8}"
 
 # Inlet speed, passed explicitly with -v. DO NOT rely on the solver default.
 #
@@ -174,7 +196,7 @@ TOLS="1e-11 1e-8"
 # script as tracked would have silently produced a DIFFERENT FLOW: v_infill sets
 # the boundary streamfunction, so it changes the solution, not just the runtime.
 # Pinning it here makes the new sweep comparable to the old one.
-V_INFILL=1.0
+V_INFILL="${V_INFILL:-1.0}"
 
 # Convergence snapshots per REDUCED-precision run (-nsnap; 0 disables) and the
 # factor the error must fall by between them (-snapratio).
@@ -241,8 +263,8 @@ V_INFILL=1.0
 # nothing to those runs -- neither raising it from 0 nor lowering it from 8 to 3.
 # A different ladder needs a fresh sweep into a fresh OUTROOT, which is what the
 # dataset_snap3 default above is for.
-NSNAP=3
-SNAPRATIO=1.4
+NSNAP="${NSNAP:-3}"
+SNAPRATIO="${SNAPRATIO:-1.4}"
 
 # Window width for -convmode window, at scale 1. Scaled as N^2 per run below.
 #
@@ -280,10 +302,100 @@ SNAPRATIO=1.4
 # Do NOT leave this unset again. The failure is silent: every run still reports
 # converged=T, and the only way to see it is to compare iteration counts across Re
 # at the largest grid.
-WINDOWSIZE_BASE=10000 # the value at scale 16 (512^2), scaled as N^2 above that
+WINDOWSIZE_BASE="${WINDOWSIZE_BASE:-10000}" # the value at 512^2, scaled as N^2 above that
 
-MAX_TASKS=512 # cap on MPI ranks = cores per node requested
-MBASE=32      # base grid (must match the solver's mbase/nbase)
+MAX_TASKS="${MAX_TASKS:-512}" # cap on MPI ranks; must be <= nodes x ntasks-per-node above
+
+# --- Geometry ---------------------------------------------------------------
+# Box size and hole placement, all passed explicitly to the solver. The defaults
+# reproduce every sweep generated to date, so leaving them alone is a no-op.
+#
+# These were NOT passed before 2026-08-06, which is why every sweep so far is the
+# same geometry, and why -mbase in particular was a trap: MBASE was used to compute
+# the rank-divisibility check but never reached the solver, so setting it changed
+# which ntasks the script validated while the solver still ran a 32-base box.
+#
+#   -wrbase/-wbbase  hole WIDTHS, right wall and floor.  MUST BE >= 1.
+#   -hbase/-bbase    hole POSITIONS: distance of the right hole from the floor,
+#                    and of the bottom hole from the left wall.
+#   -mbase/-nbase    box width and height at scale 1.
+#
+# A width of 0 does NOT remove a hole. It aliases to a one-cell hole carrying the
+# full flux: measured at 32^2, '-wbbase 0 -bbase 10' is bit-identical to
+# '-wbbase 1 -bbase 9'. The solver refuses widths < 1 since 2026-08-06 (see the
+# guard in F-MPI/cfd_mpi.f90); before that it ran and silently recorded b_width=0.
+# The reason is structural: boundarypsi splits the wall into psi=0 and psi=flux
+# joined by one ramp per hole, so one hole leaves the inlet flux nowhere to go.
+# Removing a hole needs a second outlet elsewhere, i.e. new boundary code.
+#
+# For a Level 3 transfer sweep, MOVE the holes. Measured at 128^2 against the
+# default geometry (diagnostics/geometry_span.py): the widest span the model is
+# trained across, irrotational -> Re 3.7, moves the field by relL2 0.369, while
+# b=2/h=25 moves it 0.529 irrotational and 0.739 at Re=2. Weight such a sweep
+# toward Re >= 0: at Re = -1 the correction shape is nearly unchanged by geometry
+# (corr +0.99), because the irrotational correction is the box's global Poisson
+# mode, so those rows test almost nothing.
+WRBASE="${WRBASE:-5}"  # right-wall hole width   (>= 1)
+WBBASE="${WBBASE:-5}"  # floor hole width        (>= 1)
+HBASE="${HBASE:-15}"   # right hole distance from the floor
+BBASE="${BBASE:-10}"   # bottom hole distance from the left wall
+MBASE="${MBASE:-32}"   # box width at scale 1
+NBASE="${NBASE:-32}"   # box height at scale 1
+
+# WARNING for a box-size sweep: inputs.dat records the HOLE geometry
+# (r_width,r_loc,b_width,b_loc -- F-MPI/cfdio_mpi.f90:152) but NOT mbase/nbase.
+# So a moved-hole sweep is self-describing and flows into the dataset key and
+# geometry_from_key automatically, while an MBASE sweep is not: its rows key
+# identically to a default-box run at the same scale. Changing that is a dataset
+# schema change, with the ripple into scripts/dataset.py and machine_learning/
+# data.py that implies. Decide that before generating an MBASE sweep, not after.
+
+# DRYRUN=1 resolves and prints every run's full command line without building or
+# launching anything. Use it before spending an allocation, especially when
+# overriding anything via --export: this whole class of bug is silent, and the
+# banner below plus one dry run is the entire defence.
+DRYRUN="${DRYRUN:-0}"
+
+# --- Resolved-parameter banner ----------------------------------------------
+# Printed BEFORE the build so it lands in the log within seconds of the job
+# starting, the way the GPU scripts' [cv]/[config] banners do. A MISSING field
+# is the stale-sync signature; a wrong value is an override that did not take.
+echo "[sweep] outroot     : $OUTROOT"
+echo "[sweep] precisions  : $PRECISIONS"
+echo "[sweep] reynolds    : $RES"
+echo "[sweep] scales      : $SCALES"
+echo "[sweep] convmodes   : $CONVMODES"
+echo "[sweep] tolerances  : $TOLS"
+echo "[sweep] numiter     : $NUMITER"
+echo "[sweep] windowsize  : $WINDOWSIZE_BASE at 512^2, x(N/512)^2 above"
+echo "[sweep] v_infill    : $V_INFILL"
+echo "[sweep] nsnap       : $NSNAP   snapratio: $SNAPRATIO"
+echo "[sweep] geometry    : wrbase=$WRBASE wbbase=$WBBASE hbase=$HBASE bbase=$BBASE mbase=$MBASE nbase=$NBASE"
+echo "[sweep] max_tasks   : $MAX_TASKS   compiler: $COMPILER   dryrun: $DRYRUN"
+
+# --- Validate before spending the allocation --------------------------------
+# Every check here is for something that used to fail SILENTLY: a width of 0 ran
+# and produced a one-cell jet, an override that did not take ran the defaults, and
+# a hole outside the box only warned.
+_fatal() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+((WRBASE >= 1)) || _fatal "WRBASE must be >= 1 (got $WRBASE). A width of 0 does not remove a hole -- it becomes a one-cell hole carrying the full flux. Move the holes with HBASE/BBASE instead."
+((WBBASE >= 1)) || _fatal "WBBASE must be >= 1 (got $WBBASE). Same reason as WRBASE above."
+((BBASE >= 1)) || _fatal "BBASE must be >= 1 (got $BBASE)"
+((HBASE >= 1)) || _fatal "HBASE must be >= 1 (got $HBASE)"
+((BBASE + WBBASE < MBASE)) || _fatal "bottom hole runs past the box: BBASE+WBBASE = $((BBASE + WBBASE)) >= MBASE = $MBASE"
+((HBASE + WRBASE < NBASE)) || _fatal "right hole runs past the box: HBASE+WRBASE = $((HBASE + WRBASE)) >= NBASE = $NBASE"
+((NSNAP >= 0)) || _fatal "NSNAP must be >= 0 (got $NSNAP)"
+# -snapratio <= 1 would never trigger, so the solver aborts on it; catch it here
+# instead of after the double runs have already burned hours.
+if ((NSNAP > 0)) && ! awk -v r="$SNAPRATIO" 'BEGIN{exit !(r>1)}'; then
+  _fatal "SNAPRATIO must be > 1 (got $SNAPRATIO); at <= 1 a snapshot would never be taken"
+fi
+_avail_tasks=$((${SLURM_JOB_NUM_NODES:-1} * ${SLURM_NTASKS_PER_NODE:-128}))
+((MAX_TASKS <= _avail_tasks)) ||
+  _fatal "MAX_TASKS=$MAX_TASKS exceeds the $_avail_tasks tasks this allocation requested (#SBATCH --nodes x --ntasks-per-node)"
 
 # --- Build every precision with the ftn wrapper ------------------------------
 build_prec() {
@@ -296,7 +408,11 @@ build_prec() {
   fi
   cp "$SRC_DIR/build/cfd.exe" "$SRC_DIR/build/cfd_${prec}.exe"
 }
-for prec in $PRECISIONS; do build_prec "$prec"; done
+if ((DRYRUN == 0)); then
+  for prec in $PRECISIONS; do build_prec "$prec"; done
+else
+  echo "[sweep] DRYRUN=1: skipping build"
+fi
 
 # --- Provenance + metadata target -------------------------------------------
 # Record which source built this. The 1e-7/1e-8 tolerance and the 100/10000
@@ -342,7 +458,12 @@ if [[ -f "$OUTROOT/inputs.dat" ]]; then
   echo "         ones in $OUTROOT/run_conditions.txt before trusting the result." >&2
 fi
 
-mkdir -p "$OUTROOT"
+COND_FILE="$OUTROOT/run_conditions.txt"
+if ((DRYRUN == 1)); then
+  COND_FILE=/dev/null # a dry run must not touch OUTROOT at all
+else
+  mkdir -p "$OUTROOT"
+fi
 export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run here
 # APPEND, never truncate. A resumed job must not overwrite the record of the job that
 # produced most of the data -- provenance drift is the recurring failure of this project
@@ -366,21 +487,32 @@ export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run her
   echo "numiter_cap : $NUMITER"
   echo "convmodes   : $CONVMODES          # index-matched to precisions"
   echo "tolerances  : $TOLS               # at scale 1, before scaling"
-  echo "windowsize  : $WINDOWSIZE_BASE at scale<=16, x(scale/16)^2 above  # passed with -windowsize"
+  echo "windowsize  : $WINDOWSIZE_BASE at N<=512, x(N/512)^2 above  # passed with -windowsize"
   echo "v_infill    : $V_INFILL           # passed with -v, not the solver default"
   echo "nsnap       : $NSNAP              # reduced precision only; 0 = no snapshots"
   echo "snapratio   : $SNAPRATIO            # error falls by this between snapshots"
+  echo "wrbase      : $WRBASE             # right-wall hole width, passed with -wrbase"
+  echo "wbbase      : $WBBASE             # floor hole width, passed with -wbbase"
+  echo "hbase       : $HBASE              # right hole position, passed with -hbase"
+  echo "bbase       : $BBASE              # bottom hole position, passed with -bbase"
+  echo "mbase       : $MBASE              # box width at scale 1, passed with -mbase"
+  echo "nbase       : $NBASE              # box height at scale 1, passed with -nbase"
+  echo "max_tasks   : $MAX_TASKS          # cap on ranks per run"
   echo "compiler    : $COMPILER (ftn wrapper)"
   echo "git_commit  : $GIT_COMMIT"
   echo "git_dirty   : $GIT_DIRTY"
-} >>"$OUTROOT/run_conditions.txt"
+} >>"$COND_FILE"
 
 # --- Sweep ------------------------------------------------------------------
+# Commas accepted everywhere, and preferred when overriding via --export: Slurm
+# splits --export on commas but passes a quoted value through intact, so both
+# SCALES=3,6,12,24 and SCALES="3 6 12 24" work -- the comma form just has fewer
+# ways to lose its quoting between the shell, sbatch and the job script.
 read -r -a RES_ARR <<<"${RES//,/ }"
 read -r -a SCALE_ARR <<<"${SCALES//,/ }"
-read -r -a PREC_ARR <<<"$PRECISIONS"
-read -r -a TOL_ARR <<<"$TOLS"
-read -r -a MODE_ARR <<<"$CONVMODES"
+read -r -a PREC_ARR <<<"${PRECISIONS//,/ }"
+read -r -a TOL_ARR <<<"${TOLS//,/ }"
+read -r -a MODE_ARR <<<"${CONVMODES//,/ }"
 N_RES=${#RES_ARR[@]}
 N_SCALES=${#SCALE_ARR[@]}
 
@@ -406,22 +538,28 @@ for pi in "${!PREC_ARR[@]}"; do
       # Deterministic, resumable run number from the sweep position.
       nrun=$((1 + ((pi * N_RES + ri) * N_SCALES + si)))
       outdir="$OUTROOT/re_${re}/${prec}"
-      mkdir -p "$outdir"
+      if ((DRYRUN == 0)); then mkdir -p "$outdir"; fi
 
       if [[ -f "$outdir/psi_${nrun}.dat" ]]; then
         echo "skip  nrun=$nrun ($prec re=$re scale=$scale) — already present"
         continue
       fi
 
-      # The grid is n = MBASE*scale and the solver requires n to be
-      # divisible by the rank count. Use as many ranks as possible up to
-      # one node while staying a divisor (true for power-of-two scales).
-      n=$((MBASE * scale))
-      if ((n < MAX_TASKS)); then ntasks=$n; else ntasks=$MAX_TASKS; fi
-      if ((n % ntasks != 0)); then
-        echo "WARNING: grid n=$n not divisible by ntasks=$ntasks for scale=$scale; skipping" >&2
-        continue
-      fi
+      # The grid is n = NBASE*scale (the solver decomposes along the SECOND
+      # axis, so it is nbase that must divide onto the ranks) and the rank
+      # count must divide it exactly. Take the LARGEST DIVISOR of n that is
+      # <= MAX_TASKS.
+      #
+      # The old rule was min(n, MAX_TASKS), which is a divisor only when n is a
+      # power of two -- true for every sweep to date and false the moment MBASE
+      # or NBASE moves off 32. At NBASE=24 it skipped scale 32 outright
+      # (n=768, ntasks=512, 768%512=256) with a warning buried in stderr, so a
+      # box-size sweep would have come back quietly missing its largest grid.
+      n=$((NBASE * scale))
+      # Assignment form, not ((ntasks--)): under `set -e` a bare arithmetic command
+      # evaluating to 0 is a failed command and would kill the job.
+      ntasks=$((n < MAX_TASKS ? n : MAX_TASKS))
+      while ((n % ntasks != 0)); do ntasks=$((ntasks - 1)); done
 
       re_args=()
       if [[ "$re" != "irrot" && "$re" != "-1" ]]; then re_args=(-r "$re"); fi
@@ -439,20 +577,30 @@ for pi in "${!PREC_ARR[@]}"; do
       # a flat window makes the test fire on the decay curve at 1024^2. Passed for
       # both precisions -- the solver ignores it under -convmode point -- so the
       # value is unambiguous in the log for every run.
-      if ((scale <= 16)); then
+      #
+      # Anchored on the GRID (N=512), not on scale 16. Those are the same thing only
+      # at NBASE=32; keying on scale would give a 384^2 run at NBASE=24 the same
+      # window as a 512^2 one, i.e. the wrong side of the margin table above.
+      if ((n <= 512)); then
         windowsize=$WINDOWSIZE_BASE
       else
-        windowsize=$((WINDOWSIZE_BASE * scale * scale / 256))
+        windowsize=$((WINDOWSIZE_BASE * n * n / (512 * 512)))
       fi
 
-      echo "=== nrun=$nrun  prec=$prec  re=$re  scale=$scale  ntasks=$ntasks" \
+      echo "=== nrun=$nrun  prec=$prec  re=$re  scale=$scale  grid=${n}^2  ntasks=$ntasks" \
         " convmode=$convmode  tol=$tol  windowsize=$windowsize" \
         " nsnap=${snap_args[1]:-0} ==="
-      srun --ntasks="$ntasks" --distribution=block:block --hint=nomultithread \
-        "$exe" "$scale" "$NUMITER" \
-        -nrun "$nrun" -outdir "$outdir" -tol "$tol" -convmode "$convmode" \
-        -windowsize "$windowsize" \
-        -v "$V_INFILL" "${re_args[@]}" "${snap_args[@]}"
+      cmd=("$exe" "$scale" "$NUMITER"
+        -nrun "$nrun" -outdir "$outdir" -tol "$tol" -convmode "$convmode"
+        -windowsize "$windowsize"
+        -wrbase "$WRBASE" -wbbase "$WBBASE" -hbase "$HBASE" -bbase "$BBASE"
+        -mbase "$MBASE" -nbase "$NBASE"
+        -v "$V_INFILL" "${re_args[@]}" "${snap_args[@]}")
+      if ((DRYRUN == 1)); then
+        echo "DRYRUN  srun --ntasks=$ntasks ${cmd[*]}"
+        continue
+      fi
+      srun --ntasks="$ntasks" --distribution=block:block --hint=nomultithread "${cmd[@]}"
     done
   done
 done
