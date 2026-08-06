@@ -218,9 +218,68 @@ def part_vinfill(out: str, scale: int) -> None:
     print("     network's lack of sign symmetry, not geometry generalisation.")
 
 
+# --------------------------------------------------------------------------- part 4
+
+
+def part_mbase(out: str, scale: int) -> None:
+    """Does an MBASE sweep change the box, or the geometry?
+
+    -mbase/-nbase set the box at scale 1; -bbase/-hbase/-wrbase/-wbbase are ALSO in
+    base units. Change the box without changing them and every hole moves and widens
+    in RELATIVE terms, which is a geometry change, not a resolution change.
+
+    Everything here is irrotational on purpose: `re = re_in/scalefactor`, so at Re >= 0
+    two runs reaching the same grid by different `scale` are at different effective
+    Reynolds numbers and the comparison would be confounded. At Re = -1 `scale` only
+    refines the mesh.
+    """
+    print("\n=== 4. MBASE: box-size change or geometry change? ===")
+    d = os.path.join(out, "mbase")
+    n_it = 10000  # no convergence needed -- the BC is set at step 0
+
+    print("\n  relative hole geometry (fraction of the box):")
+    print(f"      {'case':28s} {'b_loc':>7} {'b_wid':>7} {'r_loc':>7} {'r_wid':>7}")
+    for tag, mb, g in (
+        ("training      mbase 32", 32, dict(bbase=10, hbase=15, wrbase=5, wbbase=5)),
+        ("as run        mbase 24", 24, dict(bbase=10, hbase=15, wrbase=5, wbbase=5)),
+        ("scaled x0.75  mbase 24", 24, dict(bbase=8, hbase=11, wrbase=4, wbbase=4)),
+        ("scaled x3     mbase 96", 96, dict(bbase=30, hbase=45, wrbase=15, wbbase=15)),
+    ):
+        print(f"      {tag:28s} {g['bbase'] / mb:>7.4f} {g['wbbase'] / mb:>7.4f} "
+              f"{g['hbase'] / mb:>7.4f} {g['wrbase'] / mb:>7.4f}")
+
+    # Four routes to a 96x96 grid.
+    runs = {
+        "A training (mbase32 s3)": (3, 32, dict(bbase=10, hbase=15, wrbase=5, wbbase=5)),
+        "B mbase96 holes x3 (s1)": (1, 96, dict(bbase=30, hbase=45, wrbase=15, wbbase=15)),
+        "C mbase24 AS RUN   (s4)": (4, 24, dict(bbase=10, hbase=15, wrbase=5, wbbase=5)),
+        "D mbase24 holes x.75(s4)": (4, 24, dict(bbase=8, hbase=11, wrbase=4, wbbase=4)),
+    }
+    fields, i = {}, 400
+    for tag, (sc, mb, g) in runs.items():
+        os.makedirs(d, exist_ok=True)
+        args = [DOUBLE, str(sc), str(n_it), "-tol", "0", "-nrun", str(i),
+                "-outdir", d, "-v", "1.0", "-mbase", str(mb), "-nbase", str(mb)]
+        for k, v in g.items():
+            args += [f"-{k}", str(v)]
+        subprocess.run(["mpirun", "-n", "4", *args], capture_output=True, text=True,
+                       env={**os.environ, "CFD_INPUTS": os.path.join(d, "inputs.dat")})
+        fields[tag] = load(os.path.join(d, f"psi_{i}.dat"))
+        i += 1
+
+    a = fields["A training (mbase32 s3)"]
+    print(f"\n  all four reach {a.shape[0]}^2, {n_it} iterations, tol disabled:")
+    for tag, f in fields.items():
+        if tag.startswith("A"):
+            continue
+        print(f"      {tag:26s} vs A   relL2 = {rel(f, a):.4f}"
+              + ("   BIT-IDENTICAL" if np.array_equal(f, a) else ""))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--part", choices=("wb0", "geom", "vinfill", "all"), default="all")
+    ap.add_argument("--part", choices=("wb0", "geom", "vinfill", "mbase", "all"),
+                    default="all")
     ap.add_argument("--scale", type=int, default=4, help="grid = 32*scale (default 4 = 128^2)")
     ap.add_argument("--out", default="/tmp/geometry_span")
     args = ap.parse_args()
@@ -233,6 +292,8 @@ def main() -> int:
         part_geom(args.out, args.scale)
     if args.part in ("vinfill", "all"):
         part_vinfill(args.out, args.scale)
+    if args.part in ("mbase", "all"):
+        part_mbase(args.out, args.scale)
     print(f"\nfields left in {args.out}")
     return 0
 
@@ -315,6 +376,49 @@ if __name__ == "__main__":
 #    Spin-off worth keeping: for IRROTATIONAL pairs (-psi_sp, -c) is an exactly
 #    valid pair, so sign-flip augmentation is free at load time with no solver runs.
 #    Untested as a training change.
+#
+# 4. AN MBASE SWEEP MOVES THE HOLES UNLESS YOU SCALE THEM, AND dataset_mbase24
+#    DID NOT. It is a geometry sweep, not a box-size sweep.
+#
+#    -bbase/-hbase/-wrbase/-wbbase are in BASE units, like -mbase. Change the box
+#    and leave them alone and every hole moves and widens in relative terms:
+#
+#      case                       b_loc   b_wid   r_loc   r_wid
+#      training      mbase 32    0.3125  0.1562  0.4688  0.1562
+#      as run        mbase 24    0.4167  0.2083  0.6250  0.2083   <- 33% wider, moved
+#      scaled x0.75  mbase 24    0.3333  0.1667  0.4583  0.1667
+#      scaled x3     mbase 96    0.3125  0.1562  0.4688  0.1562   <- exact
+#
+#    Four routes to a 96^2 grid, irrotational, 10000 iterations, tol disabled:
+#
+#      B mbase96 + holes x3   vs A training geometry   relL2 0.0000  BIT-IDENTICAL
+#      C mbase24 AS RUN       vs A                     relL2 0.4939
+#      D mbase24 + holes x.75 vs A                     relL2 0.0552
+#
+#    So scaling the holes reproduces the training geometry EXACTLY (B), and what
+#    dataset_mbase24 actually ran is 0.4939 away from it -- larger than the entire
+#    trained Re span (0.3688, part 2) and comparable to the deliberate G1 transfer
+#    geometry (0.5292). D's residual 0.0552 is integer rounding alone
+#    (3.75->4, 11.25->11, 7.5->8).
+#
+#    CONSEQUENCE. dataset_mbase24 cannot answer the question tutorial Step 9c set
+#    it: a failure on it is ambiguous between "conditioned on the wrong variable"
+#    and "unseen geometry", which is the exact ambiguity Step 5 existed to remove.
+#    It is still a perfectly good LEVEL 3 geometry test set -- 0.49 is in the useful
+#    range -- so keep it, relabel it, and read it alongside geomfar/geomwide.
+#
+#    For a true box-size test the holes must scale, and EXACT integers force
+#    32 | MBASE: b_wid needs 5*MBASE/32 integral and gcd(5,32) = 1. MBASE=96 with
+#    bbase=30 hbase=45 wrbase=15 wbbase=15 is exact, and scales 1/2/4/8 give grids
+#    96/192/384/768. Note what B proves about that sweep though: at Re = -1 it is
+#    BIT-IDENTICAL to dataset_midscale's runs at the same grids, because mbase96
+#    scale 1 and mbase32 scale 3 are the same discrete problem. Only Re >= 0
+#    differs, and only because re = re_in/scalefactor.
+#
+#    Also demonstrated in passing: runs A and B are the SAME discrete problem and
+#    key DIFFERENTLY (rw5_rl15_bw5_bl10 against rw15_rl45_bw15_bl30), because
+#    inputs.dat records the hole parameters in base units and does not record mbase
+#    at all. The schema gap flagged in scripts/submit_archer2.slurm is now concrete.
 #
 # CAVEAT ON PARTS 2 AND 3: n = 1 per cell, and PART 2(b) IS GRID-DEPENDENT.
 #
