@@ -121,6 +121,44 @@ if [ "${SNAPSHOTS}" != "none" ]; then SNAP_ARG="--snapshots ${SNAPSHOTS}"; fi
 TARGET=${TARGET:-c}
 TARGET_ARG=""
 if [ "${TARGET}" != "c" ]; then TARGET_ARG="--target ${TARGET}"; fi
+
+# The run-parameter conditioning planes (re and log2(grid), standardised by rp_stats).
+# PARAMS=0 passes --no-params, which removes them and leaves the network with only the
+# field, velocity and coordinate channels.
+#
+# This had NO knob until 2026-08-06, so --export=ALL,PARAMS=0 was silently ignored and
+# the job ran a duplicate baseline -- the exact failure mode the [cv] banner exists to
+# catch, which is why `params=` is printed below. Read it in the first minute.
+#
+# What it tests: the amplitude head conditions on Re and grid size, and the correction
+# amplitude spans orders of magnitude across grids, so removing them should hurt. If it
+# does NOT, the field itself already carries the information and the planes are
+# redundant -- which would matter for transfer, since a sweep at an unseen grid or Re
+# feeds those planes values outside the range rp_stats was fitted on.
+PARAMS=${PARAMS:-1}
+PARAMS_ARG=""
+if [ "${PARAMS}" = "0" ]; then PARAMS_ARG="--no-params"; fi
+
+# The two convergence planes -- log10(snap_error) and the is_converged flag -- which
+# --snapshots train switches on. CONVERGENCE=0 passes --no-convergence-feature.
+#
+# THESE ARE NOT INDEPENDENT OF PARAMS. The convergence planes ride inside the
+# conditioning params vector, so cfd_resnet.py ABORTS at startup on
+# --no-params without --no-convergence-feature rather than dropping them silently.
+# PARAMS=0 therefore requires CONVERGENCE=0, and that makes it a TWO-variable change
+# against a --snapshots train baseline. Set it deliberately, and read the arm as such.
+#
+# CONVERGENCE=0 with PARAMS=1 is the single-variable arm HANDOFF ranks first: it
+# separates the snapshot data-volume effect from the two conditioning planes that
+# --snapshots train bundles with it.
+CONVERGENCE=${CONVERGENCE:-1}
+CONV_ARG=""
+if [ "${CONVERGENCE}" = "0" ]; then CONV_ARG="--no-convergence-feature"; fi
+if [ "${PARAMS}" = "0" ] && [ "${CONVERGENCE}" != "0" ]; then
+  echo "[cv] ERROR: PARAMS=0 needs CONVERGENCE=0 -- the convergence planes live in" >&2
+  echo "[cv]        the params vector and cfd_resnet.py refuses the combination." >&2
+  exit 1
+fi
 # Must match #SBATCH --time above. RESERVE leaves room for the final fold to write its
 # checkpoint and for the shrink calibration that runs after the last epoch.
 WALL_SECONDS=${WALL_SECONDS:-43200}
@@ -130,7 +168,8 @@ cd "${SLURM_SUBMIT_DIR}"
 
 echo "[cv] dataset=${DATASET} folds=${CV_FOLDS} from=${FOLD_START} width=${WIDTH}" \
   "depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING} loss=${LOSS}" \
-  "laplacian=${LAPLACIAN} r_sp=${R_SP} snapshots=${SNAPSHOTS} target=${TARGET}"
+  "laplacian=${LAPLACIAN} r_sp=${R_SP} snapshots=${SNAPSHOTS} target=${TARGET}" \
+  "params=${PARAMS} convergence=${CONVERGENCE}"
 echo "[cv] walltime budget ${WALL_SECONDS}s, reserving ${RESERVE}s"
 
 # --- sanity check: is a GPU actually visible? --------------------------------
@@ -184,6 +223,8 @@ for f in $(seq "${FOLD_START}" $((CV_FOLDS - 1))); do
     ${LAP_ARG} \
     ${RSP_ARG} \
     ${SNAP_ARG} \
+    ${PARAMS_ARG} \
+    ${CONV_ARG} \
     --batch-size 16 \
     --epochs "${EPOCHS}" \
     --lr "${LR}" \
@@ -210,7 +251,10 @@ echo "[cv] ${completed} of ${CV_FOLDS} folds completed in ${SECONDS}s"
 if [ -n "${remaining}" ]; then
   first=${remaining%% *}
   echo "[cv] NOT RUN: folds ${remaining}-- not enough walltime left."
-  echo "[cv] Resume with:  sbatch --export=ALL,FOLD_START=${first} archer2/correction_cv_gpu.slurm"
+  # The full knob set, not just FOLD_START. --export=ALL propagates the SUBMITTING
+  # shell's environment, and a fresh login shell has none of these, so a resumed job
+  # used to fall back to dataset_spdpconv/WIDTH=64/DEPTH=6/SNAPSHOTS=none silently.
+  echo "[cv] Resume with:  sbatch --export=ALL,DATASET=${DATASET},CV_FOLDS=${CV_FOLDS},FOLD_START=${first},WIDTH=${WIDTH},DEPTH=${DEPTH},EPOCHS=${EPOCHS},PADDING=${PADDING},LOSS=${LOSS},SNAPSHOTS=${SNAPSHOTS},TARGET=${TARGET},LAPLACIAN=${LAPLACIAN},R_SP=${R_SP},PARAMS=${PARAMS},CONVERGENCE=${CONVERGENCE} archer2/correction_cv_gpu.slurm"
   echo "[cv] Or cut --epochs: job 14545701 plateaued by epoch ~50."
 fi
 echo "[cv] Aggregate:  python summarise_cv.py runs/*_cv${CV_FOLDS}f*/best.json"

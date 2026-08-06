@@ -428,6 +428,23 @@ NBASE="${NBASE:-32}"   # box height at scale 1
 # banner below plus one dry run is the entire defence.
 DRYRUN="${DRYRUN:-0}"
 
+# Run ONLY these run numbers; everything else is skipped. Empty = run everything.
+#
+# This exists for REPAIR sweeps. scripts/merge_sp_repair.py can only splice a repair
+# into a base sweep if the run numbers match, and they are derived from the sweep's
+# POSITION -- nrun = 1 + ((prec_i*N_RES + re_i)*N_SCALES + scale_i). So a repair may
+# not trim RES or SCALES to the runs it wants: that changes N_RES/N_SCALES and
+# renumbers everything. Keep the full lists, and select with this instead:
+#
+#   ONLY_RUNS="92 116" sbatch --export=ALL,OUTROOT=<...>_repair,WINDOWSIZE_BASE=40000 \
+#       scripts/submit_archer2.slurm
+#
+# Commas or spaces. Look the numbers up in the base sweep's inputs.dat rather than
+# recomputing them -- the run_number column is authoritative and the arithmetic is
+# exactly the thing that goes wrong.
+ONLY_RUNS="${ONLY_RUNS:-}"
+ONLY_RUNS="${ONLY_RUNS//,/ }"
+
 # --- Resolved-parameter banner ----------------------------------------------
 # Printed BEFORE the build so it lands in the log within seconds of the job
 # starting, the way the GPU scripts' [cv]/[config] banners do. A MISSING field
@@ -445,6 +462,7 @@ echo "[sweep] nsnap       : $NSNAP   snapratio: $SNAPRATIO"
 echo "[sweep] geometry    : wrbase=$WRBASE wbbase=$WBBASE hbase=$HBASE bbase=$BBASE mbase=$MBASE nbase=$NBASE"
 echo "[sweep] max_tasks   : $MAX_TASKS   compiler: $COMPILER   fc: $FC ($(command -v "$FC" 2>/dev/null || echo 'NOT ON PATH'))   dryrun: $DRYRUN"
 echo "[sweep] build_dir   : $SRC_DIR/$BUILD_DIR   # per job, so sweeps can run concurrently"
+echo "[sweep] only_runs   : ${ONLY_RUNS:-<all>}   # a repair sweep keeps full RES/SCALES and selects here"
 
 # --- Validate before spending the allocation --------------------------------
 # Every check here is for something that used to fail SILENTLY: a width of 0 ran
@@ -640,6 +658,10 @@ for pi in "${!PREC_ARR[@]}"; do
       nrun=$((1 + ((pi * N_RES + ri) * N_SCALES + si)))
       outdir="$OUTROOT/re_${re}/${prec}"
       if ((DRYRUN == 0)); then mkdir -p "$outdir"; fi
+
+      if [[ -n "$ONLY_RUNS" && " $ONLY_RUNS " != *" $nrun "* ]]; then
+        continue
+      fi
 
       if [[ -f "$outdir/psi_${nrun}.dat" ]]; then
         echo "skip  nrun=$nrun ($prec re=$re scale=$scale) — already present"
