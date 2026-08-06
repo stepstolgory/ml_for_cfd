@@ -1,4 +1,69 @@
+# ARCHER2 job scripts
+
+**This directory holds two unrelated families of job script, and until 2026-08-06
+this README only documented the one that is no longer the project.**
+
+| | scripts | what it is |
+|---|---|---|
+| **The CFD correction model — the live path** | `correction_cv_gpu.slurm`, `correction_gpu.slurm`, `capacity_sweep_gpu.slurm`, `correction_cpu.slurm` *(deprecated)* | Trains `cfd_resnet.py`, the SP→DP correction model. **Start here.** |
+| The CIFAR-10 warm-up | `train_gpu.slurm`, `train_ddp.slurm`, `train_cpu.slurm`, `train_cnn_cpu.slurm`, `classify_cpu.slurm` | Trains `train_resnet.py` on CIFAR-10. The tutorial exercise that came before the CFD work. Still correct, still runnable; documented from "Training `train_resnet.py`" below. |
+
+---
+
+## The CFD correction model
+
+`correction_cv_gpu.slurm` is what current work runs: it loops the cross-validation
+folds inside one 12 h job, because `MaxJobsPerUser = 1` on every GPU QoS means a
+multi-job sweep buys no wall-clock time and `--array` is rejected outright.
+
+Each script's own header carries the detail — why no venv is needed, why pandas
+must not come back, and the hard GPU check. `docs/HANDOFF.md` carries the
+results and the submission procedure. What follows is only the knob list.
+
+```bash
+cd /work/e609/e609/<user>/machine_learning_gpu
+sbatch --export=ALL,DATASET=dataset_snap3,CV_FOLDS=15,WIDTH=128,SNAPSHOTS=train archer2/correction_cv_gpu.slurm
+```
+
+| knob | default | notes |
+|---|---|---|
+| `DATASET` | `dataset_spdpconv` | **Not optional in practice.** The default has no ζ and no snapshots, so `R_SP=1` or `TARGET=dzeta` against it aborts at startup. |
+| `CV_FOLDS` / `FOLD_START` | 0 / 0 | 15 folds do not fit a 12 h wall; the script stops cleanly and prints a resume line. |
+| `WIDTH` / `DEPTH` | 64 / 6 | 128 is the current best. Depth is a capacity knob, **not** a receptive-field one — `DEFAULT_DILATIONS` wraps, so depth 8 moves the field only 257→269 px. |
+| `EPOCHS` `LR` `LOSS` `MIN_SIDE` | 60 / — / mse / 64 | |
+| `PADDING` | `zeros` | Note this differs from `correction_gpu.slurm`'s `replicate`, deliberately, so it matches the runs it is compared against. |
+| `SNAPSHOTS` | `none` | `train` augments training and validates on converged pairs only — the only setting comparable with `ml_run_log.xlsx`. |
+| `LAPLACIAN` `R_SP` `TARGET` | 0 / 0 / c | All three measured and closed; see HANDOFF. |
+| `PARAMS` | 1 | `0` drops the `eff_re`/`log2(grid)`/`is_irrot` conditioning planes. |
+| `CONVERGENCE` | 1 | `0` drops the two convergence planes. |
+
+> **`PARAMS` and `CONVERGENCE` are not independent.** The convergence planes ride
+> *inside* the conditioning params vector, so `cfd_resnet.py` aborts on
+> `--no-params` without `--no-convergence-feature`; the script refuses the
+> combination up front rather than spending a queue slot to discover it. So
+> `PARAMS=0` is a **two-variable** change against a `--snapshots train` baseline —
+> to test the params planes alone, run against `14567818`, which is
+> `--snapshots none`.
+>
+> **`CONVERGENCE=0` with snapshots on is settled and should not be re-run.** Job
+> 14653101 stopped after 4 folds, all above **7.0** against a ~0.53 baseline: the
+> planes are a precondition for snapshot augmentation, not a bundled extra.
+
+> **Read the `[cv]` banner in the first minute.** It prints every knob, and a
+> *missing* field — not a wrong value — is the signature of a stale rsync to
+> `machine_learning_gpu/`. That has cost three allocations.
+
+> **Resume with the full knob set.** The script now echoes it. `--export=ALL`
+> propagates the *submitting* shell, and a fresh login shell has none of these,
+> so a resume that passes only `FOLD_START` silently reverts to
+> `dataset_spdpconv`, width 64, no snapshots.
+
+---
+
 # Training `train_resnet.py` on ARCHER2
+
+**The CIFAR-10 warm-up exercise, not the CFD work.** Kept because the scripts and
+`train_resnet.py` still exist and still run.
 
 Ordered walkthrough for running the CIFAR-10 ResNet on ARCHER2's MI210 GPUs,
 including 4-GPU DistributedDataParallel (DDP). Budget: `e609`.
