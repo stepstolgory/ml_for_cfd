@@ -64,7 +64,20 @@ By the end of this tutorial you will have:
 
 ## Implementation Steps
 
-### Step 1 — Push, then start the depth-8 run
+### Step 1 — Push, then start the depth-8 run ✅ DONE — null, as predicted
+
+> **Result.** Jobs `14640469 + 14646356`, 15 folds across two submissions exactly as the
+> chunking below describes. Against `14621620 + 14634553`, partitions matching 15/15:
+> **+0.0073, 95 % CI [−0.0346, +0.0493], 8/15 better — NOT SEPARATED.**
+>
+> ```bash
+> ../../.venv/bin/python paired_cv.py --baseline 14621620,14634553 --candidate 14640469,14646356
+> ```
+>
+> **Depth was a capacity test, not a reach test.** `DEFAULT_DILATIONS` wraps at index 6, so
+> depth 8 moved the receptive field only 257 → 269 px. The reach question — `(1,2,4,8,16,32,
+> 64,128)` for `RF = 1025` — is untested and is the interesting version of what depth was
+> standing in for. See HANDOFF, "Also owed".
 
 **What.** Get the branch onto the remote, then submit the first depth-8 chunk so the GPU is
 working while you code.
@@ -119,7 +132,7 @@ Read the `NOT RUN: folds ...` line at the end to get the next `FOLD_START`.
 
 ---
 
-### Step 2 — Delete the dead ζ-retarget tooling
+### Step 2 — Delete the dead ζ-retarget tooling ✅ DONE
 
 **What.** Remove the `dzeta` branch of `correction_variants` and delete `test_dzeta.py`.
 
@@ -156,7 +169,7 @@ Should print a `rebuilt: in_ch=10 ... target=c` line and the three-column decomp
 
 ---
 
-### Step 3 — Fix the double `r_sp` load
+### Step 3 — Fix the double `r_sp` load ✅ DONE
 
 **What.** `CFDCorrectionDataset.__getitem__` currently appends `r_sp` twice under
 `--target dzeta`.
@@ -198,7 +211,7 @@ Expect `['r_sp', 'zeta_dp', 'zeta_sp']`.
 
 ---
 
-### Step 4 — Run `zeta_redundancy.py` and record the verdict
+### Step 4 — Run `zeta_redundancy.py` and record the verdict ✅ DONE — verdict: do NOT add `--zeta-sp`
 
 **What.** Decide whether a `zeta_sp` input plane is new information or `--laplacian` with a
 tidier border.
@@ -238,7 +251,7 @@ re-derived later.
 
 ---
 
-### Step 5 — Condition on `log2(grid_nx)`, not `log2(scale)`
+### Step 5 — Condition on `log2(grid_nx)`, not `log2(scale)` ✅ DONE
 
 **What.** One-line change in `derive_params`.
 
@@ -278,7 +291,7 @@ Compare `val_improvement` and `robust` against the same command on the previous 
 
 ---
 
-### Step 6 — Record every model-changing flag in the run log
+### Step 6 — Record every model-changing flag in the run log ✅ DONE
 
 **What.** Add the missing `[config]` banner fields to `collect_runs.py`.
 
@@ -313,7 +326,7 @@ Then confirm `14621620` shows `snapshots=train`, `convergence=True`, `target=c`,
 
 ---
 
-### Step 7 — Add the `--test-dataset` evaluation path
+### Step 7 — Add the `--test-dataset` evaluation path ✅ DONE
 
 **What.** Score a trained model on a sweep it was never trained on, with optional filtering
 to specific conditions.
@@ -354,26 +367,43 @@ and call the existing `evaluate()`. Report it as a **separate block**, and write
 
 **Three rules to hold to:**
 
-1. **Do not absorb the validation split into training.** At `--cv-folds 15` validation is
-   5 of 85 pairs — about +6 % data — and losing it costs checkpoint selection entirely
-   (`best.pt` is chosen on validation `improvement_robust`, and best epochs scatter from 28
-   to 58). If you want the data, keep a one-Re selection slice and train on the rest.
+1. **Validation stays held out — DECIDED, not implemented.** There is deliberately no flag
+   to train on it. At `--cv-folds 15` validation is 5 of 85 pairs, about +6 % data, and
+   losing it costs checkpoint selection entirely (`best.pt` is chosen on validation
+   `improvement_robust`, and best epochs scatter from 28 to 58). The test sweep is a
+   **third** split, not a replacement for validation.
 2. **Keep CV as the development metric.** A CV plateau and a test score are different
    estimators. Report both; never replace 0.6240 with a test number.
 3. **γ stays calibrated on train**, unchanged.
 
-**How to check.** Evaluate a known checkpoint on the sweep it was trained on — the test
-score should match its validation score for the same fold:
+**Two entry points, and they do different jobs.**
+
+`cfd_resnet.py --test-dataset` scores the sweep at the **end of a training run**, after
+`best.pt` is reloaded and γ is calibrated, and writes `test.json` beside `best.json`.
+
+`analyse_checkpoint.py --test-dataset` scores an **existing checkpoint with no retraining**
+— the zero-shot path, and the one Step 10 uses. It writes `transfer_<sweep>.json` beside
+`best.pt`. Both keep the **training** `rp_stats`/`amp_stats`: re-standardising onto the test
+sweep would turn a distribution shift into something that looks like generalisation.
+
+**How to check.** Test on the sweep it trained on, restricted to the held-out fold's Re;
+the test numbers must then match validation:
 
 ```bash
 cd machine_learning
 ../.venv/bin/python cfd_resnet.py --dataset dataset_snap3 --test-dataset dataset_snap3 \
-  --test-re-values 2.25 --cv-folds 15 --fold 0 --epochs 1 --width 8 --out-dir /tmp/_t
+  --test-re-values 2.25 --cv-folds 15 --fold 0 --epochs 3 --width 8 --min-side 64 \
+  --out-dir /tmp/_t
 ```
 
-Also verify one field actually loads from the other sweep — `Pair` holds absolute paths
-from its own index, so confirm `p.load()` returns real data rather than re-rooting into the
-training sweep.
+> **Compare against `[done]` and `[shrink]`, NOT the last `[epoch]` line.** The test block
+> runs on `best.pt`, which is usually an earlier epoch — in a 3-epoch smoke run it was
+> epoch 1 (robust 8.7026) while epoch 3 read 8.8344. Those legitimately differ. Matched
+> against the right line, every per-grid value is identical to the last decimal.
+
+Then confirm the loader really reads the other sweep — `test_final.py` now asserts this
+(paths point into the test sweep, `config.DATASET_DIR` is restored, the filters actually
+reduce the set), because getting it wrong is silent and flattering.
 
 ---
 
@@ -493,13 +523,38 @@ CFD_DATASET=dataset_nohole python sweep_acceptance.py --reference dataset_spdpco
 > structural checks (ladder, windowsize band, NaN/Inf). For `midscale` and `mbase24`, drop
 > `--reference` entirely; there is nothing to compare against.
 
-Then the transfer evaluation itself, which needs **no training**:
+> **Index every transfer sweep with the CURRENT `dataset.py`, and re-index any old sweep
+> you want to compare against.** This is a silent confound, measured 2026-08-04. The best
+> model trains with `--snapshots train`, which switches on the convergence feature, so
+> `log10(snap_error)` is one of its conditioning planes. Sweeps indexed before 2026-07-30
+> — `spdpconv`, `converged`, `dpconv` — have no `snap_error` column at all, so
+> `derive_params` floors the NaN to `1e-8` and feeds `log10 = −8`.
+>
+> Measured on the *same physical run*, `nr512_s16_re2.25`, whose `psi_sp` is **bit-identical
+> between the two sweeps**: `snap3` records `snap_error = 8.398e-06`, `spdpconv` records
+> `nan`. The transfer score moved **0.3783 → 0.8598** on identical data. That is the schema,
+> not the geometry, and it would have been reported as a generalisation failure.
+>
+> Newly indexed sweeps are fine even at `NSNAP=0`: `dataset.py:334` fills `snap_error` from
+> the run's `single_error` column, which every `inputs.dat` carries. The fix for an old
+> sweep is one command — `python scripts/dataset.py index data/datasets/<sweep>/inputs.dat`.
+
+Then the transfer evaluation itself, which needs **no training** — this is the zero-shot
+path, and it is why the geometry test costs no GPU slot:
 
 ```bash
 cd machine_learning
 ../.venv/bin/python analyse_checkpoint.py runs/14621620_cv15f0/best.pt \
-  --test-dataset dataset_nohole
+  --split val --test-dataset dataset_nohole
 ```
+
+It prints a `test:<sweep>` block next to `val` with the same oracle decomposition, and
+writes `transfer_dataset_nohole.json` beside `best.pt`. `--split val` keeps the validation
+block alongside it, which is the number the transfer score must be read against.
+
+`collect_runs.py` picks both `test.json` and `transfer_*.json` up into `ml_run_log.xlsx`
+as `Test sweep / Test n / Test Re / Test ROBUST / Test-val gap`, so a transfer result
+reaches the log without being transcribed by hand.
 
 **Warm the cache first** (`CFD_DATASET=dataset_nohole python data.py`) or the pre-pass
 parses raw text.
@@ -554,7 +609,8 @@ at 0.019, inside the paired noise floor. A null here is a result, not a failure.
 | `cv_readout` shows 3 folds not 15 | Resumed folds sit under a new `SLURM_JOB_ID` | `--job 14621620,14634553` — both readers take a comma-separated list |
 | `[data] --target dzeta needs a vorticity dump` | Sweep has no ζ | Use `snap8`/`snap3`; `spdpconv` has none and is the slurm default |
 | Job dies at import with a numpy ABI `ValueError` | A pandas import reached the training path | `test_final.py` reproduces it; keep `cfd_resnet.py` free of pandas/scipy |
-| Test sweep evaluates suspiciously well | Model is reading the *training* sweep's fields | Check `Pair` paths point into the test sweep; verify one field by hand |
+| Test sweep evaluates suspiciously well | `_reroot` rebuilds paths under `config.DATASET_DIR`, so a second sweep's index rows land on the *training* sweep's files — and since every sweep shares the `re_*/…/psi_*.dat` layout, it loads silently | Fixed 2026-08-04 by the scoped `data._dataset_dir`; `test_final.py` asserts it. If it recurs, that assertion is the canary |
+| Transfer score much worse than validation on data you expect to match | The test sweep's index predates the `snap_error` column, so a `--snapshots train` model gets `log10 = −8` instead of the real error | Re-index the sweep with the current `dataset.py`. Measured at 0.3783 → 0.8598 on bit-identical fields |
 | New grid size batches at 2 samples | `build_loader`'s `caps` dict lists 32–1024 only and falls back to the minimum | Harmless for forward-only eval; add an entry if training |
 | Solver silently ignores a flag | The argument parser has **no `case default`** | Check `run_conditions.txt` and `strings` on the binary, never the log alone |
 | `[cv] 0 of N folds completed` in ~80 s | `FOLD_START` ≥ `CV_FOLDS`, so `seq` produced nothing | Job 14629554 did exactly this; check the resume index |

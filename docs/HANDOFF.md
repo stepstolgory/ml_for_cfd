@@ -283,6 +283,7 @@ dataset on ARCHER2".
 | `diagnostics/capacity_readout.py --job <id>` | Paired width comparison. Pairing is essential — unpaired, the noise floor hides everything. |
 | `diagnostics/sweep_acceptance.py` | Whether a *solver sweep* is sound: ladder length and spacing, the windowsize band, and the converged half against a trusted sweep. Run after `dataset.py index`, before training. |
 | `analyse_checkpoint.py <ckpt> --split both` | The shape-vs-amplitude oracle decomposition. This decides what to work on next; the per-epoch log cannot. |
+| `analyse_checkpoint.py <ckpt> --test-dataset <sweep>` | **Zero-shot evaluation on a sweep the model never trained on. No retraining, so no GPU slot.** Writes `transfer_<sweep>.json` beside `best.pt`, which `collect_runs.py` folds into the run log. `cfd_resnet.py --test-dataset` does the same at the end of a training run, writing `test.json`. |
 
 ---
 
@@ -536,12 +537,23 @@ rule this would now be deprioritised. **It should not be**, for two reasons:
   one correct out-of-sample prediction and this is its next. Note that snapshots attacked
   the same problem (too little data) from a different direction and **worked**, so check
   whether this is still needed before spending a sweep on it.
-- ~~**`DEPTH=8` with padding fixed**~~ — **IN FLIGHT 2026-08-04**, tutorial Step 1, as a
-  clean single-variable A/B against `14621620 + 14634553` on `snap3`. It was listed here
-  "only so it stops being re-proposed", because the measured depth effect was 0.019, far
-  inside the noise floor. **That expectation stands: a null is the predicted outcome.** It
-  is being run now only because the GPU was otherwise idle while the no-hole sweep is
-  built, not because the evidence changed.
+- ~~**`DEPTH=8` with padding fixed**~~ — **DONE 2026-08-04, and it is a null**, as
+  predicted. Jobs `14640469 + 14646356` (15 folds across two submissions) against
+  `14621620 + 14634553`, single variable, partitions matching 15/15:
+  **+0.0073, 95 % CI [−0.0346, +0.0493], 8/15 better — NOT SEPARATED.** Damped likewise
+  (−0.0040, CI [−0.0362, +0.0281]). **Closed; do not re-propose.**
+
+  **But do not read it as a receptive-field result**, which is the trap. `DEFAULT_DILATIONS`
+  is `(1,2,4,8,16,32)` and the ladder **wraps**, so depth 8 gives `(1,2,4,8,16,32,1,2)` and
+  the receptive field moves only **257 → 269 px** — twelve pixels. Depth tested capacity,
+  not reach. The reach question is untested and is a one-line change to
+  `DEFAULT_DILATIONS`: `(1,2,4,8,16,32,64,128)` at depth 8 gives `RF = 1025`, full coverage
+  at 1024². Motivation, measured on a 1024² sample: the correction's rms radius is **284 px**
+  against a 257 px receptive field, and the prediction comes out **2.7 % broader** with the
+  error concentrated on the blob's flank, not at the border (outer 32 px hold 5 % of the
+  error in 12 % of the area). The catch is that one set of weights serves 32²–1024², so a
+  dilation of 128 lands entirely in padding at 32²; it would need `replicate` and probably
+  `--min-side 128`.
 - **An ablation with the small grids included** (`--min-side 0`), to quantify the noise
   floor for the write-up. A genuine finding, not just a bug fix.
 - **Reconcile `F-SER` with `F-MPI`** — only the MPI solver has `-windowsize` and `-nsnap`.
@@ -1106,6 +1118,17 @@ reported on that same split. Selection bias is −0.034 on average across 15 fol
 
 ---
 ## Environment gotchas (these cost real time)
+
+> **Re-index an old sweep before using it as a transfer test set.** Found 2026-08-04 and
+> it is silent. A model trained with `--snapshots train` carries `log10(snap_error)` as a
+> conditioning plane. Sweeps indexed before 2026-07-30 — `spdpconv`, `converged`,
+> `dpconv` — have no `snap_error` column, so `derive_params` floors the NaN to `1e-8`.
+> On `nr512_s16_re2.25`, whose `psi_sp` is **bit-identical** between `snap3` and
+> `spdpconv`, the recorded errors are `8.398e-06` and `nan`, and the transfer score moves
+> **0.3783 → 0.8598**. That is a schema difference reported as a generalisation failure.
+> `python scripts/dataset.py index data/datasets/<sweep>/inputs.dat` fixes it; sweeps
+> indexed now are fine even at `NSNAP=0`, because `snap_error` comes from the run's
+> `single_error` column.
 
 > **This project moves between two machines and they differ.** Confirm which one you
 > are on before trusting anything below — `wsl.exe -l -v` and `readlink data`.

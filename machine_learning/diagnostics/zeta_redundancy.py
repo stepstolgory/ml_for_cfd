@@ -50,9 +50,70 @@ flag design, though: on those 6 pairs a zeta_sp plane is an all-zero channel aft
 normalisation, which is a constant input, not a feature. `--laplacian` does not have
 that problem, so it is one more asymmetry between the two.
 
-RESULT: not yet recorded -- this script has not been run. Fill in the per-grid spread
-and the verdict here, as r_sp_content.py and dzet_content.py do, so the decision is
-readable without re-running anything.
+RESULT, measured on dataset_snap8, 96 rotational pairs. THE RULE ABOVE SAYS GO AND IS
+OVERRIDDEN. Both halves are recorded, because the verdict rests on the override.
+
+  grid   n  r_sp/zet_sp      corr    resid  resid_bulk
+    32  16   2.0945e-05   0.92209   0.3905      0.2594
+    64  16   1.7337e-04   0.94486   0.3311      0.2173
+   128  16   9.8000e-04   0.95713   0.2928      0.1772
+   256  16   6.7584e-03   0.96395   0.2685      0.1465
+   512  16   5.0826e-02   0.96692   0.2570      0.1368
+  1024  16   1.1639e+00   0.73169   0.6654      0.6394
+
+1. THE STATED RULE PASSES. corr never approaches 0.999 -- 0.92 to 0.97 up to 512^2 and
+   0.73 at 1024^2 -- so zet_sp is NOT the field --laplacian fed. The NO-GO condition is
+   not met at any grid, and the prior that motivated this script (corr > 0.999,
+   r_sp/zet_sp ~ 1e-3, "skip it") is WRONG.
+
+2. WHY IT DIFFERS IS UNFAVOURABLE, AND THAT IS THE VERDICT. Decompose:
+
+       zet_sp        = lap_exact(psi_sp) - r_sp
+       --laplacian   = lap_rep(psi_sp)          (replicate padding)
+
+   so zet_sp differs from the tested plane by exactly two things, and BOTH have
+   already been measured as inputs:
+     - the `- r_sp` term, fed as --r-sp (job 14597201): +0.0478, CI [+0.0166,
+       +0.0791], 2/15 folds better -- a real cost;
+     - the exact Dirichlet ring against replicate padding -- never tested alone.
+   A network given zet_sp gets essentially --laplacian plus --r-sp together. One was
+   null, the other harmful.
+
+3. WHICH DIFFERENCE DOMINATES SPLITS BY GRID.
+   At 32^2-512^2 it is the BORDER: r_sp/zet_sp is 2e-5 to 5e-2, so zet_sp = lap_exact
+   to 3-5 significant figures, yet corr is only 0.92-0.97. resid > resid_bulk
+   throughout confirms the ring. At 32^2 that ring is 12% of the pixels and
+   correlation is outlier-sensitive, which is enough to explain it.
+   At 1024^2 it is NOT the border: resid 0.6654 against resid_bulk 0.6394, i.e. the
+   disagreement is everywhere.
+
+4. A SEPARATE FINDING AT 1024^2, worth more than the flag decision. r_sp is
+   comparable to or larger than zet_sp there, across ALL 16 rotational runs -- not a
+   few outliers, and not the windowsize bug (which hit 5):
+
+       re      0.00  0.25  0.50  0.75  1.00  1.25  1.50  1.75
+       ratio   0.50  2.97  1.77  3.42  0.82  0.37  2.47  0.55
+       corr    0.89  0.35  0.53  0.31  0.79  0.92  0.40  0.87
+       re      2.00  2.25  2.50  2.75  3.00  3.25  3.50  3.70
+       ratio   0.23  0.57  0.24  0.66  0.49  0.36  0.71  2.47
+       corr    0.95  0.87  0.95  0.84  0.89  0.93  0.82  0.40
+
+   So a CONVERGED SP field at 1024^2 satisfies its own PDE only weakly: the residual
+   is the same size as the vorticity. Physically consistent -- the SP tolerance is on
+   the update, not the residual, and Jacobi's residual falls far more slowly at large
+   N -- but it is not what "converged" suggests, and it is a different comparison from
+   r_sp_content.py's (which measured r_sp against the float32 rounding floor).
+
+VERDICT: DO NOT ADD --zeta-sp. The rule passes and is overridden on the decomposition
+in 2: the plane's content beyond --laplacian is r_sp, already measured as a cost, plus
+a boundary ring. If the boundary ring is worth isolating -- and 3 says it is the whole
+story below 1024^2 -- the clean test is --laplacian REBUILT AGAINST THE EXACT HALO,
+which moves one variable on a plane already measured, rather than this, which moves two.
+
+A caveat on this script's own design: `unit()` normalises by RMS over the whole field
+including the corrupted ring, so a border-inflated RMS rescales the entire plane and
+leaves a bulk residual even where the shapes agree. corr is scale-invariant and is the
+column to trust; resid/resid_bulk are directional, not absolute.
 
 Run:
     CFD_DATASET=dataset_snap8 ../../.venv/bin/python zeta_redundancy.py
