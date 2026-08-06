@@ -989,7 +989,7 @@ under "Preparing `dataset_snap3`".
 | when | check | want |
 |---|---|---|
 | immediately | `grep -E 'nsnap\|snapratio\|windowsize' <OUTROOT>/run_conditions.txt` | `nsnap : 3`, `snapratio : 1.4` — the sweep script's own settings, written before any solver runs |
-| immediately | `strings F-MPI/build/cfd_single.exe \| grep -c 'keeping the last'` | **1**. And `grep -c 'thresholds from'` → **0** |
+| immediately | `strings F-MPI/$(grep -Po 'build_dir\s*:\s*\S+' <OUTROOT>/run_conditions.txt \| awk '{print $NF}')/cfd_single.exe \| grep -c 'keeping the last'` — or just read `build_dir` off the `[sweep]` banner | **1**. And `grep -c 'thresholds from'` → **0** |
 | once at `nrun=103` | `grep -m2 'SNAPSHOTS:' <JOB>.out` | `keeping the last 3, one per fall of 1.4x` |
 | at the end | `grep -c 'wrote 3 of 3' <JOB>.out` | 102 |
 | after | `dataset.py qc <OUTROOT>/inputs.dat` | 0 problems, and no short-ladder note |
@@ -999,6 +999,18 @@ under "Preparing `dataset_snap3`".
 partial sync can leave both, and only the pair of checks catches that. The build happens
 inside the job from the synced source, so `strings` on the executable is what will actually
 run — not what you hope was copied.
+
+> **Each job builds into its own `F-MPI/build/<SLURM_JOB_ID>/` since 2026-08-06**, so the
+> binary to run `strings` on is the one that job built, not a shared `F-MPI/build/`. Both
+> the `[sweep] build_dir` banner line and `run_conditions.txt` record the path.
+>
+> This is what makes **concurrent sweeps possible at all**. Sharing one build directory
+> broke them twice over: `build_prec()` runs `make clean` between precisions, so a second
+> job deletes the first's objects mid-compile; and copying onto a binary another job is
+> executing fails with `ETXTBSY`, *"Text file busy"*. The `Makefile` threads `$(BUILDDIR)`
+> through every rule, so the per-job override needed no build-system change.
+> `scripts/collect_data.sh` does the same, keyed on its PID. Set `BUILD_DIR=build` on
+> either to share a pre-built pair deliberately.
 
 If the build has not started yet, the same test works on the source:
 

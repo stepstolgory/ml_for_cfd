@@ -53,6 +53,14 @@ SCALES="1 2 4 8 16"
 PRECISIONS="double single"
 SRCDIR=""
 DO_BUILD=1
+# Build output, PER INVOCATION, so two sweeps can run at once. Sharing one
+# F-MPI/build makes that impossible twice over: build_precision runs `make clean`
+# between precisions, so a second sweep deletes the first's objects mid-compile;
+# and copying onto a binary another sweep is executing fails with ETXTBSY,
+# "Text file busy". The Makefile threads $(BUILDDIR) through every rule, so the
+# override is enough. Nested under build/ so .gitignore still covers the output.
+# Set BUILD_DIR=build to share a pre-built pair with --no-build.
+BUILD_DIR="${BUILD_DIR:-build/$$}"
 KEEP_AUX=0
 DRY_RUN=0
 MPIRUN="mpirun"
@@ -96,22 +104,24 @@ fi
 # --- Build each precision once ----------------------------------------------
 
 build_precision() {
-    local prec="$1" exe="$SRCDIR/build/cfd_$1.exe"
+    local prec="$1" exe="$SRCDIR/$BUILD_DIR/cfd_$1.exe"
     if [[ "$DO_BUILD" -eq 0 ]]; then
         [[ -x "$exe" ]] || { echo "Error: --no-build but $exe missing" >&2; exit 1; }
         echo "using existing $exe"
         return
     fi
-    echo "=== building $prec precision ==="
+    echo "=== building $prec precision into $BUILD_DIR ==="
     # PREC maps straight to the Makefile (single / half); double is the
     # default build. Note PREC=half needs a compiler with 16-bit REALs
     # (CCE); gfortran will stop with a clear #error.
     if [[ "$prec" == "double" ]]; then
-        make -C "$SRCDIR" clean >/dev/null; make -C "$SRCDIR"
+        make -C "$SRCDIR" BUILDDIR="$BUILD_DIR" clean >/dev/null
+        make -C "$SRCDIR" BUILDDIR="$BUILD_DIR"
     else
-        make -C "$SRCDIR" clean >/dev/null; make -C "$SRCDIR" PREC="$prec"
+        make -C "$SRCDIR" BUILDDIR="$BUILD_DIR" clean >/dev/null
+        make -C "$SRCDIR" BUILDDIR="$BUILD_DIR" PREC="$prec"
     fi
-    cp "$SRCDIR/build/cfd.exe" "$exe"
+    cp "$SRCDIR/$BUILD_DIR/cfd.exe" "$exe"
 }
 
 # --- Provenance --------------------------------------------------------------
@@ -158,7 +168,7 @@ export CFD_INPUTS="$(cd "$OUTROOT" && pwd)/inputs.dat"
 n_done=0 n_skip=0
 for pi in "${!PREC_ARR[@]}"; do
     prec="${PREC_ARR[$pi]}"
-    exe="$SRCDIR/build/cfd_${prec}.exe"
+    exe="$SRCDIR/$BUILD_DIR/cfd_${prec}.exe"
     for ri in "${!RES_ARR[@]}"; do
         re="${RES_ARR[$ri]}"
         for si in "${!SCALE_ARR[@]}"; do

@@ -154,6 +154,23 @@ export SRUN_CPUS_PER_TASK="${SLURM_CPUS_PER_TASK:-1}"
 
 # --- User-editable sweep parameters -----------------------------------------
 SRC_DIR="${SLURM_SUBMIT_DIR}/F-MPI" # CFD source (on /work)
+
+# Build output, PER JOB. Every job used to build into the same F-MPI/build, which
+# makes concurrent sweeps impossible in two separate ways:
+#
+#   1. build_prec() runs `make clean` between precisions, so job B's clean deletes
+#      job A's object files mid-compile, and both then link whatever survives.
+#   2. `cp .../cfd.exe .../cfd_single.exe` onto a binary another job is currently
+#      executing fails with ETXTBSY -- "Text file busy" / "executable in use".
+#
+# The Makefile threads $(BUILDDIR) through every rule (-J/-I, the objects, the exe,
+# the mkdir and clean), so a command-line override is all this needs. Nested under
+# build/ deliberately: the rsync --exclude='build/' and .gitignore's *.o/*.mod/
+# cfd*.exe rules then both still cover it.
+#
+# Set BUILD_DIR yourself to share one build across jobs (e.g. BUILD_DIR=build when
+# you have pre-built on the login node and nothing else is running).
+BUILD_DIR="${BUILD_DIR:-build/${SLURM_JOB_ID:-local}}"
 # Output root (on /work), and it must be a NEW directory. dataset_snap3 is what this
 # script as configured produces: 102 converged pairs plus three snapshots per SP run.
 # Override with
@@ -427,6 +444,7 @@ echo "[sweep] v_infill    : $V_INFILL"
 echo "[sweep] nsnap       : $NSNAP   snapratio: $SNAPRATIO"
 echo "[sweep] geometry    : wrbase=$WRBASE wbbase=$WBBASE hbase=$HBASE bbase=$BBASE mbase=$MBASE nbase=$NBASE"
 echo "[sweep] max_tasks   : $MAX_TASKS   compiler: $COMPILER   fc: $FC ($(command -v "$FC" 2>/dev/null || echo 'NOT ON PATH'))   dryrun: $DRYRUN"
+echo "[sweep] build_dir   : $SRC_DIR/$BUILD_DIR   # per job, so sweeps can run concurrently"
 
 # --- Validate before spending the allocation --------------------------------
 # Every check here is for something that used to fail SILENTLY: a width of 0 ran
@@ -482,13 +500,13 @@ fi
 # --- Build every precision with the ftn wrapper ------------------------------
 build_prec() {
   local prec="$1"
-  make -C "$SRC_DIR" clean >/dev/null
+  make -C "$SRC_DIR" BUILDDIR="$BUILD_DIR" clean >/dev/null
   if [[ "$prec" == "double" ]]; then
-    make -C "$SRC_DIR" FC="$FC"
+    make -C "$SRC_DIR" BUILDDIR="$BUILD_DIR" FC="$FC"
   else
-    make -C "$SRC_DIR" FC="$FC" PREC="$prec"
+    make -C "$SRC_DIR" BUILDDIR="$BUILD_DIR" FC="$FC" PREC="$prec"
   fi
-  cp "$SRC_DIR/build/cfd.exe" "$SRC_DIR/build/cfd_${prec}.exe"
+  cp "$SRC_DIR/$BUILD_DIR/cfd.exe" "$SRC_DIR/$BUILD_DIR/cfd_${prec}.exe"
 }
 if ((DRYRUN == 0)); then
   for prec in $PRECISIONS; do build_prec "$prec"; done
@@ -580,7 +598,8 @@ export CFD_INPUTS="$OUTROOT/inputs.dat" # the solver appends one row per run her
   echo "mbase       : $MBASE              # box width at scale 1, passed with -mbase"
   echo "nbase       : $NBASE              # box height at scale 1, passed with -nbase"
   echo "max_tasks   : $MAX_TASKS          # cap on ranks per run"
-  echo "compiler    : $COMPILER (ftn wrapper)"
+  echo "compiler    : $COMPILER (ftn wrapper), FC=$FC"
+  echo "build_dir   : $SRC_DIR/$BUILD_DIR  # the binaries this sweep actually ran"
   echo "git_commit  : $GIT_COMMIT"
   echo "git_dirty   : $GIT_DIRTY"
 } >>"$COND_FILE"
@@ -611,7 +630,7 @@ for pi in "${!PREC_ARR[@]}"; do
   prec="${PREC_ARR[$pi]}"
   tol="${TOL_ARR[$pi]}"
   convmode="${MODE_ARR[$pi]}"
-  exe="$SRC_DIR/build/cfd_${prec}.exe"
+  exe="$SRC_DIR/$BUILD_DIR/cfd_${prec}.exe"
   for ri in "${!RES_ARR[@]}"; do
     re="${RES_ARR[$ri]}"
     for si in "${!SCALE_ARR[@]}"; do
