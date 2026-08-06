@@ -1,3 +1,38 @@
+"""Datasets, samplers and splits for the SP->DP correction task.
+
+Holds `CFDCorrectionDataset` (paired fields plus the optional r_sp / zeta planes),
+`SizeGroupedBatchSampler` (fields of different sizes cannot be stacked, so batches are
+formed within a grid size), and everything that decides which pairs are training and
+which are validation.
+
+The split rules are the part worth reading before changing anything:
+
+  * THE SPLIT IS OVER REYNOLDS NUMBERS, NOT SAMPLES. Holding out a Re holds out all of
+    its grids. A random split over rows would put the same flow at a different
+    resolution on both sides and measure a much easier question.
+  * `pick_held_out_re` and `cv_folds_re` draw from the INTERIOR on purpose, so neither
+    can measure extrapolation past the sampled range. `--held-out-re-values` is the
+    only way to hold out an endpoint.
+  * REPRODUCE A PARTITION WITH seed=42, NOT `config.SEED`. `cv_folds_re`'s seed
+    argument defaults to `config.SEED = 0`, but the trainer passes `args.seed`, which
+    defaults to 42 -- so `config.SEED` has never been used for this. A bare call gets a
+    different partition, which is how a local check once disagreed with an ARCHER2 run
+    and got blamed on numpy versions. Read the folds off the `[data] all folds:` line.
+  * DO NOT make the partition RNG-independent by striding sorted Re. Fold k would take
+    indices k, k+5, k+10, so every held-out value keeps both neighbours in training;
+    given corr(widest gap, robust) = +0.87 that silently picks the easiest partition.
+  * SNAPSHOTS GROUP ON `run_key`. A run's converged row and its snapshots are a few
+    thousand Jacobi iterations apart, not independent samples. Splitting on Re is
+    group-safe by construction, and the random branch draws on groups rather than rows,
+    but the trainer calls `check_split_grouping()` rather than trusting either -- a leak
+    here inflates the score for free and nothing in the log would look wrong.
+  * `apply_snapshot_policy` keeps VALIDATION CONVERGED-ONLY under `--snapshots train`,
+    so the reported score stays the deployment case and stays readable against
+    ml_run_log.xlsx. If training with snapshots improves the converged-only score the
+    augmentation is real; if it only improves a snapshot-inclusive score it has learned
+    an easier task.
+"""
+
 from collections import defaultdict
 from functools import partial
 import argparse

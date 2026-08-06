@@ -1,15 +1,34 @@
-"""What the first cross-validation sweep actually says.
+"""What a cross-validation sweep actually says.
 
-    python diagnostics/cv_readout.py                       # newest CV sweep found
+    python diagnostics/cv_readout.py                        # newest CV sweep found
     python diagnostics/cv_readout.py --job 14550702
+    python diagnostics/cv_readout.py --job 14621620,14634553  # one sweep, two jobs
 
-Reads runs/<job>_cv5f*/{best.json,shrink.json} and the fold's log, so every number
+Reads runs/<job>_cv<K>f*/{best.json,shrink.json} and the fold's log, so every number
 here is re-derivable rather than transcribed.
+
+`--job` takes a COMMA-SEPARATED LIST because 15 folds do not fit a 12 h wall: a sweep
+is routinely finished by a second job resuming at FOLD_START, whose folds land under a
+new SLURM_JOB_ID. Naming one id reports half a sweep without saying so. Do not copy
+directories under a single prefix instead -- the per-fold log blocks carrying gamma and
+the held-out Re do not come with them.
 
 This exists because the single split (14545701) reported robust 0.7749 and every
 comparison in this project so far was made between numbers of that kind. The first
 question a cross-validation sweep answers is not "what is the score" but "were those
 comparisons ever resolvable".
+
+Two things it reports that the per-epoch log cannot:
+
+  * THE PLATEAU, alongside the selected epoch. `best.pt` is chosen on validation and
+    then reported on that same split, so the selected number is biased flattering --
+    measured at -0.069 (depth 6) to -0.083 (depth 8) on average. Quote the plateau.
+  * THE POOLED PLATEAU STATISTIC over all folds x plateau epochs, with its variance
+    split. The split is the point: on the depth-8 sweep 99.7% of the pooled sum of
+    squares is BETWEEN folds, so dropping that term leaves 0.019 -- epoch-to-epoch
+    wobble, not an error bar on a configuration. The unit of replication is the FOLD.
+    Counting the 150 plateau epochs as independent shrinks the interval by sqrt(10)
+    and manufactures significance, which is why both standard errors are printed.
 """
 
 from __future__ import annotations

@@ -1,5 +1,25 @@
-"""
-# Script for loading and caching the data for machine learning
+"""Loading and caching the matched SP/DP pairs for the correction model.
+
+Reads a sweep's `dataset_index.csv` into `Pair` records and caches each field as
+`.npy` so the raw `.dat` text is parsed once. `config.DATASET_NAME` (or the
+`CFD_DATASET` environment variable) selects the sweep.
+
+Three things here are load-bearing and easy to undo by accident:
+
+  * `pairs_from_index()` EXCLUDES snapshots unless asked (`include_snapshots=True`).
+    Every consumer filters on `both_converged`, which a snapshot row also satisfies --
+    its run did converge, the field was just written on the way there. Returning them
+    by default would silently add samples to every diagnostic in the project.
+  * `load_test_pairs()` reads a sweep OTHER than the training one, scoping the path
+    re-rooting with `_dataset_dir` rather than moving `config`. Without that scope a
+    second sweep's index rows resolve against the TRAINING sweep's files -- silently,
+    since every sweep shares the `re_*/…/psi_*.dat` layout, and flatteringly.
+    `diagnostics/tests/test_final.py` asserts it.
+  * `geometry_from_key()` guards on a token being ABSENT, never on a value being zero.
+
+The halo reconstruction and the 5-point stencil live here too, so `r_sp` is built
+against the exact Dirichlet boundary rather than replicate padding; `poisson_check.py`
+and three other diagnostics import them rather than carrying their own copies.
 """
 
 from __future__ import annotations
