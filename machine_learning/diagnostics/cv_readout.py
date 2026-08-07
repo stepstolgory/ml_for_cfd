@@ -171,6 +171,7 @@ def load(job: str | None):
 
     folds = []
     seen: set[int] = set()
+    incomplete: list[int] = []
     for d in dirs:
         f = int(re.search(r"f(\d+)$", os.path.basename(d)).group(1))
         if f in seen:
@@ -178,7 +179,17 @@ def load(job: str | None):
                 f"fold {f} appears in more than one of {jobs}. Name only the jobs that "
                 f"make up one sweep.")
         seen.add(f)
-        best = json.load(open(os.path.join(d, "best.json")))
+        # A fold the wall clock killed mid-training has its OUT directory (mkdir -p runs
+        # before the trainer starts) but no best.json -- or a zero-byte one, if it died
+        # during the write. Both are routine here: 15 folds do not fit a 12 h wall, and
+        # a deliberately stopped sweep looks exactly the same. Skipping and SAYING SO
+        # beats a traceback, and beats silently averaging over a partial sweep -- job
+        # 14610381's six-fold mean of +1.13 was meaningless for precisely this reason.
+        bp = os.path.join(d, "best.json")
+        if not os.path.exists(bp) or os.path.getsize(bp) == 0:
+            incomplete.append(f)
+            continue
+        best = json.load(open(bp))
         curve = curves.get(f, [])
         rec = dict(fold=f, epoch=best["epoch"], robust=best["improvement_robust"],
                    mean=best["improvement"], dAmp=best["amp_log10"],
@@ -197,6 +208,13 @@ def load(job: str | None):
             rec["gamma"] = s["gamma"]
             rec["damped"] = s["val_damped"]["improvement_robust"]
         folds.append(rec)
+    if incomplete:
+        print(f"[cv_readout] SKIPPED {len(incomplete)} fold(s) with no usable "
+              f"best.json: {sorted(incomplete)} -- killed mid-training or stopped. "
+              f"Reading {len(folds)} of {len(folds) + len(incomplete)} started.\n")
+    if not folds:
+        raise SystemExit(
+            f"No fold in {jobs} has a usable best.json (started: {sorted(incomplete)}).")
     return job, sorted(folds, key=lambda r: r["fold"])
 
 

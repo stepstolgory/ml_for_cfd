@@ -256,7 +256,7 @@ if [ -n "${remaining}" ]; then
   # The full knob set, not just FOLD_START. --export=ALL propagates the SUBMITTING
   # shell's environment, and a fresh login shell has none of these, so a resumed job
   # used to fall back to dataset_spdpconv/WIDTH=64/DEPTH=6/SNAPSHOTS=none silently.
-  echo "[cv] Resume with:  sbatch --export=ALL,DATASET=${DATASET},CV_FOLDS=${CV_FOLDS},FOLD_START=${first},WIDTH=${WIDTH},DEPTH=${DEPTH},EPOCHS=${EPOCHS},PADDING=${PADDING},LOSS=${LOSS},SNAPSHOTS=${SNAPSHOTS},TARGET=${TARGET},LAPLACIAN=${LAPLACIAN},R_SP=${R_SP},PARAMS=${PARAMS},CONVERGENCE=${CONVERGENCE} archer2/correction_cv_gpu.slurm"
+  echo "[cv] Resume with:  sbatch --export=ALL,DATASET=${DATASET},CV_FOLDS=${CV_FOLDS},FOLD_START=${first},WIDTH=${WIDTH},DEPTH=${DEPTH},EPOCHS=${EPOCHS},PADDING=${PADDING},LOSS=${LOSS},SNAPSHOTS=${SNAPSHOTS},TARGET=${TARGET},LAPLACIAN=${LAPLACIAN},R_SP=${R_SP},PARAMS=${PARAMS},CONVERGENCE=${CONVERGENCE},MIN_SIDE=${MIN_SIDE} archer2/correction_cv_gpu.slurm"
   echo "[cv] Or cut --epochs: job 14545701 plateaued by epoch ~50."
 fi
 echo "[cv] Aggregate:  python summarise_cv.py runs/*_cv${CV_FOLDS}f*/best.json"
