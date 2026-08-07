@@ -32,6 +32,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOGS = os.path.join(HERE, "logs")
 RUNS = os.path.join(HERE, "runs")
 DEFAULT_OUT = os.path.join(HERE, "..", "docs", "ml_run_log.xlsx")
+# Only used to compare an index's mtime against a transfer result's, on the Transfer
+# sheet. Resolved the same way config.py does it, but WITHOUT importing config: that
+# would pull the training path's imports into a script the ARCHER2 venv runs with
+# pandas present, which is the numpy-ABI collision test_final.py exists to prevent.
+DATASETS_DIR = os.path.join(HERE, "..", "data", "datasets")
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +111,48 @@ DATASETS = {
         "span (0.3688). Usable as a Level 3 geometry test set; a failure on it CANNOT "
         "be read as a conditioning result. Runs 92 (Re=1.0) and 116 (Re=2.5) at 768^2 "
         "stopped early. See diagnostics/geometry_span.py, part 4.",
+    ),
+    "dataset_mbase24_fixed": dict(
+        trust="Test set",
+        summary="dataset_mbase24 with runs 92 and 116 repaired and spliced back.",
+        detail="Built with ONLY_RUNS at WINDOWSIZE_BASE=40000 and merged by "
+        "merge_sp_repair.py. Still a GEOMETRY sweep, not a box-size one -- see "
+        "dataset_mbase24. Zero-shot from 14621620_cv15f0: ROBUST 1.3242 against a "
+        "0.3783 validation, 22/68 pairs improving. The repair changed the score by "
+        "0.0018 (1.3300 -> 1.3318 on the 14634553_cv15f13 checkpoint), so the early "
+        "stops were never what made this sweep hard.",
+    ),
+    "dataset_midscale_fixed": dict(
+        trust="Test set",
+        summary="dataset_midscale with run 80 repaired. THE ONE THAT TRANSFERS.",
+        detail="Zero-shot from 14621620_cv15f0: ROBUST 0.4058 against a 0.3783 "
+        "validation -- a gap of +0.0275 on grids 96/192/384/768, none of which the "
+        "model was trained on. 56/68 pairs improve. Reproduced on two further "
+        "checkpoints (0.4336 and 0.4136). Unseen GRID SIZE is not what breaks this "
+        "model.",
+    ),
+    "dataset_geomfar": dict(
+        trust="Test set",
+        summary="Level 3 geometry: holes moved apart (BBASE=2, HBASE=25).",
+        detail="Zero-shot from 14621620_cv15f0: ROBUST 1.0191, 42/85 pairs improving "
+        "-- i.e. no better than predicting nothing, on average. Splits hard by regime: "
+        "median 0.306 at Re=-1 against 1.018 at Re>=0.",
+    ),
+    "dataset_geomwide": dict(
+        trust="Test set",
+        summary="Level 3 geometry: holes moved AND resized (BBASE=16 HBASE=8 "
+        "WRBASE=3 WBBASE=8).",
+        detail="The hardest of the three, as intended: ROBUST 1.4222, 31/85 pairs "
+        "improving, median 0.363 at Re=-1 against 1.450 at Re>=0.",
+    ),
+    "dataset_vinfill2": dict(
+        trust="Test set",
+        summary="Inflow speed doubled (V_INFILL=2), Re <= 1.8.",
+        detail="Re capped at 1.8 because the Jacobi ceiling halves when the inflow "
+        "speed doubles -- measured stable at 1.85 and NaN from 1.90 (v=1 control: "
+        "stable at 3.7, NaN at 4.5). Zero-shot ROBUST 1.2430, 22/50 improving, and "
+        "the same regime split: 0.112 at Re=-1 against 1.255 at Re>=0. Index it with "
+        "--key-v-infill so its rows do not key identically to a v=1 sweep.",
     ),
 }
 
@@ -192,6 +239,35 @@ DECOMP_NOTES = [
     "--test-dataset <sweep> --plot writes the shape/amplitude/combined breakdown for "
     "one pair of a sweep the model never saw, which is the field-level companion to "
     "the Test ROBUST column on the Runs sheet.",
+]
+
+TRANSFER_NOTES = [
+    "Zero-shot: the checkpoint is scored on a sweep it never trained on, with NO "
+    "retraining, keeping the TRAINING rp_stats and amp_stats. Re-standardising on the "
+    "test sweep would turn a distribution shift into something that looks like "
+    "generalisation.",
+    "CONTROL: 14621620_cv15f0 on dataset_spdpconv restricted to its own held-out "
+    "Re=2.25 returns ROBUST 0.3783 against a validation 0.3783 -- gap -0.0000. That is "
+    "the check that the whole path is sound, and it only passes after the sweep is "
+    "re-indexed: before that it read 0.8598 on bit-identical fields, because an index "
+    "without a snap_error column feeds the model log10 = -8.",
+    "WHAT TRANSFERS AND WHAT DOES NOT. Unseen GRID SIZE transfers: midscale_fixed "
+    "(96/192/384/768, none trained on) scores 0.4058 against 0.3783, and reproduces on "
+    "two further checkpoints. Unseen GEOMETRY does not: geomfar 1.0191, mbase24_fixed "
+    "1.3242, geomwide 1.4222, all at or above 'predict nothing'. Doubling the inflow "
+    "speed also fails, at 1.2430.",
+    "THE REGIME SPLIT IS THE MECHANISM, and it was predicted before these runs. At "
+    "Re=-1 every sweep transfers (medians 0.112-0.363, geometry included); at Re>=0 "
+    "the geometry sweeps fail (1.018-1.450). diagnostics/geometry_span.py measured "
+    "exactly this in advance: moving the holes barely changes the irrotational "
+    "correction (shape corr +0.99) because it is the box's global Poisson mode, while "
+    "at Re>=0 geometry moves the correction about as much as Re does.",
+    "IT IS THE SHAPE HEAD THAT FAILS. On every failing sweep the amplitude oracle "
+    "barely helps or hurts (geomfar 1.0191 -> 1.0702) while the shape oracle recovers "
+    "most of it (-> 0.5788). The model cannot predict the correction's SHAPE on a "
+    "geometry it has not seen; its amplitude estimate is not the problem.",
+    "The repair was not what mattered: mbase24 -> mbase24_fixed moved the score by "
+    "0.0018 on the same checkpoint. The early-stopped runs were real but marginal.",
 ]
 
 UNKNOWN_DATASET = dict(
@@ -852,6 +928,75 @@ def write_xlsx(recs: list[dict], out: str) -> None:
         cell = ws3.cell(r, c, v)
         cell.font = warn if c == 2 else body
         cell.alignment = Alignment(wrap_text=True, vertical="top")
+
+    # ---- Sheet: zero-shot transfer ----------------------------------------
+    # One row per (checkpoint, test sweep), read from every transfer_*.json on disk.
+    #
+    # This sheet exists because the Runs sheet CANNOT carry this. It is keyed on
+    # (job, fold), and attach_best_json deliberately keeps only the FIRST
+    # transfer_*.json per run, noting the rest -- reasonable when a run had at most one
+    # test sweep, and wrong now that the entire Level 3 result set lives on ONE
+    # checkpoint. Six transfer results were being surfaced as one row plus a note,
+    # which is the same "parsed but not surfaced" failure that hid train_robust.
+    wst = wb.create_sheet("Transfer")
+    thdr = ["Checkpoint", "Trained on", "Test sweep", "n", "Grids", "Val ROBUST",
+            "Test ROBUST", "Gap", "Oracle amp", "Oracle shape", "Improve", "Stale?"]
+    for c, (label, wdt) in enumerate(
+        zip(thdr, [21, 16, 24, 6, 20, 11, 11, 9, 11, 12, 10, 26]), 1
+    ):
+        cell = wst.cell(1, c, label)
+        cell.fill, cell.font = head_fill, head_font
+        cell.alignment = Alignment(
+            horizontal="center", vertical="center", wrap_text=True
+        )
+        wst.column_dimensions[get_column_letter(c)].width = wdt
+    wst.row_dimensions[1].height = 28
+
+    tr_rows = []
+    for p in sorted(glob.glob(os.path.join(RUNS, "*", "transfer_*.json"))):
+        try:
+            with open(p) as fh:
+                d = json.load(fh)
+        except (json.JSONDecodeError, OSError):
+            continue
+        ds = d.get("test_dataset")
+        agg = (d.get("aggregate") or {}).get(f"test:{ds}")
+        if not agg:
+            continue
+        val = ((d.get("aggregate") or {}).get("val") or {}).get("actual")
+        pp = d.get("per_pair") or []
+        imp = sum(1 for x in pp if x.get("actual", 9e9) < 1.0)
+        # A transfer score computed against an older index is not a measurement: the
+        # spdpconv control moved 0.8598 -> 0.3783 on re-index alone, with the SAME
+        # weights and bit-identical fields. Flag it rather than let it be quoted.
+        idx = os.path.join(DATASETS_DIR, str(ds), "dataset_index.csv")
+        stale = os.path.exists(idx) and os.path.getmtime(idx) > os.path.getmtime(p)
+        tr_rows.append([
+            os.path.basename(os.path.dirname(p)), d.get("trained_on"), ds,
+            d.get("n_pairs"),
+            ", ".join(str(g) for g in (d.get("grids") or [])),
+            round(val, 4) if val is not None else None,
+            round(agg["actual"], 4),
+            round(agg["actual"] - val, 4) if val is not None else None,
+            round(agg.get("true amp"), 4) if agg.get("true amp") is not None else None,
+            round(agg.get("true shape"), 4) if agg.get("true shape") is not None else None,
+            f"{imp}/{len(pp)}" if pp else "",
+            "STALE -- index rewritten after this was scored" if stale else "",
+        ])
+    for r, row in enumerate(sorted(tr_rows, key=lambda x: (str(x[0]), str(x[2]))), 2):
+        for c, v in enumerate(row, 1):
+            cell = wst.cell(r, c, v)
+            cell.font = warn if (c == 12 and v) or (c == 7 and isinstance(v, float)
+                                                    and v >= 1.0) else body
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+    r = len(tr_rows) + 3
+    for note in TRANSFER_NOTES:
+        cell = wst.cell(r, 1, note)
+        cell.font = body
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+        wst.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+        wst.row_dimensions[r].height = 30
+        r += 1
 
     # ---- Sheet 4: oracle decomposition ------------------------------------
     wsd = wb.create_sheet("Decomposition")
