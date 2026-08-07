@@ -240,6 +240,32 @@ contains
         character(len=*) :: outdir, fieldname, nametag
         character(len=512) :: psi_file_name
 
+        !  Maximum record length for the field file. ONE GRID ROW IS ONE RECORD --
+        !  '(*(g0,:,","))' writes all m values of a row as a single comma-separated
+        !  record -- so the record grows with the grid, and a sequential formatted file
+        !  opened without RECL gets the compiler's default maximum.
+        !
+        !  MEASURED under gfortran: g0 on a double is at most 15 characters here, and a
+        !  1024^2 row comes to 15,750 bytes. Doubling the grid doubles that, so 2048^2
+        !  lands around 31.5 KB -- and that is where it broke on ARCHER2 (job 14665363,
+        !  2026-08-07), while every 1024^2 sweep before it was fine. The exact default
+        !  is INFERRED rather than measured, since CCE's g0 may be wider than
+        !  gfortran's, but it sits between the two: 1024^2 writes, 2048^2 does not.
+        !
+        !  The failure is not graceful. The run dies mid-write with
+        !      lib-4211 : UNRECOVERABLE library error
+        !      A WRITE operation tried to write a record that was too long.
+        !  AFTER the solve has finished, so the entire job's compute is lost -- at
+        !  2048^2 that is hours on 8 nodes.
+        !
+        !  Computed from m rather than hardcoded: a fixed number would have to be
+        !  revisited at 4096^2 and would fail exactly the same way. 32 bytes per value
+        !  is ~2x the measured worst case, which leaves room for a wider g0 under
+        !  another compiler; the 256 covers the header line. RECL on a SEQUENTIAL file
+        !  is a MAXIMUM, not a fixed size, so over-estimating costs nothing -- verified
+        !  bit-identical output with and without it at the same rank count.
+        integer :: reclen
+
         call mpi_comm_size(comm, size, ierr)
         call mpi_comm_rank(comm, rank, ierr)
 
@@ -254,7 +280,8 @@ contains
                         trim(nametag), '.dat'
             end if
 
-            open(unit=iounit, file=psi_file_name, form='formatted')
+            reclen = 32*m + 256
+            open(unit=iounit, file=psi_file_name, form='formatted', recl=reclen)
 
             ! Write header comments
             write(iounit, '(a)') '# x increases left to right, y increases top to bottom'
