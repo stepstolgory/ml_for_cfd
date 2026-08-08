@@ -246,26 +246,33 @@ TRANSFER_NOTES = [
     "retraining, keeping the TRAINING rp_stats and amp_stats. Re-standardising on the "
     "test sweep would turn a distribution shift into something that looks like "
     "generalisation.",
-    "CONTROL: 14621620_cv15f0 on dataset_spdpconv restricted to its own held-out "
-    "Re=2.25 returns ROBUST 0.3783 against a validation 0.3783 -- gap -0.0000. That is "
-    "the check that the whole path is sound, and it only passes after the sweep is "
-    "re-indexed: before that it read 0.8598 on bit-identical fields, because an index "
-    "without a snap_error column feeds the model log10 = -8.",
+    "QUOTE f13. 14634553_cv15f13 is the best fold of the current best sweep and is the "
+    "canonical checkpoint. The f0 results this sheet used to carry were removed once f13 "
+    "reproduced them; the two agreed closely (geomfar 1.0191 vs 1.0114, vinfill2 1.2430 "
+    "vs 1.2433), so the conclusion does not depend on which fold is scored from.",
+    "CONTROL: f13 on dataset_spdpconv restricted to its own held-out Re=0.75 returns "
+    "ROBUST 0.2676 against a validation 0.2676 -- gap -0.0. That is the check that the "
+    "whole path is sound, and it only passes after the sweep is re-indexed: the same "
+    "check on f0 read 0.8598 before re-indexing and 0.3783 after, on bit-identical "
+    "fields, because an index without a snap_error column feeds the model log10 = -8.",
     "WHAT TRANSFERS AND WHAT DOES NOT. Unseen GRID SIZE transfers: midscale_fixed "
-    "(96/192/384/768, none trained on) scores 0.4058 against 0.3783, and reproduces on "
-    "two further checkpoints. Unseen GEOMETRY does not: geomfar 1.0191, mbase24_fixed "
-    "1.3242, geomwide 1.4222, all at or above 'predict nothing'. Doubling the inflow "
-    "speed also fails, at 1.2430.",
+    "(96/192/384/768, none trained on) scores 0.4336 against 0.2676, 54/68 pairs "
+    "improving. Unseen GEOMETRY does not: geomfar 1.0114, mbase24_fixed 1.3318, "
+    "geomwide 1.5199, all at or above 'predict nothing'. Doubling the inflow speed also "
+    "fails, at 1.2433.",
     "THE REGIME SPLIT IS THE MECHANISM, and it was predicted before these runs. At "
-    "Re=-1 every sweep transfers (medians 0.112-0.363, geometry included); at Re>=0 "
-    "the geometry sweeps fail (1.018-1.450). diagnostics/geometry_span.py measured "
+    "Re=-1 every sweep transfers (medians 0.103-0.598, geometry included); at Re>=0 "
+    "the geometry sweeps fail (1.036-1.496). diagnostics/geometry_span.py measured "
     "exactly this in advance: moving the holes barely changes the irrotational "
     "correction (shape corr +0.99) because it is the box's global Poisson mode, while "
     "at Re>=0 geometry moves the correction about as much as Re does.",
     "IT IS THE SHAPE HEAD THAT FAILS. On every failing sweep the amplitude oracle "
-    "barely helps or hurts (geomfar 1.0191 -> 1.0702) while the shape oracle recovers "
-    "most of it (-> 0.5788). The model cannot predict the correction's SHAPE on a "
-    "geometry it has not seen; its amplitude estimate is not the problem.",
+    "barely helps or hurts (geomfar 1.0114 -> 1.0152) while the shape oracle recovers "
+    "most of it (-> 0.5718). The model cannot predict the correction's SHAPE on a "
+    "geometry it has not seen; its amplitude estimate is not the problem. The "
+    "structural reason is that all 408 training rows share one geometry, so no "
+    "geometry-conditioning feature could be learned from them -- it would be a constant "
+    "column. The fix is multi-geometry TRAINING, not more inputs.",
     "The repair was not what mattered: mbase24 -> mbase24_fixed moved the score by "
     "0.0018 on the same checkpoint. The early-stopped runs were real but marginal.",
 ]
@@ -278,6 +285,154 @@ UNKNOWN_DATASET = dict(
     "was added. These runs used 102 unfiltered pairs, consistent with "
     "dataset_converged, but the log does not prove it.",
 )
+
+
+CV_NOTES = [
+    "One row per SWEEP; the Runs sheet has one row per FOLD. This is the number a "
+    "cross-validation sweep exists to produce, and reading it off a 15-row block by hand "
+    "is how fold 9's plateau (0.5275) once got quoted as a sweep mean (0.6147).",
+    "QUOTE THE PLATEAU, not Best mean. best.pt is selected on validation and then "
+    "reported on that same split, so Best is biased flattering -- the Selection bias "
+    "column is exactly that gap, and it is negative on every sweep here.",
+    "Jobs are merged into one sweep when they share a configuration AND their fold "
+    "indices are disjoint -- which is what a FOLD_START resume produces, since 15 folds "
+    "do not fit a 12 h wall. Two runs of the SAME config over the SAME folds are NOT "
+    "merged: that is a replication, and 14562431 vs 14567818 is where the paired noise "
+    "floor of sigma = 0.019 comes from.",
+    "'% between' is the share of the pooled plateau variance that lies BETWEEN folds "
+    "rather than within a fold's last 10 epochs. It runs ~99.7%, which is the argument "
+    "for the fold being the unit of replication: pooling the epochs as if independent "
+    "shrinks the interval by ~sqrt(10) and manufactures significance.",
+    "Folds >=1.0 counts folds where the correction made the field WORSE than leaving it "
+    "alone. It is the reliability statement the supervisor's framing asks for, and it "
+    "matters more than the central value.",
+]
+
+
+def cv_sweeps(recs):
+    """One row per cross-validation sweep, merging a resumed job with its parent.
+
+    Returns rows matching the CV summary header. A "sweep" is a set of jobs that share a
+    configuration and cover DISJOINT folds -- which is what `FOLD_START` produces when 15
+    folds do not fit a 12 h wall. Two complete runs of the same configuration are left
+    separate on purpose: they are a replication, not a continuation, and merging them
+    would destroy the one measurement that gives the paired noise floor.
+    """
+    import math
+    import re as _re
+    import collections
+    from collections import defaultdict
+
+    # (base job, K, fold) out of "<job>_cv<K>f<N>"
+    folds = []
+    for rec in recs:
+        m = _re.match(r"^(\d+)_cv(\d+)f(\d+)$", str(rec.get("job_id", "")))
+        if not m or rec.get("plateau_robust") in (None, ""):
+            continue
+        folds.append((m.group(1), int(m.group(2)), int(m.group(3)), rec))
+    if not folds:
+        return []
+
+    SIG_KEYS = ("dataset", "width", "depth", "padding", "loss", "snapshots", "target",
+                "laplacian", "r_sp", "use_params", "convergence", "min_side")
+
+    # A BLANK FIELD IS "NOT RECORDED", NOT "DIFFERENT". The [config] banner gained
+    # fields over time, so an older job simply has no `target=` or `snapshots=` line --
+    # and 14634553 records target=c where its own parent 14621620 does not. Treating
+    # blank as a distinct value split one sweep into two and, worse, split 14567818
+    # internally (13 folds blank, 2 populated). Compare only where both are populated.
+    def jobsig(rs):
+        out = {}
+        for k in SIG_KEYS:
+            vals = [str(r.get(k, "")) for r in rs if str(r.get(k, "")) != ""]
+            if vals:
+                out[k] = collections.Counter(vals).most_common(1)[0][0]
+        return out
+
+    def compatible(a, b):
+        return all(a[k] == b[k] for k in a.keys() & b.keys())
+
+    # Group by base job first -- folds of one job are one configuration by construction.
+    by_job = defaultdict(list)
+    for base, k, f, rec in folds:
+        by_job[(base, k)].append((f, rec))
+
+    sweeps = []
+    for (base, k), items in sorted(by_job.items()):
+        s = jobsig([r for _, r in items])
+        fmap = {f: (base, r) for f, r in items}
+        # Merge into an existing sweep only if the configuration is compatible, the K
+        # matches, and the folds are DISJOINT. Two complete runs of one configuration
+        # are a replication, not a continuation -- 14562431 vs 14567818 is the paired
+        # noise floor, and merging them would destroy it.
+        for sw in sweeps:
+            if sw["k"] == k and compatible(sw["sig"], s) and not (sw["folds"].keys() & fmap.keys()):
+                sw["folds"].update(fmap)
+                sw["sig"].update(s)
+                break
+        else:
+            sweeps.append({"sig": s, "k": k, "folds": fmap})
+    sweeps = [(sw["sig"], sw["k"], sw["folds"]) for sw in sweeps]
+
+    def fnum(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    rows = []
+    for s, k, fmap in sweeps:
+        recs_in = [r for _, r in fmap.values()]
+        jobs = sorted({b for b, _ in fmap.values()})
+        best = [x for x in (fnum(r.get("best_robust")) for r in recs_in) if x is not None]
+        plat = [x for x in (fnum(r.get("plateau_robust")) for r in recs_in) if x is not None]
+        psd = [x for x in (fnum(r.get("plateau_sd")) for r in recs_in) if x is not None]
+        if not plat:
+            continue
+        n = len(plat)
+        mean_p = sum(plat) / n
+        sd_p = (sum((x - mean_p) ** 2 for x in plat) / (n - 1)) ** 0.5 if n > 1 else 0.0
+        mean_b = sum(best) / len(best) if best else None
+        sd_b = ((sum((x - mean_b) ** 2 for x in best) / (len(best) - 1)) ** 0.5
+                if best and len(best) > 1 else 0.0)
+        t95 = {4: 2.776, 9: 2.262, 14: 2.145, 19: 2.093}.get(n - 1, 1.96)
+        half = t95 * sd_p / math.sqrt(n) if n > 1 else 0.0
+
+        # Pooled over folds x plateau epochs, and the share of it that is BETWEEN folds.
+        # The within term needs each fold's own plateau sd, hence plateau_sd on the Runs
+        # sheet; 10 is the plateau window cv_readout uses.
+        m_ep = 10
+        within = sum((m_ep - 1) * x * x for x in psd) if psd else 0.0
+        between = sum(m_ep * (x - mean_p) ** 2 for x in plat)
+        tot = within + between
+        N = m_ep * n
+        pooled = (tot / (N - 1)) ** 0.5 if N > 1 else 0.0
+        pct_between = 100.0 * between / tot if tot else 0.0
+
+        width = s.get("width", "?")
+        depth = s.get("depth", "?")
+        pad = s.get("padding", "?")
+        snap = s.get("snapshots") or "none"
+        tgt = s.get("target", "c")
+        cfg = f"w{width} d{depth} {pad} snap={snap}"
+        if tgt not in ("", "c"):
+            cfg += f" tgt={tgt}"
+        if str(s.get("use_params", "")).lower() == "false":
+            cfg += " no-params"
+        if str(s.get("convergence", "")).lower() == "false":
+            cfg += " no-conv"
+        rows.append([
+            "+".join(jobs), s.get("dataset", ""), cfg, f"{n}/{k}",
+            round(mean_b, 4) if mean_b is not None else None,
+            round(sd_b, 4) if best else None,
+            round(mean_p, 4), round(sd_p, 4),
+            f"[{mean_p - half:.4f}, {mean_p + half:.4f}]" if n > 1 else "",
+            round(pooled, 4), f"{pct_between:.1f}%",
+            f"{sum(1 for x in plat if x >= 1.0)}/{n}",
+            round(mean_b - mean_p, 4) if mean_b is not None else None,
+        ])
+    rows.sort(key=lambda r: str(r[0]))
+    return rows
 
 
 def natural_key(text) -> list:
@@ -928,6 +1083,44 @@ def write_xlsx(recs: list[dict], out: str) -> None:
         cell = ws3.cell(r, c, v)
         cell.font = warn if c == 2 else body
         cell.alignment = Alignment(wrap_text=True, vertical="top")
+
+    # ---- Sheet: cross-validation summary ----------------------------------
+    # One row per SWEEP, where the Runs sheet has one row per FOLD.
+    #
+    # This is the number a CV sweep exists to produce, and until now the workbook
+    # did not carry it -- so it was being recomputed by hand in Excel, which is
+    # precisely how fold 9's plateau (0.5275) once got quoted as a sweep mean
+    # (0.6147). Anything recomputed by hand from a 15-row block will eventually be
+    # recomputed wrongly; that is the argument for the whole run log being
+    # regenerable, and this sheet was the gap in it.
+    wsc = wb.create_sheet("CV summary")
+    chdr = ["Sweep (job ids)", "Dataset", "Config", "Folds", "Best mean", "Best sd",
+            "Plateau mean", "Plateau sd", "Plateau 95% CI", "Pooled sd",
+            "% between", "Folds >=1.0", "Selection bias"]
+    for c, (label, wdt) in enumerate(
+        zip(chdr, [22, 17, 30, 8, 10, 9, 12, 10, 18, 10, 10, 11, 12]), 1
+    ):
+        cell = wsc.cell(1, c, label)
+        cell.fill, cell.font = head_fill, head_font
+        cell.alignment = Alignment(
+            horizontal="center", vertical="center", wrap_text=True
+        )
+        wsc.column_dimensions[get_column_letter(c)].width = wdt
+    wsc.row_dimensions[1].height = 28
+
+    for r, s in enumerate(cv_sweeps(recs), 2):
+        for c, v in enumerate(s, 1):
+            cell = wsc.cell(r, c, v)
+            cell.font = warn if (c == 12 and v and not str(v).startswith("0/")) else body
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+    r = len(cv_sweeps(recs)) + 3
+    for note in CV_NOTES:
+        cell = wsc.cell(r, 1, note)
+        cell.font = body
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+        wsc.merge_cells(start_row=r, start_column=1, end_row=r, end_column=13)
+        wsc.row_dimensions[r].height = 30
+        r += 1
 
     # ---- Sheet: zero-shot transfer ----------------------------------------
     # One row per (checkpoint, test sweep), read from every transfer_*.json on disk.
