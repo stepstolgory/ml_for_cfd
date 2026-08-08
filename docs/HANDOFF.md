@@ -229,32 +229,22 @@ for the trained ResNet — four orders of magnitude, in closed form, with no tra
 
 ### The direct method is not available at inference — so the ResNet is not redundant
 
-The solver's fixed point is `∇²ψ = ζ`, so with `r_sp = ∇²ψ_sp − ζ_sp` and `c = ψ_dp − ψ_sp`:
+The solver's fixed point is `∇²ψ = ζ`, giving
+`laplacian(c) = (zet_dp − zet_sp) − r_sp` with `c ≈ 0` on the boundary. The identity holds
+to 1e-5–1e-7 everywhere, and with the *full* source the solve reproduces the correction to
+1e-3–1e-4. But `r_sp` is all an SP run gives you, and inverting it **alone** scores
+**0.27–7.98** — mostly worse than predicting nothing, because `∇⁻²` amplifies the neglected
+`ζ_dp − ζ_sp` by up to `(N/π)²`.
 
-```
-laplacian(c) = (zet_dp - zet_sp) - r_sp,     c ~= 0 on the boundary
-```
+**The main threat to the project's premise, and it is closed**: there is no cheap direct
+method the ResNet is an expensive approximation to. It also says what the network is really
+doing — supplying the low-mode content `r_sp` cannot.
 
-**The identity holds** (`ident` 1e-5 to 1e-7 at every Re and grid, which also validates the
-ζ dump, the sign convention and the halo reconstruction), and given the *full* source the
-solve reproduces the correction to **1e-3 to 1e-4**. But `r_sp` is all you can compute from
-an SP run, and inverting it **alone** scores **0.27 to 7.98** — mostly worse than predicting
-nothing. `∇⁻²` amplifies the neglected `ζ_dp − ζ_sp` by up to `(N/π)²`, so 0.1–10 % in norm
-becomes 30–2250× after inversion.
-
-**This is the main threat to the project's premise, and it is closed**: there is no cheap
-direct method the ResNet is an expensive approximation to. It also says what the network is
-really doing — supplying the low-mode content `r_sp` cannot, i.e. implicitly predicting
-`ζ_dp − ζ_sp`.
-
-The four-orders-of-magnitude irrotational result (1e-4 at every grid) is a **special case**:
-`ζ ≡ 0` leaves nothing to neglect and nothing to amplify. Full tables, the amplification
-ladder and the windowsize-bug detector this measurement doubled as are in `docs/HISTORY.md`,
-"The Poisson identity at Re ≥ 0". **Re-derive on `dataset_snap8` before quoting** — the
-numbers above are from the retired `dataset_snap4`:
-`CFD_DATASET=dataset_snap8 ../../.venv/bin/python poisson_check.py`.
-
-This does **not** revive the physics *loss* on its old terms — see "What to do next".
+**Re-derive on `dataset_snap8` before quoting** — the numbers are from the retired
+`dataset_snap4`: `CFD_DATASET=dataset_snap8 ../../.venv/bin/python poisson_check.py`. Full
+tables, the amplification ladder and the windowsize-bug detector this doubled as are in
+`docs/HISTORY.md`, "The Poisson identity at Re ≥ 0". This does **not** revive the physics
+*loss* on its old terms — see "What to do next".
 
 ### Dataset lineage
 
@@ -360,27 +350,14 @@ from, so a null would be ambiguous; and a *scalar* geometry parameter is a poor 
 a spatial shape head — the natural encoding is a plane, e.g. the Dirichlet boundary values
 painted on the domain edge, which `psi_halo` already builds for `r_sp`.
 
-## Do snapshots help — ANSWERED 2026-08-04, and the answer is yes
+### Level 2 — extrapolation, the one axis still open
 
-**−0.0681, 95 % CI [−0.1310, −0.0052], 13/15 folds** (`snap3` + `--snapshots train`,
-jobs 14621620 + 14634553, paired against 14567818 on identical folds). The first change
-since width 64 → 128 to separate, at ~3.5× the paired noise floor.
-
-Report it as a **scheme**, not as extra data — the two convergence planes come with it
-and are a precondition, not a bundled extra. Both caveats and the mechanism are in the
-status table. The full arc — the 2-of-15 `snap8` attempt, why three rungs were chosen
-over eight, and the 12-fold stopping point that would have produced the wrong write-up —
-is in `docs/HISTORY.md`, "Do snapshots help — the full arc".
-### 5. Level 2 — extrapolation
-
-*Reference for the constraints. The tutorial lists this as its third follow-up item and
-does not schedule it in scope; the numbers below are what it points back to.*
-
-> **Only two of the three axes below are reachable, and the numbers were rewritten
-> 2026-08-06.** The conditioning feature is `log2(grid_nx)` since tutorial Step 5, not
-> `log2(scale)`, so the trained range is **5–10** (grids 32–1024) rather than 0–5. The
-> conclusions are unchanged — 1000² inside, 2048² outside — but the figures this section
-> used to quote were the pre-Step-5 ones.
+The conditioning feature is `log2(grid_nx)`, so the trained range is **5–10** (grids
+32–1024). Only two of the three axes below are reachable at all: the "high physical Re at
+a fine grid" corner is forbidden by the solver, since `re_in > 3.7` diverges at every scale
+and therefore `eff_re ≤ 3.7/scale` is a hard constraint rather than a sweep-design choice.
+**The training envelope is the reachable envelope**; the retracted recipe is in HISTORY so
+it is not re-derived.
 
 1. **Re = 3.7 held out** — ready now, no new data:
    `sbatch --export=ALL,HELD_RE=3.7,WIDTH=128 archer2/correction_gpu.slurm`. Caveat: 5
@@ -410,32 +387,10 @@ does not schedule it in scope; the numbers below are what it points back to.*
    grid, so 2048² gets `10000 × 2048²/512² = 160000` automatically — exactly the value
    this section used to instruct you to pass.
 
-> **The fourth axis does not exist.** A "high physical Re at a fine grid" sweep was
-> proposed on 2026-08-06 to fill the corner where `eff_re` is large and the grid is fine,
-> and it is **impossible**: `re_in > 3.7` diverges at every scale, so `eff_re ≤ 3.7/scale`
-> is a hard solver constraint rather than a sweep-design choice. The training envelope
-> *is* the reachable envelope. See the note under "Where things stand"; the retracted
-> recipe is in HISTORY so it is not re-derived.
-
-**Evaluating at a new resolution is no longer blocked.** `build_loader`'s `caps` dict used
-to be a hardcoded 32–1024, so any other grid fell through to the sampler's minimum of 2 —
-silently, and it had already been happening on every transfer sweep (`midscale` is
-96/192/384/768). It is now keyed on `set(dataset.grid_sizes)`, identical on 32–1024 so no
-trained result moves. Peak memory at 2048² forward-only under `no_grad` still has never
-been measured.
-
-### 6. Level 3 — transfer — ANSWERED 2026-08-07
-
-**Geometry does not transfer; grid size does.** The numbers, the regime split and the
-shape-head decomposition are in the status table at the top, and the full per-sweep table
-is the Transfer sheet of `docs/ml_run_log.xlsx`. The sweeps, the `-wbbase 0` finding that
-forced them to be *moved*-hole rather than *removed*-hole, and the reasoning that
-predicted the regime split are in `docs/HISTORY.md`, "Level 3 — the transfer sweeps and
-what they answered".
-
-What remains live from this section is one design consequence, and it is in the status
-table: the model trains on a single geometry, so geometry conditioning cannot be learned
-without multi-geometry training.
+**Evaluating at a new resolution is no longer blocked.** `build_loader`'s `caps` dict was a
+hardcoded 32–1024, so any other grid fell through to the sampler's minimum of 2 — silently,
+and it had already been happening on every transfer sweep. Now keyed on
+`set(dataset.grid_sizes)`. Peak memory at 2048² forward-only has never been measured.
 ### Also owed, none of them urgent, none of them before the freeze
 
 - **An ablation with the small grids included** (`--min-side 0`), to quantify the noise
