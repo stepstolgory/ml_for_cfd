@@ -27,8 +27,8 @@ as possible. Three levels, each strictly harder; the more that land, the better.
 
 | Level | Claim | Status |
 |---|---|---|
-| **1. Interpolation** | Improve at Re inside the sampled range (bounds −1, 0 … 3.7) and scales 2–32 | **MET.** Leave-one-Re-out at width 128 (job 14562431), 15 exhaustive folds: plateau **0.624**, 95% CI **[0.504, 0.744]**, entirely below 1.0, and **all 15 Re improve**. (Width 64, job 14551869: 0.831, CI [0.712, 0.949], 12 of 15 — superseded) |
-| **2. Extrapolation** | Improve with Re = 3.7 held out; at 2048²; better still on a non-32-base grid such as 1000×1000 | `--held-out-re-values` now exists for the Re part. 2048² and 1000×1000 need new sweeps |
+| **1. Interpolation** | Improve at Re inside the sampled range (bounds −1, 0 … 3.7) and scales 2–32 | **MET.** Leave-one-Re-out at width 128, 15 exhaustive folds, on the current best `14621620 + 14634553`: plateau **0.5928**, 95 % CI **[0.4585, 0.7272]**, entirely below 1.0, and **all 15 Re improve**. (Superseded: 0.6240 at job 14562431 without snapshots, 0.8307 at width 64) |
+| **2. Extrapolation** | Improve with Re = 3.7 held out; at 2048²; better still on a non-32-base grid such as 1000×1000 | **HALF MET.** Unseen grid sizes transfer — `midscale_fixed` at 96/192/384/768 scores **0.4336** against a 0.2676 validation. 2048² is the open half; `--held-out-re-values` covers the Re endpoint and is unrun |
 | **3. Transfer** | Same method and architecture — **not** the same weights — on a different geometry: holes moved, or one removed | **ANSWERED 2026-08-07, and the answer is no for geometry.** Zero-shot, three moved-hole sweeps all at or above 1.0 (**1.0191 / 1.3242 / 1.4222**) against a 0.3783 validation, while unseen *grid sizes* transfer cleanly at **0.4058**. Fails only at Re ≥ 0; at Re = −1 geometry transfers fine. It is the **shape** head that fails. See "Where things stand" |
 
 **Any improvement over single precision counts.** The supervisor's framing is that a
@@ -45,10 +45,11 @@ and leave-one-Re-out (`--cv-folds 15`, 15 interior values) is the protocol that 
 the actual claim. Even that is ~2× harder than deployment, so it is a conservative
 estimate rather than a flattering one.
 
-**That reframing was written before the run and it held: 0.7962 best-epoch, 0.8307
-plateau (job 14551869), and 0.6240 plateau once width went to 128 (job 14562431).** Note
-the conservatism argument still applies on top — the quoted interval is for holding out a
-Re entirely, while deployment interpolates at half that distance, so **0.62 is an upper
+**That reframing was written before the run and it held**, and has kept holding as the
+configuration improved: 0.8307 plateau at width 64 (job 14551869), 0.6240 once width went
+to 128 (job 14562431), **0.5928 with snapshots** (`14621620 + 14634553`, current). The
+conservatism argument still applies on top — the quoted interval is for holding out a Re
+entirely, while deployment interpolates at half that distance, so **0.59 is an upper
 bound** on the error a deployed model would make.
 
 **A technical risk specific to Level 2, worth knowing before the 2048² sweep is run.**
@@ -183,26 +184,17 @@ and one that the solver forbids.**
 
 | | |
 |---|---|
-| **Dataset** | `dataset_spdpconv` for anything comparable to past runs. **`dataset_snap8` is built, indexed and checked** — same 102 pairs plus **816 snapshot rows** (102 × 8, every run its full ladder) and ζ at every Re. Its converged SP half is *bit-identical* to `dataset_spdpconv`, so it is a superset rather than a different sweep. **Extracted and re-verified on Machine A 2026-08-01**; `sweep_acceptance.py --reference dataset_spdpconv --fields` passes every check. `dataset_snap4ws` (v1 ladder, 363 rows) and `dataset_snap4` (windowsize bug) are both superseded. **`dataset_snap3` was built on ARCHER2 2026-08-03** — same 102 pairs, **3 rungs instead of 8**, so ~306 snapshot rows and ~480 ζ fields. It exists to answer one question the `snap8` run could not: **do snapshots help at all?** See "Do snapshots help" below. |
-| **Level 1** | **MET.** Leave-one-Re-out at width 128 (job 14562431): plateau **0.6240**, 95 % CI **[0.504, 0.744]**, and **0 of 15 folds above 1.0** — every Reynolds number improves. The width-64 run (14551869) gave 0.8307 and is superseded. |
-| **Capacity** | Width **128**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds. 128 → 256 is −0.0768, CI [−0.197, +0.043], **not separated** — the ladder ends at 128. |
-| **Physics as an input** | **Closed, both ways.** `--laplacian` +0.0125, CI [−0.004, +0.030], not separated. `--r-sp` — the *true* residual at every Re — **+0.0478, CI [+0.0166, +0.0791], 2/15 folds better**, i.e. a real small *cost* (job 14597201, 2026-08-02). The reason is spectral and is measured: r_sp has lag-1 autocorrelation **−0.96** at 1024² against **+0.9995** for the correction, so it lives at the grid scale while the target is the global mode. It pointed at §2b, **which has since been run and also failed** — see below. |
-| **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 is resolvable.** Paired, the floor is **σ = 0.019** — measured directly by re-running one configuration twice (14567818 vs 14562431), so it is GPU non-determinism alone. Pair everything that shares folds. |
-| **Solver** | `-nsnap`, `-snapratio` and the ζ dump are in `F-MPI`, tested, and `dataset_snap8` is a clean sweep with all three. |
-| **Sweep script** | `scripts/submit_archer2.slurm` is now set to **`NSNAP=3`**, output root **`dataset_snap3`** (2026-08-03) — four SP fields per configuration, three snapshots plus the converged one. `SNAPRATIO` stays 1.4; re-measured at three rungs, and the retained ladder still spans 47× → 1.35× the converged correction, so this is a coarser sampling of the same interval and not a shorter one (`diagnostics/README.md`, "Three rungs keep the span"). **The sweep ran on ARCHER2 2026-08-03 and `dataset_snap3` exists**; index and acceptance are the next step, and the commands are under "Preparing `dataset_snap3`". |
-| **Branch** | **`machine_learning` carries everything, and is the branch to work on.** The ζ/snapshot arc merged into it 2026-08-02 (`zeta_field` / `r_sp_input` retired); **`dzeta_input` merged into it 2026-08-04 and is also retired** — 14 commits, the whole §2b arc from go/no-go to refutation, plus `poisson.py`, the ζ plumbing, the fold-pool fix and the HANDOFF/HISTORY split. `main` is the fallback. **Do not branch for the next experiment unless it is genuinely speculative**: the last two topic branches each carried one idea to a negative result, and both were merged anyway because most of their content was infrastructure, not the idea. Note the remote lags — `origin/machine_learning` needs a push after this merge. |
-| **§2b, the ζ retarget** | **CLOSED — it did not work.** Built in full and trained: job 14630530, `snap8`, `--snapshots none`, `--target dzeta`, width 128, 15 folds, plateau robust **2.716 ± 1.881** against 0.6240. Four times worse with an interval an order of magnitude wider, so this is a refutation, not an unresolved comparison. Step 0 had already measured the premise false — `ac(dzet)` 0.9972 vs `ac(c)` 0.9995 — and named it as the first thing to suspect. Full account in HISTORY. **Do not re-open.** `--target c` remains bit-identical to pre-retarget, so nothing else moved. |
-| **Snapshots** | **YES, and it is the first thing since width 128 that has worked.** Paired on 15 folds, `snap3` + `--snapshots train` against `14567818`: **−0.0681, 95 % CI [−0.1310, −0.0052], 13/15 folds better** — clear of zero and ~3.5× the paired noise floor. One caveat travels with it: the *damped* metric does **not** separate (−0.0443, CI [−0.1045, +0.0158]). The second caveat this row used to carry — that `--snapshots train` bundles the two convergence planes, so the gain could not be attributed — **is now answered and is not a caveat**: see the next row. |
-| **The convergence planes** | **LOAD-BEARING, not a bundled extra — and this closes what was the #1 follow-up.** `--snapshots train --no-convergence-feature`, 4 folds, all **above 7.0** robust against a ~0.53 baseline, so the run was stopped early. That is ~26–34 σ on a fold-to-fold σ of 0.19–0.25, with all four folds agreeing: 4 folds is conclusive and 15 would only narrow an interval around it. **Mechanism, and it is the one the feature was designed against.** With `snap3`, 3 of every 4 training samples are snapshots whose corrections span 47× → 1.35× the converged one; validation is converged-only; and the two planes are the only thing distinguishing the regimes (the error populations *overlap* at 1024², so a threshold would not work either). Remove them and the network sees four near-identical inputs per configuration with targets spanning ~47×, and predicts a central value — an amplitude over-prediction of `f ≈ 7–8`, exactly what `improvement ≈ √((f−1)² + f²ε²)` gives for a score of 7. **So the components are not separable, and asking to attribute the −0.0681 to "data volume alone" is not a meaningful question.** Report snapshot augmentation as a *scheme*: extra data plus the conditioning that makes it usable. |
-| **Level 3 sweeps** | **Specified, not yet run.** `dataset_geomfar` (`BBASE=2 HBASE=25`) and `dataset_geomwide` (`BBASE=16 HBASE=8 WRBASE=3 WBBASE=8`), both `NSNAP=0`. Moved holes, *not* a removed hole — `-wbbase 0` does not remove one (see "Questions that are settled"). Measured justification in `diagnostics/geometry_span.py`: moving the holes shifts the field **0.53–0.69** against **0.3688** for the whole trained Re span, and at Re ≥ 0 moves the correction shape about as much as Re does. **Weight the sweep toward Re ≥ 0** — at Re = −1 the correction shape barely moves (corr +0.99), so those rows test almost nothing. |
-| **Transfer sweeps already on disk** | `dataset_midscale` (grids 96/192/384/768 from `MBASE=32` scales 3/6/12/24) and `dataset_mbase24`. **Both have early-stopped SP runs at their finest grid** and neither is a box-size test — see the two rows below. `midscale` is the clean unseen-grid test: its `(grid, eff_re)` coverage sits exactly **on** the training envelope, ratio 1.00 at every grid, so nothing but the grid size moves. |
-| **`dataset_mbase24`** | **A geometry sweep, not a box-size sweep**, and it cannot answer what it was built for. The hole parameters are in base units like `-mbase`, so `MBASE=24` with the default holes puts the bottom hole at 0.417 of the box instead of 0.3125 and makes it 33 % wider. Measured: it is **relL2 0.4939** from the training geometry — larger than the whole trained Re span (0.3688) and comparable to a deliberate transfer geometry (0.5292). Keep it as a **Level 3** test set; a failure on it cannot be read as a conditioning result. |
-| **Box-size testing** | **Logically empty after Step 5 — do not run `mbase96` or anything like it.** `derive_params` returns only `eff_re`, `log2(grid_nx)` and `is_irrot`; **`scale` is not a feature**, surviving only inside `eff_re`. So there is nothing left to decouple. And an `MBASE=96` sweep at the standard `RES` sits exactly **3× outside** the training `(grid, eff_re)` envelope at every grid, so a failure would be an unseen-Reynolds result, not a box-size one. Scale `RES` by 1/3 to fix that and it becomes **bit-identical** to `mbase32` at 3× the scale (verified, relL2 0.0000). Any exactly-clean box-size sweep is bit-identical to the corresponding `mbase32` sweep. |
-| **Sweep acceptance** | `midscale` passes; `mbase24` **fails** the windowsize band. But the band `[250k, 430k]` is an **absolute** range calibrated on 1024² and both sweeps top out at 768², so it also gave **two false negatives**. Cohort-relative, three runs stopped at ≤0.52× their sweep's median iterations while every other run is ≥0.87×: `mbase24` runs **92** (Re 1.0) and **116** (Re 2.5), `midscale` run **80** (Re 0.25). All three have *lower* recorded error as well as fewer iterations — the dip an early stop catches. Repair with `ONLY_RUNS`, or exclude those Re at evaluation. |
-| **LEVEL 3 — ANSWERED 2026-08-07** | **Grid size transfers. Geometry does not.** Zero-shot from `14621620_cv15f0`, no retraining: `midscale_fixed` (grids 96/192/384/768, none trained on) scores **0.4058** against a **0.3783** validation — a gap of **+0.0275**, and 56/68 pairs improve. Every geometry sweep fails: `geomfar` **1.0191** (42/85), `mbase24_fixed` **1.3242** (22/68), `geomwide` **1.4222** (31/85). Doubling the inflow speed also fails, `vinfill2` **1.2430** (22/50). Reproduced on two further checkpoints for `midscale` (0.4336, 0.4136). **The control passes exactly**: the same checkpoint on `spdpconv` restricted to its own held-out Re = 2.25 returns 0.3783 against 0.3783, gap −0.0000. Full table on the **Transfer sheet** of `docs/ml_run_log.xlsx`. |
-| **Why geometry fails, and it was predicted** | **The regime split is the mechanism.** At Re = −1 *every* sweep transfers, geometry included — medians **0.112–0.363**. At Re ≥ 0 the geometry sweeps fail — **1.018–1.450**. `diagnostics/geometry_span.py` measured exactly this **before** the runs: moving the holes barely changes the irrotational correction (shape corr **+0.99**), because it is the box's global Poisson mode, while at Re ≥ 0 geometry moves the correction about as much as Re does. The prediction was recorded in advance and held. |
-| **And it is the SHAPE head** | On every failing sweep the amplitude oracle barely helps or actively hurts — `geomfar` 1.0191 → **1.0702** — while the shape oracle recovers most of it, → **0.5788**. Same on `geomwide` (→0.4621), `mbase24_fixed` (→0.5285), `vinfill2` (→0.3937). **The model cannot predict the correction's shape on an unseen geometry; its amplitude estimate is not the problem.** Consistent with shape having been the binding constraint throughout, and it says where any future work would have to go. |
-| **What is still open** | 2048² (Level 2, §5) and the padding arm (14655487, 11/15 folds). Level 3 is answered; Level 1 and the grid half of Level 2 are met. |
+| **The current best** | **`14621620 + 14634553`** — `dataset_snap3`, `--snapshots train`, width 128, depth 6, padding `zeros`, `--min-side 64`, 15 leave-one-Re-out folds. Plateau **0.5928 ± 0.2426**, 95 % CI **[0.4585, 0.7272]**, best-epoch 0.5242 ± 0.1785, and **0 of 15 folds above 1.0**. **Best fold is `f13`** (held-out Re 0.75), robust **0.2676**, plateau **0.2859 ± 0.0034** — that is the checkpoint to use for figures, decompositions and transfer scoring, `runs/14634553_cv15f13/best.pt`. |
+| **Level 1 — MET** | Every Reynolds number improves, 0/15 folds ≥ 1.0. **Quote the plateau, 0.5928, not a fold.** The old headline **0.6240** (job 14562431) is the *no-snapshot* run on `dataset_spdpconv` and is superseded — but the two are on different datasets and are **not** directly comparable. The honest statement of the snapshot gain is the paired **−0.0681, CI [−0.1310, −0.0052], 13/15 folds** against `14567818`. |
+| **Level 2 — half met** | **Unseen grid sizes transfer.** `midscale_fixed` (96/192/384/768, none trained on) scores **0.4336** zero-shot against f13's **0.2676** validation, 54/68 pairs improving. **2048² is the open half** — see §5; it needs the RECL fix that landed 2026-08-07. |
+| **Level 3 — ANSWERED, and it is a no** | **Geometry does not transfer.** Zero-shot from f13, no retraining: `geomfar` **1.0114** (40/85 pairs improving), `mbase24_fixed` **1.3318** (21/68), `geomwide` **1.5199** (30/85) — all at or above "predict nothing". Doubling the inflow speed fails too, `vinfill2` **1.2433** (23/50). **The control passes exactly**: `spdpconv` restricted to f13's own held-out Re = 0.75 returns **0.2676** against a 0.2676 validation, gap −0.0. **Reproduced on a second checkpoint** (f0): 1.0191 / 1.3242 / 1.4222 / 1.2430 — the conclusion does not depend on which fold you score from. Full table on the **Transfer sheet** of `docs/ml_run_log.xlsx`. |
+| **Why, and it was predicted** | **At Re = −1 everything transfers** (medians 0.103–0.598, geometry included); **at Re ≥ 0 the geometry sweeps fail** (1.036–1.496). `diagnostics/geometry_span.py` measured this *before* the runs: moving the holes barely changes the irrotational correction (shape corr **+0.99**) because it is the box's global Poisson mode, while at Re ≥ 0 geometry moves it about as much as Re does. **And it is the SHAPE head** — the amplitude oracle barely helps or hurts (`geomfar` 1.0114 → 1.0152) while the shape oracle recovers most of the gap (→ 0.5718). |
+| **The structural reason** | **The model is trained on exactly one geometry.** All 408 rows of `dataset_snap3` are `rw5_rl15_bw5_bl10`. Feeding hole widths/locations as conditioning features would therefore be a **constant column** — `rp_stats` standardises it to 0 everywhere and no gradient ever flows through it, so nothing is learned to extrapolate *from*. It is not an information problem either: ψ_sp already determines the geometry uniquely. The fix is multi-geometry **training**, not more inputs. See "What to do next". |
+| **Capacity** | Width **128**, depth **6**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds. 128 → 256 is −0.0768, not separated. Depth 6 → 8 is +0.0073, not separated. The ladder ends here. |
+| **Snapshots** | **Use them** — `--snapshots train`, paired −0.0681 (above). Report it as a **scheme**, not as extra data: `--snapshots train` also switches on the two convergence planes, and those planes are a *precondition*, not a bundled extra. Dropping them scores **above 7.0** on all 4 folds run (job 14653101). Caveat to quote alongside: the *damped* metric does not separate (−0.0443, CI [−0.1045, +0.0158]). |
+| **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 resolves.** Paired, the floor is **σ = 0.019** — GPU non-determinism, measured by re-running one configuration twice. Pair everything that shares folds. Within-fold plateau scatter is 0.013–0.019, an order of magnitude below the fold-to-fold spread, and is **not** an error bar on a configuration. |
+| **Closed lines** | `--laplacian`, `--r-sp`, the ζ retarget (`--target dzeta`), `--no-params`, `--no-convergence-feature`, width 256, depth 8, `single_error` as a feature, box-size sweeps, `-wbbase 0`, and any sweep needing `re_in > 3.7`. Each with its measurement under "Questions that are settled". **Do not re-open.** |
+| **What is still open** | **2048²** (§5), the **padding arm** (14655487, 11/15 folds — resume command in its log), the **physics-loss re-test** and the **dilation-reach** change. Everything else is answered. |
 
 > ### Two dead snapshot sweeps, and the one live rule that came out of them
 >
@@ -235,73 +227,50 @@ On the 6 irrotational pairs `ζ ≡ 0` in both precisions, the identity is exact
 `∇²ĉ = −r_sp` directly reproduces the correction to **1e-4 at every grid** against **0.821**
 for the trained ResNet — four orders of magnitude, in closed form, with no training.
 
-### MEASURED 2026-07-30 at Re ≥ 0 — the direct method does not generalise, and the ResNet is safe
+### The direct method is not available at inference — so the ResNet is not redundant
 
-`CFD_DATASET=dataset_snap4 python poisson_check.py`, all 17 Reynolds values. Two results,
-and the second retracts a claim this file used to lead with.
-
-> **Re-derive this on `dataset_snap8` before quoting it in the write-up.** It was measured
-> on `dataset_snap4`, which is dead — five 1024² runs were under-converged, and the
-> measurement *found* them (see the detector note below) rather than being spoiled by
-> them, so the conclusion stands. But the clean sweep now exists and the re-run is one
-> command, so there is no reason to publish a number from a retired dataset:
-> `CFD_DATASET=dataset_snap8 ../../.venv/bin/python poisson_check.py`.
-
-**The physics is confirmed.** `ident` is **1e-5 to 1e-7** at every Re and every grid, so the
-identity holds for rotational runs too — which also validates the ζ dump, the sign
-convention (`∇²ψ = +ζ`) and the halo reconstruction. Given the *full* source, the solve
-reproduces the correction to **1e-3 to 1e-4 everywhere** (`solve full`).
-
-**The method is not available at inference.** Inverting `r_sp` alone — all you can compute
-from the SP run — scores **0.27 to 7.98**, mostly *above 1.0*, i.e. worse than predicting
-nothing, with `corr` frequently near zero and sometimes negative. Dead as a standalone
-method for Re ≥ 0.
-
-**Why, and it is the amplification argument this file previously retracted.** The neglected
-term is tiny in norm and enormous after inversion, because `∇⁻²` weights mode *k* by `1/λ_k`
-and low-mode content is amplified by up to `(N/π)²`:
+The solver's fixed point is `∇²ψ = ζ`, so with `r_sp = ∇²ψ_sp − ζ_sp` and `c = ψ_dp − ψ_sp`:
 
 ```
-grid    dzet/r_sp   solve r_sp   implied amplification   (N/pi)^2
-  32²      0.116       3.649              31               104
- 128²      0.047       6.862             146              1662
- 512²      0.020       7.980             399             26591
-1024²      0.003       6.756            2252            106364
+laplacian(c) = (zet_dp - zet_sp) - r_sp,     c ~= 0 on the boundary
 ```
 
-Always inside the ceiling, always growing with N. **A small norm ratio is not a small
-contribution once you invert.** The earlier note here — "the `(N/π)²` objection does not
-apply, `r_sp` is computed rather than estimated" — was right about `r_sp` and wrong about
-the term being *dropped*. The irrotational 1e-4 result is a special case: `ζ ≡ 0` leaves
-nothing to neglect and nothing to amplify.
+**The identity holds** (`ident` 1e-5 to 1e-7 at every Re and grid, which also validates the
+ζ dump, the sign convention and the halo reconstruction), and given the *full* source the
+solve reproduces the correction to **1e-3 to 1e-4**. But `r_sp` is all you can compute from
+an SP run, and inverting it **alone** scores **0.27 to 7.98** — mostly worse than predicting
+nothing. `∇⁻²` amplifies the neglected `ζ_dp − ζ_sp` by up to `(N/π)²`, so 0.1–10 % in norm
+becomes 30–2250× after inversion.
 
-**What it settles.** The ResNet is **not** an expensive approximation to a direct method —
-the direct method does not exist at inference. That removes the main threat to the
-project's premise. It also says what the network is really doing: supplying the low-mode
-content `r_sp` cannot, which is another way of saying it implicitly predicts `ζ_dp − ζ_sp`.
+**This is the main threat to the project's premise, and it is closed**: there is no cheap
+direct method the ResNet is an expensive approximation to. It also says what the network is
+really doing — supplying the low-mode content `r_sp` cannot, i.e. implicitly predicting
+`ζ_dp − ζ_sp`.
 
-**Bonus — an independent detector for the windowsize bug.** At 1024² five rows have
-`dzet/r_sp` of 0.966 / 2.032 / 1.198 / 1.719 / 0.072 against 0.001–0.013 everywhere else.
-Those are Re = 0.5, 1.0, 1.5, 2.5, 3.7 — **the five early stoppers, 5 for 5, no false
-positives**, found by a completely different measurement. Note the trap: those five have
-the *lowest* `solve r_sp` at 1024² and look like the best rows in the table. They are not;
-their ψ_sp and ζ_sp are both unfinished, so both terms are dominated by incomplete
-iteration rather than precision.
+The four-orders-of-magnitude irrotational result (1e-4 at every grid) is a **special case**:
+`ζ ≡ 0` leaves nothing to neglect and nothing to amplify. Full tables, the amplification
+ladder and the windowsize-bug detector this measurement doubled as are in `docs/HISTORY.md`,
+"The Poisson identity at Re ≥ 0". **Re-derive on `dataset_snap8` before quoting** — the
+numbers above are from the retired `dataset_snap4`:
+`CFD_DATASET=dataset_snap8 ../../.venv/bin/python poisson_check.py`.
 
-This does **not** revive the physics *loss* on its old terms — see the re-test conditions
-under "What to do next".
+This does **not** revive the physics *loss* on its old terms — see "What to do next".
 
-### Dataset lineage — train on the last one
+### Dataset lineage
 
-| dataset | state |
+**Train on `dataset_snap3`.** Everything else is either superseded or a test set.
+
+| dataset | role |
 |---|---|
-| `dataset_5e6` | tol 5e-6. Coarse-grid residuals are genuine white rounding noise. Historical. |
-| `dataset_converged` | **DP never converged at ≥512²**; at 1024² it sits 3.7× further from truth than the SP→DP gap it defines. Absolute numbers from it are void. |
-| `dataset_dpconv` | DP fixed. **5 of 17 SP runs at 1024² stopped 3–5× early** on a window-mode plateau. |
-| **`dataset_spdpconv`** | **both fixed. The baseline** — every number in `ml_run_log.xlsx` is on it. No ζ, no snapshots. |
-| `dataset_snap4` | first snapshot sweep. Dead: reproduced the windowsize bug. |
-| `dataset_snap4ws` | windowsize fixed, but v1 ladder — 363 snapshots, 45 of 51 runs short at ≥256². Superseded. |
-| **`dataset_snap8`** | **v2 ring buffer. 102 pairs + 816 snapshots + ζ at every Re, and its converged SP half is bit-identical to `dataset_spdpconv`.** Use this for anything needing ζ or snapshots. |
+| **`dataset_snap3`** | **THE TRAINING SET.** 102 pairs + 306 snapshot rows (3 rungs) + ζ at every Re. Its converged SP half is bit-identical to `spdpconv`. |
+| `dataset_snap8` | Same sweep, 8 rungs (816 snapshot rows), 5.4 GB. Only if you need the fuller ladder; `snap3` answered the question it was built for. |
+| `dataset_spdpconv` | The no-snapshot baseline every pre-2026-08-04 number is on. Still the right comparison for anything historical. |
+| `dataset_5e6`, `dataset_converged`, `dataset_dpconv`, `dataset_snap4`, `dataset_snap4ws` | Superseded or defective. `converged`'s DP never converged at ≥512²; `dpconv` and `snap4` carry the windowsize bug; `snap4ws` has the v1 ladder. Absolute numbers from them are void — see HISTORY. |
+| **Test sets, never trained on** | `midscale_fixed` (unseen grids, the one that transfers), `geomfar`, `geomwide`, `mbase24_fixed` (geometry), `vinfill2` (doubled inflow). Their transfer scores are the Transfer sheet of `ml_run_log.xlsx`. |
+
+Three of them have a repaired twin: `midscale_fixed` and `mbase24_fixed` are the originals
+with early-stopped SP runs spliced out (`ONLY_RUNS` + `merge_sp_repair.py`). Prefer the
+`_fixed` ones; the repair moved the score by 0.0018, so nothing hinges on it.
 
 `dataset_spdpconv` was produced locally by `scripts/merge_sp_repair.py` from
 `dataset_dpconv` + `dataset_dpconv_sp32`. **Do not rsync 641 MB** — see "Building the
@@ -311,11 +280,11 @@ dataset on ARCHER2".
 
 | Artefact | What it holds |
 |---|---|
-| **`docs/NEXT_STEPS_TUTORIAL.md`** | **What to do next, in order, with the commands and the per-step verification. Start here.** This file holds the reasoning behind those steps; that one holds the steps. |
+| **`docs/ml_run_log.xlsx`** | Every run and every metric, **six sheets**: Runs, Per-grid, Datasets, **Transfer**, Decomposition, How to read. Regenerate with `python machine_learning/collect_runs.py` rather than editing cells. The Datasets sheet is the one place recording which sweeps are quotable; the Transfer sheet is the zero-shot generalisation results. |
 | `docs/HISTORY.md` | The reasoning behind everything settled, superseded or retracted. Go there for *why*, not *what*. Nothing in it is current. |
 | `diagnostics/paired_cv.py --baseline A --candidate B` | The paired fold-by-fold comparison and its CI. Both arguments take a **comma-separated list**, for sweeps finished across several jobs. Nothing below the ~0.4 unpaired floor resolves without this. |
 | `docs/model_fixes_explained.md` | Why each change was made, with the transferable rule. §0 lists which conclusions were wrong. |
-| `docs/ml_run_log.xlsx` | Every run, every metric, five sheets. Regenerate with `python machine_learning/collect_runs.py`. |
+| `analyse_checkpoint.py <ckpt> --test-dataset <sweep> --plot-split test` | The field-level breakdown *on the transfer sweep* rather than a random split. |
 | `machine_learning/diagnostics/README.md` | Every one-off analysis that produced a quoted number, with its dataset and whether it still stands. |
 | `diagnostics/cv_readout.py --job <id>` | Full reading of a CV sweep: selected vs plateau with CIs, γ, val/train, per-grid, fold correlations. |
 | `diagnostics/capacity_readout.py --job <id>` | Paired width comparison. Pairing is essential — unpaired, the noise floor hides everything. |
@@ -330,201 +299,78 @@ dataset on ARCHER2".
 Ordered by what the measurements support. Anything with an expected effect under ~0.4
 **cannot be resolved by running it** unless the comparison is paired.
 
-> **State of play, 2026-08-04. 10 days to the 14 August freeze.**
+> **State of play, 2026-08-07. 7 days to the 14 August freeze.**
 >
-> **Three input-side experiments have now failed in a row** — `--laplacian` (no effect),
-> `--r-sp` (a real small cost), and the ζ retarget (four times worse). The pattern is
-> consistent and worth naming: giving the network a different or better-conditioned
-> *physics field* does not help, because the difficulty was never the physics. It is that
-> the target is a globally-correlated field and a convolutional network is a local
-> operator. `--target dzeta` swapped one globally-correlated target for another, which is
-> why it changed nothing for the better.
+> **All three levels have been answered.** Level 1 is met (plateau 0.5928, 0/15 folds
+> above 1.0). Level 2 is half met — unseen grid sizes transfer at 0.4058, and only 2048²
+> is left. Level 3 is answered and the answer is **no**: geometry does not transfer.
 >
-> **So the open questions left are about the DATA, not the target** — and the first of
-> them has now come back POSITIVE. Snapshots help: −0.0681, CI [−0.1310, −0.0052], 13/15
-> folds, the first thing since width 128 to separate. That is the pattern confirming
-> itself from the other side: changing what the network is *given to learn from* worked
-> where changing what it is *given as input* did not, three times.
+> **The experimental arc is closed.** Every input-side change failed (`--laplacian`,
+> `--r-sp`, the ζ retarget), capacity plateaued at width 128 / depth 6, and the two
+> ablations (`--no-params`, `--no-convergence-feature`) both showed the existing
+> conditioning is load-bearing rather than incidental. The one thing that worked was
+> changing what the network learns *from* — snapshot augmentation, −0.0681.
 >
-> The remaining question is whether the method transfers to a geometry it was not trained
-> on. That is what the GPU should be spent on.
+> **So the remaining budget is for finishing, not starting.** Two 12 h GPU slots and a
+> CPU sweep is roughly what is left, against four candidate items below. Take them in
+> order and stop when the freeze arrives: **arriving with several things half-run and no
+> completed measurement is the failure mode**, and this project's history is largely a
+> history of results that needed checking.
 
-> ## → The ordered, step-by-step version is `docs/NEXT_STEPS_TUTORIAL.md`
->
-> **That file is the single source of truth for what to do next and in what order.** It
-> carries the commands, the file-and-function edits, the verification for each step, and a
-> troubleshooting table. Start there.
->
-> What remains **here** is the *reference* material the tutorial points back to: why each
-> item matters, the measurements that justify it, and the technical constraints (§5's
-> extrapolation reasoning, §6's transfer framing, the acceptance and submission
-> procedures under "Running things"). Sections 4, 5 and 6 below are kept for that reason
-> and are no longer an ordering — the tutorial sequences them.
->
-> If the two ever disagree, the tutorial is what is being executed and this file is what
-> needs updating.
+**1. Finish the padding arm.** Job 14655487 has 11 of 15 folds (`PADDING=replicate`,
+otherwise identical to the current best). The resume command with the full knob set is
+printed at the end of its log; ~4 h for the remaining four. Then
+`paired_cv.py --baseline 14621620,14634553 --candidate 14655487,<new>`. It is the last
+single-variable architecture question with a run already half-paid-for.
 
-Items 1, 2, 2a, 2b and 3 are done and have moved to HISTORY. Of what is left, §6 (Level 3
-transfer) is now the **most** interesting rather than the least, because it is the only one
-that asks a question the last three results have not already answered.
+**2. The 2048² sweep**, §5. CPU, does not contend with the GPU queue, and the RECL fix it
+needed landed 2026-08-07. Check the result against `ladder_fit.py`'s predicted median
+interval **[21 440, 39 947]**, not by eye.
+
+**3. The physics loss, re-tested properly.** The earlier rejection (job 14519841) does not
+hold, for two reasons: `physics_residual()` masked to Re = −1 while `pick_held_out_re()`
+draws validation from the *interior*, so Re = −1 was always in training and validation
+contained no irrotational pairs at all — the test could not see the effect it was testing
+for. And epoch-1 `train_loss` was 270.99 for `both` against 1.985 for `mse`, so the weight
+was ~270× too large. **Before re-running: remove the mask, scale `--physics-weight` to
+around 1/270 of the current value and tune from the logged epoch-1 losses, and validate on
+a split that contains the affected cases.**
+
+**4. The dilation reach.** Depth 8 was a *capacity* test, not a reach test —
+`DEFAULT_DILATIONS` wraps at index 6, so it moved the receptive field only 257 → 269 px.
+The reach question is a one-line change: `(1,2,4,8,16,32,64,128)` at depth 8 gives
+`RF = 1025`, full coverage at 1024². Motivation, measured on a 1024² sample: the
+correction's rms radius is **284 px** against a 257 px receptive field, and the prediction
+comes out **2.7 % broader** with the error on the blob's flank, not the border. The catch
+is that one set of weights serves 32²–1024², so a dilation of 128 lands entirely in
+padding at 32²; it would need `replicate` and probably `--min-side 128`.
+
+### After the freeze — the one direction the Level 3 result points at
+
+**Multi-geometry training.** The shape head is what fails on unseen geometry, and the
+structural reason is in the status table: the model trains on a single geometry, so no
+geometry-conditioning feature can be learned from the current data — it would be a
+constant column standardised to zero.
+
+The cheapest real test needs **no new solver time**, because three distinct geometries are
+already on disk: default (`rw5_rl15_bw5_bl10`), `geomfar` (`rw5_rl25_bw5_bl2`) and
+`geomwide` (`rw3_rl8_bw8_bl16`). Promote two to training, hold the third out, and score
+zero-shot. Two caveats to design around: two geometries is very thin to fit a dependence
+from, so a null would be ambiguous; and a *scalar* geometry parameter is a poor match for
+a spatial shape head — the natural encoding is a plane, e.g. the Dirichlet boundary values
+painted on the domain edge, which `psi_halo` already builds for `r_sp`.
 
 ## Do snapshots help — ANSWERED 2026-08-04, and the answer is yes
 
-**Jobs 14621620 + 14634553 (`dataset_snap3`, `--snapshots train`, width 128, 15 folds),
-paired against `14567818` on the identical partition:**
+**−0.0681, 95 % CI [−0.1310, −0.0052], 13/15 folds** (`snap3` + `--snapshots train`,
+jobs 14621620 + 14634553, paired against 14567818 on identical folds). The first change
+since width 64 → 128 to separate, at ~3.5× the paired noise floor.
 
-```bash
-cd machine_learning/diagnostics
-../../.venv/bin/python paired_cv.py --baseline 14567818 --candidate 14621620,14634553
-```
-
-```
-partitions match on 15/15 folds with a logged Re
-robust  -0.0681 +- 0.1136   95% CI [-0.1310, -0.0052]   13/15 better   candidate BETTER
-damped  -0.0443 +- 0.1086   95% CI [-0.1045, +0.0158]   11/15 better   NOT SEPARATED
-```
-
-**This is the first change since 64 → 128 width to separate**, and it is ~3.5× the paired
-noise floor of 0.019. The sweep took two jobs because 15 folds do not fit a 12 h wall —
-`14634553` resumed at `FOLD_START=12`, and both readouts now take a comma-separated job
-list rather than requiring the directories be merged by hand.
-
-**Three things must be quoted with it.**
-
-1. **The damped metric does not separate.** γ is fitted per fold on train, and once it is,
-   most of the gain is inside the interval. Undamped separates, damped does not; report
-   both or the result is overstated.
-2. **`--snapshots train` also switches on the convergence feature** — `paired_cv` prints
-   `in_ch=8` for the baseline against `in_ch=10` for the candidate. `log10(snap_error)`
-   and the converged flag come in as two extra conditioning planes, so this measures the
-   snapshot **training scheme**, not extra data in isolation.
-
-   **That is now a finding rather than a caveat, and the third arm has been run.** Job
-   **14653101** (`snap3`, `--snapshots train --no-convergence-feature`, width 128) was
-   stopped after 4 folds with **every fold above 7.0** — against a baseline of ~0.53, so
-   the correction is making the field about ten times worse than predicting nothing. At
-   a fold-to-fold σ of 0.19–0.25 that is 26–34 σ with 4 of 4 folds agreeing, so stopping
-   early was correct; the remaining eleven would only narrow an interval around a
-   conclusion that is not in doubt.
-
-   **So the two are not separable, because they are not independent.** The planes are not
-   an extra that `--snapshots train` happens to bundle — they are a *precondition* for
-   snapshot augmentation to work at all. Report the −0.0681 as the effect of a **scheme**
-   (extra data plus the conditioning that makes it usable); "we cannot attribute the
-   gain" is the wrong framing and should not be repeated in the write-up.
-3. **Three rungs, not eight.** This is `snap3`. Whether the fuller `snap8` ladder does
-   better is untested — job 14610381 tried and finished 2 of 15 folds.
-
-### What the earlier `snap8` attempt said, and why it was not enough
-
-**Job 14610381 (`dataset_snap8`, `--snapshots train`, width 128, 15 folds) finished 2 of
-15 folds. Both beat the baseline, and that was all that could be said.**
-
-Per-fold `improvement_robust`, paired against **14567818** (same width, same folds, no
-snapshots, no `--r-sp`):
-
-| fold | baseline | snapshots | Δ | epochs reached |
-|---|---|---|---|---|
-| 0 | 0.5354 | **0.3710** | **−0.1644** | 50 of 50 |
-| 1 | 0.4924 | **0.3814** | **−0.1110** | 50 of 50 |
-| 2 | 1.0176 | 1.5928 | +0.5752 | **20** — killed |
-| 3 | 0.4368 | 5.0603 | +4.6235 | **1** — killed |
-| 4 | 0.8873 | 1.1169 | +0.2297 | **10** — killed |
-| 6 | 0.4383 | 1.6007 | +1.1624 | **1** — killed |
-
-Folds 7 and 9 wrote **zero-byte** `best.json`; folds 5, 8, 10–14 never started.
-
-**Read only the first two rows.** The other four are checkpoints from folds the wall clock
-killed mid-training, so their numbers say how far training had got, not how good the
-configuration is — a fold stopped at epoch 1 scoring 5.06 is measuring nothing. Quoting
-the six-fold mean would be an error; it is `+1.13`, and it is meaningless.
-
-On the two folds that ran to completion the effect is **−0.14 mean** (−0.137 vs 14567818,
-−0.136 vs 14562431, −0.176 vs the `--r-sp` arm 14597201 — the direction is insensitive to
-which baseline is used). Against the **paired** noise floor of σ = 0.019 that is a large
-effect. But **n = 2**: there is no interval, and the two folds are the two the scheduler
-happened to reach first, not a random sample.
-
-**So: promising, unmeasured.** This is exactly the "cannot be resolved by running it unless
-the comparison is paired *and complete*" trap the noise-floor row warns about.
-
-**That is what `dataset_snap3` was for**, and it worked. Three rungs instead of eight is
-~44 % of the training volume (at `--min-side 64`: 85 converged + 255 snapshot rows = 340,
-against 765), which brought 15 folds inside two 12 h submissions rather than four. The
-result is at the top of this section.
-
-Worth keeping for how close it came to being unresolvable: at **12** folds the same
-comparison read −0.0645, CI [−0.1355, **+0.0064**], 10/12 — the interval *just* included
-zero while a sign test on 10/12 gave p ≈ 0.019 one-sided. The last three folds went
-−0.1505, −0.0458, −0.0508 and tipped it. A 12-fold stopping point would have produced a
-"promising, not separated" write-up from data that in fact separates.
-
-> **Resuming a sweep: the output path is keyed on `SLURM_JOB_ID`**, so folds finished by
-> a second job land under a different prefix, with their per-fold log blocks — held-out
-> Re, `train robust`, γ, the epoch curve — in *that* job's log. `cv_readout.py --job` and
-> `paired_cv.py --baseline/--candidate` therefore take a **comma-separated list** and
-> union both. Do not copy directories under one prefix: the log blocks do not come with
-> them, so γ and the held-out Re silently go missing for the copied folds.
-
-> **The comparison must be paired against a no-snapshot run on the same folds.**
-> 14567818 is the natural baseline: same width, same 15 folds, `--snapshots none`. Do not
-> compare a `snap3` run against the 0.6240 plateau directly — different training-set size.
-
-### Finished — full write-ups moved to `docs/HISTORY.md` 2026-08-04
-
-These sat under "What to do next" long after they stopped being next. The conclusions are
-all in the status table above; the evidence is in HISTORY under "Completed work items".
-
-| was | outcome |
-|---|---|
-| §1 `dataset_snap8` built and checked | 102 pairs + 816 snapshots + ζ at every Re, converged half bit-identical to `spdpconv` (job 14578373) |
-| §2 leave-one-Re-out at width 128 | **Level 1 met, plateau 0.6240**, CI [0.504, 0.744], 0/15 folds above 1.0 (job 14562431) |
-| §2a `--laplacian` | No effect: +0.0125, CI [−0.004, +0.030] (job 14570159) |
-| §2b the ζ retarget | **CLOSED, failed.** Implemented in full and trained: **2.716 ± 1.881** against 0.6240 (job 14630530). Step 0 had already measured the locality premise false and said so |
-| §3 capacity | Plateaued at width 128; 128 → 256 is −0.077, not separated (job 14567821) |
-| the four 2026-07-31 jobs | table of what each said |
-
-**What survives from §2b:** `machine_learning/poisson.py`, a torch-only DST-I Poisson
-solve verified against scipy to 4e-16 and against a real 512² pair to 3.4e-4, with
-`diagnostics/tests/test_poisson.py` behind it. Correct, tested, currently unused.
-
-### 4. Three experiments on the snapshot data — all three done, one physics item left
-
-*Reference. The `--no-convergence-feature` arm was the tutorial's first follow-up and is
-now closed; the physics loss is not scheduled at all and is the only item still open here.*
-
-All at width 128, all cross-validated, all paired against the leave-one-out result on the
-same folds.
-
-- ~~**`r_sp` as an input channel.**~~ **DONE 2026-08-02 — the answer is no.** Job 14597201,
-  paired +0.0478, CI [+0.0166, +0.0791], 2/15 folds better: a real small *cost*, at ~2.5×
-  the σ = 0.019 floor. Do not re-propose it; see "Questions that are settled". The reason
-  is spectral and it **strengthens §2b** — full narrative in `docs/HISTORY.md`, "The r_sp
-  input channel". The flag, the shared `data.py` construction and
-  `diagnostics/tests/test_r_sp.py` all stay; `--r-sp` defaults off, so nothing needs
-  reverting, and the submit sequence under "Running things" is the template for the next
-  CV sweep.
-- ~~**Snapshot augmentation.**~~ **DONE 2026-08-04 — the answer is yes**, and it is the
-  first thing since width 128 to separate. Run on `snap3` rather than `snap8`: jobs
-  14621620 + 14634553, paired **−0.0681, CI [−0.1310, −0.0052], 13/15 better**. It did
-  beat the unaugmented folds on the *unaugmented* test set, which was the condition set
-  here. Full result and its three caveats — damped does not separate, the convergence
-  planes come with it, and this is 3 rungs not 8 — under "Do snapshots help".
-  ~~**The one follow-up worth a slot** is `--snapshots train --no-convergence-feature`.~~
-  **DONE 2026-08-06, job 14653101 — and it does not decompose the way the question
-  assumed.** Every one of 4 folds above **7.0**, i.e. ten times worse than predicting
-  nothing, so the run was stopped. The conditioning planes turn out to be a
-  *precondition* for snapshot augmentation, not a bundled extra. See "Do snapshots
-  help", caveat 2.
-- **The physics loss, re-tested properly.** The earlier rejection (job 14519841) does not
-  hold, for two reasons: `physics_residual()` masked to Re = −1 while `pick_held_out_re()`
-  draws validation from the *interior*, so Re = −1 was always in training and validation
-  contained no irrotational pairs at all — the test could not see the effect it was
-  testing for. And epoch-1 `train_loss` was 270.99 for `both` against 1.985 for `mse`, so
-  the weight was ~270× too large. **Before re-running: remove the mask, scale
-  `--physics-weight` to around 1/270 of the current value and tune from the logged epoch-1
-  losses, and validate on a split that contains the affected cases.**
-
+Report it as a **scheme**, not as extra data — the two convergence planes come with it
+and are a precondition, not a bundled extra. Both caveats and the mechanism are in the
+status table. The full arc — the 2-of-15 `snap8` attempt, why three rungs were chosen
+over eight, and the 12-fold stopping point that would have produced the wrong write-up —
+is in `docs/HISTORY.md`, "Do snapshots help — the full arc".
 ### 5. Level 2 — extrapolation
 
 *Reference for the constraints. The tutorial lists this as its third follow-up item and
@@ -578,123 +424,68 @@ silently, and it had already been happening on every transfer sweep (`midscale` 
 trained result moves. Peak memory at 2048² forward-only under `no_grad` still has never
 been measured.
 
-### 6. Level 3 — transfer — THE PRIORITY, and the tutorial builds it
+### 6. Level 3 — transfer — ANSWERED 2026-08-07
 
-*Scheduled: tutorial Steps 8–10 (geometry knobs → no-hole sweep → zero-shot evaluation).*
+**Geometry does not transfer; grid size does.** The numbers, the regime split and the
+shape-head decomposition are in the status table at the top, and the full per-sweep table
+is the Transfer sheet of `docs/ml_run_log.xlsx`. The sweeps, the `-wbbase 0` finding that
+forced them to be *moved*-hole rather than *removed*-hole, and the reasoning that
+predicted the regime split are in `docs/HISTORY.md`, "Level 3 — the transfer sweeps and
+what they answered".
 
-Same method and architecture on a different geometry. The solver flags are **verified to
-exist** — `-wrbase -wbbase -hbase -bbase -mbase -nbase`, `F-MPI/cfd_mpi.f90:241-274`,
-defaults 5 / 5 / 15 / 10 / 32 / 32 — and the solver writes the *hole* geometry into
-`inputs.dat` itself (`F-MPI/cfdio_mpi.f90:152`), so the key, `geometry_from_key` and
-`psi_halo` all follow automatically. `scripts/submit_archer2.slurm` passes them **since
-2026-08-06** (tutorial Step 8).
+What remains live from this section is one design consequence, and it is in the status
+table: the model trains on a single geometry, so geometry conditioning cannot be learned
+without multi-geometry training.
+### Also owed, none of them urgent, none of them before the freeze
 
-> **MOVE the holes; you cannot remove one.** Measured 2026-08-06,
-> `diagnostics/geometry_span.py`, and it changed what this section asks for.
->
-> `-wbbase 0` is not "no bottom hole" — it is a **one-cell hole carrying the full flux**,
-> bit-identical to `-wbbase 1 -bbase 9` (relL2 0.000e+00), converging and recording
-> `b_width=0`. `boundarypsi` splits the wall into two level sets, `psi=0` and `psi=flux`,
-> joined by one ramp per hole; delta-psi across a ramp *is* the flux through it, so with
-> one hole the inlet flux has nowhere to go and the discretisation answers by putting the
-> whole jump in one cell. `-wrbase 0` is the other face: `flux = v·wr = 0` zeroes the
-> entire BC, giving `psi ≡ 0`, `bnorm = 0` and `error = NaN`. The solver now refuses both.
-> A genuine hole removal needs a second outlet on another wall — ~30 lines of new boundary
-> code, plus new `inputs.dat` columns, i.e. a dataset schema change. Not before the freeze.
->
-> **Moving them is enough.** Field distance from the default geometry is **0.53–0.69**
-> against **0.3688** for irrotational → Re 3.7, the widest span the model is trained
-> across. At Re ≥ 0 the correction *shape* moves about as much as Re moves it, and the
-> amplitude adds only ~0.4 decades — the right difficulty, on an axis never sampled.
->
-> **Weight the sweep toward Re ≥ 0.** At Re = −1 geometry barely moves the correction
-> (shape corr **+0.99**), because the irrotational correction is the box's global Poisson
-> mode. Those rows would test almost nothing.
->
-> **Not `v_infill = -1`.** Irrotational flow is linear in ψ with linear BCs and IEEE
-> negation is exact, so `-v -1` reproduces `−ψ_sp` and `−c` **bit-for-bit** — 6 of the 17
-> Re carry zero new information. Re ≥ 0 does differ (quadratic advection), but a ReLU
-> convnet is not sign-equivariant, so a failure would confound "does not generalise" with
-> "has never seen a negative field". Free spin-off: for irrotational pairs `(−ψ_sp, −c)`
-> is an exactly valid pair, so sign-flip augmentation costs no solver time — untested.
->
-> **A box-size sweep is a separate decision.** `inputs.dat` records the hole geometry but
-> **not** `mbase`/`nbase`, so an `MBASE` sweep is not self-describing: its rows key
-> identically to a default-box run at the same scale. That is a schema change, with the
-> ripple into `scripts/dataset.py` and `data.py` it implies. Moved-hole sweeps have no
-> such problem.
-
-**Two corrections to the framing above, both from results since it was written.**
-
-The old note said to start this only if the snapshot sweep landed, and that if the
-correction turned out to be a Poisson solve then transfer is explained trivially and the
-time is better spent on the write-up. The snapshot sweep *has* landed, and the correction
-*is* numerically a Poisson solve (`solve_full` = 4e-4, `dzet_content.py`) — so on the old
-rule this would now be deprioritised. **It should not be**, for two reasons:
-
-- Every *other* avenue is closed. Three input-side experiments failed, capacity plateaued
-  at width 128, and the ζ retarget was refuted. Transfer is the only open question left
-  that is not a variation on something already answered.
-- The old rule assumed Level 3 means **retrained** on the new geometry. A **zero-shot**
-  evaluation — train on the current geometry, score on the hole-removed sweep, no
-  retraining — is a different and stronger claim, needs no GPU, and is the cheapest
-  remaining experiment in the project.
-
-### Also owed, none of them urgent
-
-- **Padding, `replicate` vs `zeros`** — the cleanest single-variable test available, ~2 h.
-  Run it paired or it cannot resolve.
-- **Denser Re spacing** — the gap hypothesis (`corr(widest gap, robust) = +0.87`) has made
-  one correct out-of-sample prediction and this is its next. Note that snapshots attacked
-  the same problem (too little data) from a different direction and **worked**, so check
-  whether this is still needed before spending a sweep on it.
-- ~~**`DEPTH=8` with padding fixed**~~ — **DONE 2026-08-04, and it is a null**, as
-  predicted. Jobs `14640469 + 14646356` (15 folds across two submissions) against
-  `14621620 + 14634553`, single variable, partitions matching 15/15:
-  **+0.0073, 95 % CI [−0.0346, +0.0493], 8/15 better — NOT SEPARATED.** Damped likewise
-  (−0.0040, CI [−0.0362, +0.0281]). **Closed; do not re-propose.**
-
-  **But do not read it as a receptive-field result**, which is the trap. `DEFAULT_DILATIONS`
-  is `(1,2,4,8,16,32)` and the ladder **wraps**, so depth 8 gives `(1,2,4,8,16,32,1,2)` and
-  the receptive field moves only **257 → 269 px** — twelve pixels. Depth tested capacity,
-  not reach. The reach question is untested and is a one-line change to
-  `DEFAULT_DILATIONS`: `(1,2,4,8,16,32,64,128)` at depth 8 gives `RF = 1025`, full coverage
-  at 1024². Motivation, measured on a 1024² sample: the correction's rms radius is **284 px**
-  against a 257 px receptive field, and the prediction comes out **2.7 % broader** with the
-  error concentrated on the blob's flank, not at the border (outer 32 px hold 5 % of the
-  error in 12 % of the area). The catch is that one set of weights serves 32²–1024², so a
-  dilation of 128 lands entirely in padding at 32²; it would need `replicate` and probably
-  `--min-side 128`.
 - **An ablation with the small grids included** (`--min-side 0`), to quantify the noise
   floor for the write-up. A genuine finding, not just a bug fix.
-- **Reconcile `F-SER` with `F-MPI`** — only the MPI solver has `-windowsize` and `-nsnap`.
-  Fine while sweeps use MPI, a trap otherwise.
+- **Denser Re spacing** — the gap hypothesis (`corr(widest gap, robust) = +0.87`) has made
+  one correct out-of-sample prediction and this would be its next. Snapshots attacked the
+  same problem (too little data) from a different direction and **worked**, so check
+  whether this is still needed before spending a sweep on it.
+- **Reconcile `F-SER` with `F-MPI`** — only the MPI solver has `-windowsize`, `-nsnap` and
+  the RECL fix. Fine while sweeps use MPI, a trap otherwise.
 - **Boundary mask** — downgraded; its premise was wrong (`check_cv_boundary.py`). If tried,
   use a few-pixel ramp, not a hard zero, and expect help only at 512²/1024².
+- **A `case default` in the solver's argument parser.** Every flag in this project fails
+  *silently* when misspelled or unsupported, and stale scripts have cost three GPU
+  allocations whose only symptom was a missing log field. A dozen lines converts the whole
+  class from silent to loud.
 
 ### The freeze
 
 End date 28 August, minus report and presentation time. **Freeze new experiments around
-14 August** — that is **8 days from 2026-08-06**. After that: regenerate
-`docs/ml_run_log.xlsx`, re-read the decompositions at the final configuration, and write
-up. A result landing the week before the deadline cannot be checked properly, and this
-project's history is largely a history of results that needed checking.
+14 August** — that is **7 days from 2026-08-07**. A result landing the week before the
+deadline cannot be checked properly, and this project's history is largely a history of
+results that needed checking.
 
-**What that budget buys, given `MaxJobsPerUser = 1` serialises every GPU job.** Roughly two
-15-fold sweeps and the zero-shot transfer evaluation, which needs no GPU at all. The
-tutorial is ordered on that assumption: depth 8 now because the GPU would otherwise idle,
-the transfer evaluation as the priority because it is free, and everything else explicitly
-below the line. **Arriving at the freeze with several sweeps generated and no completed
-measurement is the failure mode to avoid** — one finished generalisation number is worth
-more than three half-run experiments.
+**What the budget buys, given `MaxJobsPerUser = 1` serialises every GPU job.** Roughly two
+12 h GPU slots and a CPU sweep, against the four items above. Take them in order and stop
+when the freeze arrives. **Arriving with several things half-run and no completed
+measurement is the failure mode.**
+
+**The checklist for the freeze itself:**
+
+1. Regenerate `docs/ml_run_log.xlsx` (`python machine_learning/collect_runs.py`) — it
+   rebuilds from the tracked logs, so it is only as current as the last sync.
+2. Re-read the oracle decomposition **at the final configuration**. The Decomposition
+   sheet is three model generations behind (width 64, `spdpconv`/`converged`), so the
+   standing "shape binds at ~1.5:1 over amplitude" claim has never been checked at
+   width 128. Budget tens of minutes on CPU, not seconds.
+3. Confirm every quoted transfer number has a **passing control** on the same checkpoint.
+4. Push. `origin/machine_learning` has lagged for most of this project.
 
 ---
 
 ## Questions that are settled — do not re-open these
 
-- **Does the correction help?** Yes. Level 1 met, plateau **0.6240**, CI **[0.504, 0.744]**,
-  0 of 15 folds above 1.0 (job 14562431, width 128). The 0.8307 / [0.712, 0.949] this line
-  used to carry is the width-**64** run and is superseded.
+- **Does the correction help?** Yes. Level 1 met, plateau **0.5928**, CI
+  **[0.4585, 0.7272]**, 0 of 15 folds above 1.0 (`14621620 + 14634553`, width 128,
+  `snap3`, snapshots on). Superseded predecessors, each the headline in its turn: 0.6240
+  (14562431, no snapshots) and 0.8307 (14551869, width 64). **The three are on different
+  training sets and are not directly comparable** — the honest statement of each gain is
+  the paired comparison, −0.2053 for 64 → 128 and −0.0681 for snapshots.
 - **What width?** **128.** 64 → 128 is paired −0.2053, CI [−0.264, −0.147], 15/15 folds.
   128 → 256 is −0.0768 and does **not** separate at n = 5, so the ladder ends at 128 —
   4× the parameters for a difference the sweep cannot resolve. "Do NOT add capacity",
@@ -785,122 +576,27 @@ more than three half-run experiments.
 
 ---
 
-## Convergence snapshots — how they pair, and what `-nsnap` actually buys
+## Convergence snapshots — the three rules that still bind
 
-**The pairing question has a trivial answer.** Every SP snapshot of a configuration targets
-that configuration's *one* converged DP field:
+Full design rationale, the v1→v2 ladder rewrite and the `-snapratio` measurements moved
+to `docs/HISTORY.md`, "Convergence snapshots — the design and why it is a ring buffer"
+(2026-08-07). What survives as instruction:
 
-```
-target_k  =  psi_dp_converged  −  psi_sp^(k)
-```
+- **Every SP snapshot targets its configuration's ONE converged DP field**, so
+  `target_k = psi_dp_converged − psi_sp^(k)`. There is no error-matching between
+  precisions to do, and no reason to snapshot DP at all.
+- **Splits must group on `run_key`.** A run's converged row and its snapshots share it,
+  and ten fields a few thousand Jacobi iterations apart are not ten independent samples.
+  Splitting on Re is group-safe by construction; `check_split_grouping()` enforces it
+  because a leak here inflates the score for free and nothing in the log would look wrong.
+- **Validation is converged-only** (`create_cfd_dataset.apply_snapshot_policy`), so the
+  reported score stays the deployment case and remains readable against
+  `ml_run_log.xlsx`. If training with snapshots improves the converged-only score the
+  augmentation is real; if it only improves a snapshot-inclusive score it has learned an
+  easier task.
 
-One DP field, many SP inputs. There is no error-matching between precisions to do, and no
-reason to snapshot DP at all. `Pair.load()` needs no special case.
-
-**But they are not the same problem.** The identity `∇²c = (ζ_dp − ζ_sp) − r_sp` holds at
-any convergence level, so what matters is which term dominates. The converged pair — the
-case actually deployed — sits at `‖Δζ‖/‖r_sp‖` = **0.18**, residual-dominated, so
-`c ≈ ∇⁻²(−r_sp)`. Snapshots land higher, where the two terms are comparable.
-
-### The ladder was rewritten 2026-07-31 — it is a ring buffer now, not a threshold ladder
-
-**The first design produced unequal counts**, and the cause is worth keeping because it is
-a naming trap rather than an arithmetic slip. `tolerance` means two different things:
-
-| mode | stopping test | so `tolerance` is |
-|---|---|---|
-| point | `error < tolerance` | an **error level** |
-| window | `\|avg_k − avg_{k−1}\| < tolerance` | a **plateau width** |
-
-The v1 ladder ran from the first error down to `tolerance`, using it as an error level. SP
-runs in **window** mode, where `error` never has to reach `tolerance` at all — at 1024² it
-plateaus around 1e-5 while the window averages stop moving at 1e-8. So the bottom of the
-ladder sat in error territory the run never visits. On `dataset_snap4ws` every run at
-≤128² got all 4 rungs and **45 of 51 at ≥256² got 3**, always losing the last — the most
-converged, the only one near the deployment regime. The small grids got their rungs by
-luck, not design.
-
-**v2 removes the endpoint entirely.** A snapshot is taken each time the error falls by
-`-snapratio` since the last, into a ring of `-nsnap` slots, written when the run ends. So
-the kept snapshots are always the *N most converged*, every run gets exactly N, and — a
-property v1 never had — **the spacing is identical across runs and grids**. Measured on
-`dataset_snap8`: 714 gaps, min **1.400**, median 1.401, and per-grid medians 1.418 /
-1.405 / 1.402 / 1.400 / 1.400 / 1.400 against v1's ~30× per rung.
-
-> **One half of that design statement did not survive measurement.** This file used to add
-> "snapshot *k* always sits at `snapratio^(N−k)` times that run's own final error". The
-> *ratios between snapshots* hold exactly, but the anchor does not: the ring latches the
-> last N **crossings**, and the recorded error wanders and is sampled at dips, so the last
-> rung lands at 0.06–0.78× the final error depending on grid, not at 1.0×. The ladder is
-> anchored to the run's last crossing, not to its final error. See
-> `diagnostics/README.md`, "`snap_error` orders a run's own ladder", for the per-grid
-> table — it changes nothing about the fields, only how the column reads.
-
-`-snapratio` is now the lever that `-nsnap` used to be mistaken for.
-`diagnostics/nsnap_choice.sh` sweeps it at 32²/Re=2, counting snapshots within 3× the
-converged term balance:
-
-| `-snapratio` | crossings available | in the deployment regime | span retained |
-|---|---|---|---|
-| 1.2 | 77 | 4 of 8 | 0.60 dec |
-| **1.4** (default) | 43 | **2 of 8** | 1.09 dec |
-| 2.0 | 21 | 1 of 8 | 2.16 dec |
-| 3.0 | 13 | 0 of 8 | 3.36 dec |
-
-Against **0 of 4** under the v1 ladder at the same configuration. **1.4 is chosen from
-data, not taste**: the span a run actually traverses is 1.54 decades in the worst case
-(1024², Re = 0.75) and 3.97 median, so guaranteeing 8 needs `log10(ratio) ≤ 1.54/8 = 0.19`,
-i.e. ratio ≤ 1.56. 1.4 leaves 10 crossings where 8 are needed.
-
-**Why not go tighter for more deployment-regime samples.** At 1.2 snapshot 8's correction
-is within a whisker of the converged pair's, so the eight become near-duplicates of one
-sample — the same "N dumps is not N independent samples" problem the split guard exists
-for, wearing a different costume. At 1.4 snapshot 1 is ~50× the converged correction and
-snapshot 8 is 1.35×, which is a genuine range with a deployment-like near end.
-
-n = 1 run, one grid, one Re. Re-run `nsnap_choice.sh` before leaning on the exact ratios.
-
-**The sweep script asks for three rungs now** (2026-08-03: `NSNAP=3`, output root
-`dataset_snap3`), so each SP configuration yields four fields — three snapshots and the
-converged one. Re-measured at the same configuration rather than assumed: at ratio 1.4 the
-retained three sit at **2 of 3** in the deployment regime and span **47× → 1.35×** the
-converged correction, against the ~50× → 1.35× the eight-rung ladder covered. `‖c‖` is not
-monotone in crossing index, so the five rungs dropped were sampling that interval more
-densely, not extending it — three is a coarser ladder over the same range, costing 306
-snapshot rows against 816 and ~3.1 GB against 5.4 GB. Raising `-snapratio` to compensate
-makes it worse, not better: 1 of 3 at 2.0 and 0 of 3 at 2.5 and 3.0, with no wider range to
-show for it, because the ring latches the last *crossing* and a bigger ratio leaves the run
-further past it. Table and caveats in `diagnostics/README.md`, "Three rungs keep the span".
-
-**Two consequences for the design, both implemented.** The model is told which regime a
-sample is from, because it cannot recover that from the field. `cfd_resnet.derive_params`
-adds **two** planes for it (`in_ch` 8 → 10): `log10(snap_error)` *and* `is_conv =
-(snapshot == 0)` read from the index, with a guard refusing the error unless the flag comes
-with it. **The flag is what separates the regimes, not the error** — measurement on
-`dataset_snap8` shows the two error populations overlapping at 1024², so a threshold on the
-error would not have worked and the guard is load-bearing. And **validation is
-converged-only** (`create_cfd_dataset.apply_snapshot_policy`),
-so the reported score stays the deployment case and remains readable against
-`ml_run_log.xlsx`. If training with snapshots improves the converged-only score, the
-augmentation is real; if it only improves a snapshot-inclusive score, it has learned an
-easier task.
-
-**Leakage.** A run's converged row and its snapshots share `run_key`, and splits must group
-on it — ten fields a few thousand Jacobi iterations apart are not ten independent samples.
-Splitting on Re is group-safe by construction (snapshots inherit their run's Re), and
-`split_pairs`' random branch was changed to draw on groups rather than rows. The trainer
-calls `check_split_grouping()` rather than trusting either, because a leak here inflates the
-score for free and nothing in the log would look wrong.
-
-Verified by `diagnostics/tests/test_snapshots.py` (30 checks including two deliberate
-failure injections) and against real solver output: a 32² run with `-nsnap 8 -snapratio
-1.4` writes exactly 8 of 8 from 43 crossings, spaced by 1.4× as designed
-(6.81e-07 → 5.53e-08), and `-snapratio 1.0` aborts rather than silently writing nothing.
-
-**And now at sweep scale.** `dataset_snap8` is 102 runs × 8 of 8 across six grids and 17
-Reynolds numbers, with the spacing flat to three digits and 0 monotonicity violations —
-`diagnostics/sweep_acceptance.py`, §1. The design holds at every grid, not just the 32²
-one it was tuned on.
+The two conditioning planes that come with `--snapshots train` are not optional — see
+"Where things stand".
 
 ---
 
@@ -1194,62 +890,52 @@ stop and find out why.
 cd /work/e609/e609/smikoyan/machine_learning && CFD_DATASET=dataset_spdpconv python data.py
 ```
 
-### Preparing `dataset_snap3`
+### Preparing a new sweep for training or testing
 
-Built on ARCHER2 2026-08-03. Nothing to rsync or extract — it is already on `/work`. The
-sequence is the `snap8` one from §1 with the counts scaled to three rungs.
+`dataset_snap3` is built, indexed and accepted; the one-off walkthrough for it is in
+`docs/HISTORY.md`. This is the general sequence, and **no file needs editing for any of
+it** — `CFD_DATASET` and `--dataset` override `config.DEFAULT_DATASET` at every entry
+point, and every diagnostic goes through `_paths.use_dataset()`.
 
-**No file needs editing for any of this.** `CFD_DATASET` and `--dataset` override
-`config.DEFAULT_DATASET` at every entry point, and every diagnostic goes through
-`_paths.use_dataset()`, which reads `CFD_DATASET` first. Change
-`config.py:DEFAULT_DATASET` only if `snap3` becomes the live sweep — it silently changes
-what a bare `python cfd_resnet.py` and every diagnostic do.
-
-**1. Verify before indexing.** The solver's parser has no `case default`, so a stale
-binary accepts `-snapratio`, drops it, and runs the old ladder silently:
+**1. Verify the binary did what the script asked**, before indexing. The solver's parser
+has no `case default`, so a stale binary accepts an unknown flag, drops it, and runs the
+old behaviour silently:
 
 ```bash
-cd /work/e609/e609/smikoyan && grep -E 'nsnap|snapratio|windowsize' data/datasets/dataset_snap3/run_conditions.txt
+cd /work/e609/e609/smikoyan && grep -E 'nsnap|snapratio|windowsize|wrbase|mbase' data/datasets/<SWEEP>/run_conditions.txt
 ```
 
-Want `nsnap : 3`, `snapratio : 1.4`. Then `grep -c 'wrote 3 of 3' <JOB>.out` → **102**
-(note `3 of 3`, not `snap8`'s `8 of 8`), and `grep -m2 'SNAPSHOTS:' <JOB>.out` →
-`keeping the last 3, one per fall of 1.4x`.
+Then `grep -c 'wrote N of N' <JOB>.out` should equal the run count.
 
 **2. QC and index** (`dataset.py` pulls pandas in via `plotter`, so it needs the venv;
-snapshots are indexed by default, `--no-snapshots` opts out):
+snapshots are indexed by default). Add `--key-v-infill` if the sweep varies the inflow
+speed, or its rows key identically to a `v=1` sweep:
 
 ```bash
-cd /work/e609/e609/smikoyan && module -q load pytorch/2.9.1a0 && source pyenvs/cfd-ml/bin/activate && python scripts/dataset.py qc data/datasets/dataset_snap3/inputs.dat && python scripts/dataset.py index data/datasets/dataset_snap3/inputs.dat
+cd /work/e609/e609/smikoyan && module -q load pytorch/2.9.1a0 && source pyenvs/cfd-ml/bin/activate && python scripts/dataset.py qc data/datasets/<SWEEP>/inputs.dat && python scripts/dataset.py index data/datasets/<SWEEP>/inputs.dat
 ```
 
-Expect `102 matched pair(s), 204 run(s) checked, 0 problem(s) found`, then **306**
-snapshot rows (102 × 3, against `snap8`'s 816) and **480** ζ fields — 96 DP + 96 SP
-converged + 96 × 3 SP snapshots, rotational only.
-
-**3. Acceptance**, which is the check that would have caught both defects the project
-shipped. Run it before anything trains:
+**3. Acceptance** — the check that would have caught both defects this project shipped.
+Run it before anything trains or scores on the sweep. Drop `--reference` for a geometry or
+box-size sweep, where the fields genuinely differ and only the structural checks apply:
 
 ```bash
-cd /work/e609/e609/smikoyan/machine_learning/diagnostics && CFD_DATASET=dataset_snap3 python sweep_acceptance.py --reference dataset_spdpconv --fields
+cd /work/e609/e609/smikoyan/machine_learning/diagnostics && CFD_DATASET=<SWEEP> python sweep_acceptance.py --reference dataset_spdpconv --fields
 ```
 
-**No `--nsnap` flag needed** — it reads `nsnap` from `run_conditions.txt` and scales both
-thresholds itself: the span floor becomes `1.4² = 1.96×` (not `1.4⁷ = 10.5×`) and the gap
-count becomes 102 × 2 = **204** (not 714).
+It reads `nsnap`/`snapratio` from `run_conditions.txt` and scales its thresholds itself.
+**Read its windowsize check cohort-relatively** — the early-stop band is an absolute
+iteration range calibrated on 1024², so on a sweep whose finest grid is smaller it gives
+false negatives. Compare each run at the finest grid against that sweep's own median:
+below ~0.7× is suspect, and an early stop shows *lower* recorded error as well as fewer
+iterations.
 
-**4. Warm the cache**, then submit:
+**4. Warm the cache** on the login node, or the `amp_stats` pre-pass parses raw text on a
+compute node:
 
 ```bash
-cd /work/e609/e609/smikoyan/machine_learning && CFD_DATASET=dataset_snap3 python data.py
+cd /work/e609/e609/smikoyan/machine_learning && CFD_DATASET=<SWEEP> python data.py
 ```
-
-```bash
-cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,DATASET=dataset_snap3,CV_FOLDS=15,WIDTH=128,SNAPSHOTS=train archer2/correction_cv_gpu.slurm
-```
-
-The comparison that matters is **paired against 14567818**, same width and same 15 folds
-with `--snapshots none`. See "Do snapshots help".
 
 ### The GPU QoS shapes how work is submitted
 
@@ -1333,6 +1019,28 @@ reported on that same split. Selection bias is −0.034 on average across 15 fol
 
 ---
 ## Environment gotchas (these cost real time)
+
+### Symptom → cause → fix
+
+Carried over from `docs/NEXT_STEPS_TUTORIAL.md` when that file was retired 2026-08-07.
+Every row is something that actually happened.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| An `--export` value is ignored, or the sweep runs one scale | `--export` is **comma-delimited**, so `SCALES=3,6,12,24` arrives as `SCALES=3` plus three stray tokens | Set list-valued variables in the submitting shell: `SCALES="3 6 12 24" sbatch --export=ALL,…`. Check the `[sweep] scales` banner |
+| `make: ftn: Command not found` | The job did not inherit the login environment — usually the malformed `--export` above | The build now checks `FC` first and prints what is on `PATH`. `FC=mpif90` builds anywhere |
+| `cp: … Text file busy` when two sweeps run | They shared `F-MPI/build`, so one copied onto a binary the other was executing | Fixed 2026-08-06: `BUILD_DIR=build/$SLURM_JOB_ID` per job |
+| `A WRITE operation tried to write a record that was too long` | One grid row is one record, and the field file was opened without `RECL` | Fixed 2026-08-07: `recl = 32*m + 256`. Broke first at 2048² |
+| Resumed job trains the wrong config | The printed resume command used to drop every knob but `FOLD_START` | Fixed; it now echoes the full set. Copy it verbatim |
+| `cv_readout` shows 3 folds not 15 | Resumed folds sit under a new `SLURM_JOB_ID` | `--job 14621620,14634553` — both readers take a comma-separated list |
+| A sweep's last table row is not the fold you think | `job_id` was string-sorted, so `…f10` preceded `…f8` | Fixed 2026-08-06 with a natural sort key. It had already caused a wrong sweep mean |
+| `--no-params` aborts at startup | The convergence planes ride inside the params vector | Pass `CONVERGENCE=0` too — and note that makes it a two-variable change against a `--snapshots train` baseline |
+| Transfer score much worse than validation on data you expect to match | The test sweep's index predates the `snap_error` column | Re-index it. Measured at 0.3783 → 0.8598 on bit-identical fields — see the box below |
+| Test sweep evaluates suspiciously *well* | `_reroot` rebuilding paths under the training sweep's directory | Fixed 2026-08-04 by the scoped `data._dataset_dir`; `test_final.py` asserts it and is the canary |
+| Job dies at import with a numpy ABI `ValueError` | A pandas import reached the training path | `test_final.py` reproduces it; keep `cfd_resnet.py` free of pandas/scipy |
+| `[cv] 0 of N folds completed` in ~80 s | `FOLD_START` ≥ `CV_FOLDS`, so `seq` produced nothing | Job 14629554 did exactly this; check the resume index |
+| Solver silently ignores a flag | The argument parser has **no `case default`** | Check `run_conditions.txt` and `strings` on the binary, never the log alone. The binary is per-job now: read `build_dir` off the `[sweep]` banner |
+| `[data] --target dzeta needs a vorticity dump` | Sweep has no ζ | Use `snap3`/`snap8`; `spdpconv` has none and is the slurm default |
 
 > **Re-index an old sweep before using it as a transfer test set.** Found 2026-08-04 and
 > it is silent. A model trained with `--snapshots train` carries `log10(snap_error)` as a
@@ -1426,11 +1134,12 @@ command above is written for Machine B.
 
 ## Reading order for a new session
 
-1. **"Where things stand" at the top of this file.** Train on `dataset_spdpconv`, use
-   width 128, Level 1 is met at plateau 0.6240, snapshots help. Then **"What to do next"**
-   for the reasoning, and **`docs/NEXT_STEPS_TUTORIAL.md`** for the work itself — that file
-   is the ordered queue with the commands and the per-step checks. If you are here to *do*
-   something rather than to understand it, go straight there after the status table.
+1. **"Where things stand" at the top of this file.** Train on `dataset_snap3` with
+   `--snapshots train`, width 128, depth 6. Level 1 is met at plateau **0.5928** with 0/15
+   folds above 1.0; the best fold is **f13**, `runs/14634553_cv15f13/best.pt`, which is the
+   checkpoint to use for figures and transfer scoring. Unseen grid sizes transfer;
+   geometry does not. Then **"What to do next"** — four items, ordered, with the freeze
+   checklist under them.
 2. `docs/model_fixes_explained.md` — why each change was made, with the transferable rule
    behind it. **§0 first**: it lists which of this project's conclusions were wrong. Then
    §3.13–3.15, the three lessons that cost the most time (noise floor, cross-validating the
@@ -1454,179 +1163,110 @@ command above is written for Machine B.
 8. `machine_learning/archer2/correction_gpu.slurm` — the current training path. Its header
    explains why no venv is needed, why pandas must not come back, and the hard GPU check.
    `correction_cpu.slurm` is **deprecated** and kept only for provenance.
-9. `docs/ml_run_log.xlsx` — every run and every metric, five sheets. Rebuild it with
-   `python machine_learning/collect_runs.py` rather than editing cells. The Datasets sheet
-   is the one place recording which sweeps are quotable.
+9. `docs/ml_run_log.xlsx` — every run and every metric, **six sheets**. Rebuild it with
+   `python machine_learning/collect_runs.py` rather than editing cells. The **Datasets**
+   sheet is the one place recording which sweeps are quotable; the **Transfer** sheet is
+   the zero-shot generalisation results, one row per (checkpoint, test sweep), and flags
+   any score computed against an index that has since been rewritten.
 10. `machine_learning/diagnostics/README.md` — every one-off analysis that produced a
     number quoted anywhere, with its dataset and whether the finding still stands. Read it
     before re-running any of them: several predate the convergence fixes and will now give
     different answers.
 
----
-
 ## Flag reference
 
-Grouped by when each flag appeared, because that is what tells you whether an older run
-could have used it. A checkpoint written before a flag existed is not merely "flag off" —
-`analyse_checkpoint.py` builds `args` from `SimpleNamespace(**a)`, so a missing key
-*raises* rather than defaulting, and every flag below that changes the input stack or the
-architecture needs a `a.get(..., <default>)` fallback there.
+Organised by **component**. It used to be grouped by the date each flag appeared; that
+archaeology is in `docs/HISTORY.md` now, and only one consequence of it still bites:
 
-### Flags added 2026-07-27
+> **A checkpoint written before a flag existed is not merely "flag off".**
+> `analyse_checkpoint.py` builds `args` from `SimpleNamespace(**a)`, so a missing key
+> *raises* rather than defaulting. Every flag below that changes the input stack or the
+> architecture needs an `a.get(..., <default>)` fallback there, and both files must move
+> together or an old checkpoint is rebuilt under the wrong architecture.
 
-| flag | default | what it does |
-|---|---|---|
-| `--padding-mode` | `replicate` | `zeros` reproduces runs up to 14519841 |
-| `--cv-folds` / `--fold` | 0 / 0 | K disjoint, exhaustive folds over interior Re; overrides `--held-out-re` |
-| `--amp-shrink` | `None` | damping γ. `None` fits it on train after training; `1.0` disables |
+### Solver — `F-MPI` only
 
-### Flag added 2026-07-29 (evening)
+`F-SER` has **none** of these. Fine while sweeps use the MPI build, a trap otherwise.
 
 | flag | default | what it does |
 |---|---|---|
-| `--held-out-re-values RE [RE …]` | `None` | Validate on these exact Reynolds numbers. Overrides `--cv-folds` and `--held-out-re`, and is the **only** way to hold out an endpoint — the other two draw from the interior on purpose, so neither can measure extrapolation past the sampled range. Refuses a value that is not in the sweep, listing what is. Slurm: `--export=ALL,HELD_RE=3.7`. |
+| `-r <Re>` | −1 | Reynolds number; −1 (or omitted) selects irrotational. **`> 3.7` diverges at every scale** |
+| `-v <speed>` | 1.0 | Inflow speed. Sets the whole ψ boundary condition, so it changes the solution. Halves the stable Re when doubled: 1.85 is the ceiling at `v=2` |
+| `-windowsize N` | 10000 | Window width for `-convmode window`. Must scale as N² to hold the stopping margin: 10000 at 512², 40000 at 1024², 160000 at 2048². Was a compile-time constant, which is how 100-vs-10000 drifted invisibly |
+| `-nsnap N` | 0 | Keep the **last N** states on the way to convergence, as `psi_<run>_sNN.dat` / `zet_<run>_sNN.dat` plus `snapshots_<run>.txt`. `s01` oldest, `s<N>` closest to converged. Refuses to run without `-tol` |
+| `-snapratio R` | 1.4 | The factor the error must **fall by** between snapshots. This, not `-nsnap`, controls where they land. Aborts if ≤ 1, which would silently never trigger |
+| `-wrbase -wbbase` | 5 5 | Hole widths, base units. **< 1 aborts** — a zero-width hole is a one-cell hole at full flux, not an absent one |
+| `-hbase -bbase` | 15 10 | Hole positions: right hole from the floor, bottom hole from the left wall |
+| `-mbase -nbase` | 32 32 | Box size at scale 1. **Not recorded in `inputs.dat`**, so an `MBASE` sweep is not self-describing |
 
-This is what the Level 2 goal needs. `--held-out-re 4` and `--cv-folds` both answer
-"can it interpolate between conditions it has seen"; only this one answers "does it hold
-up past the edge", which is a different and harder question.
+`-nsnap`/`-snapratio` are broadcast to every rank: `writerawfieldfiles` is collective, so
+ranks disagreeing would enter the flush loop a different number of times — a hang, not a
+wrong answer. The converged `zet_<run>.dat` is dumped unconditionally for rotational runs,
+which is what makes `r_sp = ∇²ψ_sp − ζ_sp` formable at all 17 Re rather than only the 6
+irrotational ones.
 
-Environment overrides in the slurm script: `WIDTH DEPTH EPOCHS LR LOSS PADDING CV_FOLDS
-FOLD MIN_SIDE`, e.g. `sbatch --export=ALL,DEPTH=8 archer2/correction_cpu.slurm`.
-
-### Solver flag added 2026-07-29
-
-| flag | default | what it does |
-|---|---|---|
-| `-windowsize N` | 10000 | window width for `-convmode window`. Was a compile-time `parameter`; it sets where a run stops, so a build-time value is invisible in the data — exactly how 100-vs-10000 drifted. Must scale as N² to hold the stopping margin fixed: 10000 at 512², 40000 at 1024², 160000 at 2048². |
-
-`scripts/submit_archer2_sp32.slurm` overrides: `OUTROOT WINDOWSIZE NUMITER CONTROL_RUN
-CONTROL_RE CONTROL_ITERS COMPILER`.
-
-**F-SER was not changed** — only `F-MPI` gained `-windowsize`, since the sweeps use the
-MPI build. The two solvers are now out of step on this flag; worth reconciling if
-`F-SER` is ever used for a sweep.
-
-### Flags added 2026-07-30 — the ζ dump and convergence snapshots
-
-Solver (`F-MPI` only, same F-SER caveat as above):
+### Dataset builder — `scripts/dataset.py`
 
 | flag | default | what it does |
 |---|---|---|
-| `-nsnap N` | 0 | Keep the **last N** states on the way to convergence, written at the end as `psi_<run>_sNN.dat` / `zet_<run>_sNN.dat` with one line each in `snapshots_<run>.txt` recording the iteration and error. `s01` is the oldest retained, `s<N>` the closest to converged. Refuses to run without `-tol`. |
-| `-snapratio R` | 1.4 | *Added 2026-07-31.* The factor the error must **fall by** between snapshots. This, not `-nsnap`, controls where they land — see "Convergence snapshots". Aborts if ≤ 1, which would silently never trigger. |
-
-The converged `zet_<run>.dat` is now dumped unconditionally for rotational runs. That is
-what makes `r_sp = ∇²ψ_sp − ζ_sp` formable for **all 17 Reynolds values** rather than
-only the 6 irrotational ones — the gate on the whole Poisson thread and on the physics
-loss re-test.
-
-`scripts/submit_archer2.slurm` sets `NSNAP=8 SNAPRATIO=1.4`, **reduced precision only**. A
-partially converged DP field is not a target anything wants to predict, and every SP
-snapshot pairs with the run's one converged DP field anyway.
-
-Both are broadcast to every rank. `writerawfieldfiles` is collective, so ranks disagreeing
-on either would buffer different numbers of snapshots and enter the flush loop a different
-number of times — a hang, not a wrong answer.
-
-Dataset builder (`scripts/dataset.py`):
-
-| flag | default | what it does |
-|---|---|---|
-| `--no-snapshots` | off | Ignore `psi_<run>_sNN.dat`, writing converged pairs only. The snapshot columns are emitted either way, so the schema does not depend on the flag. |
-| `--diff-snapshots` | off | Also write a diff field per snapshot. Off because the ML path computes `dp − sp` at load time and never reads them; on, it multiplies the file count by `nsnap+1` for plotting only. |
-
-Trainer (`machine_learning/cfd_resnet.py`):
-
-| flag | default | what it does |
-|---|---|---|
-| `--snapshots none\|train\|both` | `none` | Where partially converged SP fields are allowed. `train` augments training and validates on **converged pairs only** — the only setting whose score is comparable with `ml_run_log.xlsx`. `both` also validates on snapshots, which measures an easier task. Default `none` so a sweep gaining snapshots cannot silently move the baseline. |
-| `--no-convergence-feature` | on with `--snapshots` | Stop feeding the recorded convergence error as a conditioning input. On by default because a snapshot and a converged field are otherwise indistinguishable inputs with targets orders of magnitude apart. Adds 2 planes, so `in_ch` goes 8 → 10 at the default flags. |
+| `--no-snapshots` | off | Ignore `psi_<run>_sNN.dat`. The snapshot **columns are emitted either way**, so the schema does not depend on the flag |
+| `--diff-snapshots` | off | Also write a diff field per snapshot. Off because the ML path computes `dp − sp` at load time; on, it multiplies the file count by `nsnap+1` |
+| `--key-v-infill` | off | Add `v_infill` to the pairing key. Needed for a sweep at a non-default inflow speed, or its rows key identically to a `v=1` sweep |
+| `--precision half` | single | Pair against half instead of single; writes its own `dataset_index_half.csv` / `diffs_half/` |
 
 **`pairs_from_index()` excludes snapshots unless asked** (`include_snapshots=True`), and
-that default is load-bearing rather than cautious. Every consumer in the repo filters on
-`both_converged`, which a snapshot row *also* satisfies — its run did converge, the field
-was just written on the way there. Returning them by default would have added samples to
-`poisson_check.py`, `amp_bound.py`, `dp_quality.py`, the SVC and every other diagnostic,
-changing published numbers with no edit to any of those files.
+that default is load-bearing. Every consumer filters on `both_converged`, which a snapshot
+row *also* satisfies — its run did converge, the field was just written on the way there.
+Returning them by default would silently change the numbers in every diagnostic.
 
-### Flags added 2026-08-01 — the true PDE residual as an input
+### Trainer — `machine_learning/cfd_resnet.py`
 
 | flag | default | what it does |
 |---|---|---|
-| `SNAPSHOTS` (slurm) | `none` | *Added 2026-08-02.* Passes `--snapshots none\|train\|both` to the trainer from `sbatch` — it had no knob before, so `--export=ALL,SNAPSHOTS=train` was silently ignored. `train` takes the training set 80 → 720 at `--min-side 64` on `dataset_snap8`; budget ~2.9 h per fold. Banner field is `snapshots=`. |
-| `--r-sp` | off | **Measured a small negative (job 14597201); do not use as an input.** Add `r_sp = ∇²ψ_sp − ζ_sp` as an input plane, RMS-normalised per sample. `in_ch` 8 → 9. The real version of `--laplacian`: the vorticity is subtracted, so this is the source term of `∇²c = (ζ_dp − ζ_sp) − r_sp` rather than a vorticity-dominated proxy, and the Laplacian is taken against the **exact Dirichlet halo** rather than replicate padding. **Requires a sweep with the ζ dump**; on an older one the trainer aborts in its first seconds listing the Re that lack it, rather than assuming zeros. Slurm: `--export=ALL,DATASET=dataset_snap8,R_SP=1`. |
+| `--width` / `--depth` | 64 / 6 | **Use width 128.** 64 → 128 is −0.2053, 15/15 folds; 128 → 256 does not separate |
+| `--padding-mode` | `replicate` | `zeros` reproduces runs up to 14519841, and is what the current best used |
+| `--min-side` / `--max-side` | — | Grid filter. `--min-side 64` is the learnability gate from `diagnose_residuals.py` |
+| `--cv-folds` / `--fold` | 0 / 0 | K disjoint exhaustive folds over interior Re; overrides `--held-out-re` |
+| `--held-out-re-values RE …` | `None` | Validate on these exact Re. **The only way to hold out an endpoint** — the other two draw from the interior by design, so neither can measure extrapolation past the sampled range |
+| `--amp-shrink` | `None` | Damping γ. `None` fits it on train after training; `1.0` disables |
+| `--snapshots none\|train\|both` | `none` | Where partially converged SP fields are allowed. **`train`** augments training and validates on converged pairs only — the only setting comparable with the run log. `both` measures an easier task |
+| `--no-convergence-feature` | on with `--snapshots` | Drop `log10(snap_error)` and the converged flag. **Load-bearing**: without them a snapshot and a converged field are indistinguishable inputs with targets spanning 47× |
+| `--no-params` | params on | Drop the `eff_re` / `log2(grid)` / `is_irrot` conditioning planes. Measured **+0.4767, 1/15 folds** — do not use |
+| `--laplacian` | off | `lap(psi_sp)` as a plane. **No effect** (+0.0125), closed |
+| `--r-sp` | off | `lap(psi_sp) − zet_sp` as a plane. **A real small cost** (+0.0478), closed. Requires a ζ dump; aborts listing the Re that lack it |
+| `--target c\|dzeta` | `c` | `dzeta` retargets at `ζ_dp − ζ_sp`. **Refuted** (2.716 against 0.6240), closed |
+| `--test-dataset NAME` | — | **Zero-shot** scoring on a sweep never trained on, keeping the training `rp_stats`/`amp_stats`. Writes `test.json`; `analyse_checkpoint.py` writes `transfer_<sweep>.json` |
+| `--test-re-values / --test-scales / --test-grids` | — | Restrict the test set. Intersective, so a single (Re, grid) cell cannot be excluded |
+| `--plot` / `--plot-split` | — | *(`analyse_checkpoint.py`)* Field-level breakdown for one sample. `--plot-split test` draws from the test sweep rather than a random split |
 
-**`config.DEFAULT_DATASET` moved to `dataset_snap8`** in the same commit. That is what a bare
-`python data.py`, a diagnostic, or a notebook reads when `CFD_DATASET` is unset — so anything
-re-derived without an explicit dataset now lands on snap8 rather than `dataset_spdpconv`. The
-two agree on the converged half by construction, but pin `CFD_DATASET` when reproducing an
-older number.
+### Sweep script — `scripts/submit_archer2.slurm`
 
-**The batch keys were renamed in the same commit**: `image_sp`/`image_dp` → **`psi_sp`/`psi_dp`**,
-so `zeta_sp`/`zeta_dp` can join them for §2b without a second rename. The new plane's key is
-`r_sp`. The transform's *internal* `sample["image"]` is unchanged and should stay that way —
-it handles one field at a time and does not know which quantity it holds, which is what lets
-one transform serve all of them.
-
-Three things about the construction, because the obvious reading is wrong on each:
-
-- **It is built in `data.py`, not `make_input`.** The exact halo needs the per-pair hole
-  geometry, which lives in the *key* and never reaches `make_input` — the batch carries only
-  `run_params` (re, scale), `grid_nx`, `snap_error` and `snapshot`.
-- **The geometry is parsed from the key, not hardcoded.** `geometry_from_key` reads
-  `rw`/`rl`/`bw`/`bl` (and optional `vi`), so the channel stays correct under the Level 3
-  geometry change. The guard is on a token being *absent*, never on a value being zero —
-  conflating the two is how a parser starts inventing defaults.
-  **The justification for that used to be wrong and is corrected here.** This line read
-  "a hole of width 0 is legitimate — that is what 'remove a hole' means". **Measured false
-  2026-08-06** (`diagnostics/geometry_span.py`): `-wbbase 0` does not remove the hole, it
-  produces a **one-cell hole at full flux**, bit-identical to `-wbbase 1 -bbase 9`, while
-  recording `b_width=0` and passing QC. The boundary condition has exactly two level sets
-  joined by one ramp per hole, so a single hole leaves the inlet flux nowhere to go; there
-  is no width that means "absent". The solver now refuses widths < 1, so no sweep can
-  contain `bw0`. **Level 3 moves the holes instead** — see §6.
-- **`poisson_check.py`, `dp_quality.py`, `poisson_why.py` and `verify_fix.py` now import the
-  shared helpers** instead of carrying their own copies. All four outputs verified unchanged.
-
-> **A pre-existing bug surfaced while doing this and is NOT fixed.** Importing
-> `poisson_check` executes its module body, including `_paths.use_dataset(...)`, which
-> **overrides the dataset the importing script just chose**. `dp_quality.py` sets
-> `dataset_converged` on line 24 and then loses it on line 27. So those three diagnostics
-> have been running against whatever `poisson_check`'s default was, not the sweep
-> `diagnostics/README.md` records for them. The fix is to move each script's `use_dataset`
-> call below the import, or give `poisson_check` a `__main__` guard — left alone because it
-> changes which sweep three published-number diagnostics read. **Decide before the write-up.**
-
-### Flags added 2026-08-06 — geometry, repair, and the arms that had no knob
-
-Solver (`F-MPI` only):
-
-| flag | default | what it does |
-|---|---|---|
-| *(guard)* | — | `-wrbase`/`-wbbase` **< 1 now aborts**, after the broadcast so every rank stops together. A zero-width hole is a one-cell hole at full flux, not an absent one. |
-
-`scripts/submit_archer2.slurm` — **every** parameter is now `${VAR:-default}` and therefore
-overridable. Before this, only `OUTROOT`, `RESUME` and `COMPILER` were; the rest were plain
-assignments that overwrote whatever `--export` had set, silently.
+**Every** parameter is `${VAR:-default}` and overridable. Until 2026-08-06 only `OUTROOT`,
+`RESUME` and `COMPILER` were; the rest were plain assignments that overwrote whatever
+`--export` had set, silently.
 
 | knob | default | what it does |
 |---|---|---|
-| `WRBASE WBBASE HBASE BBASE` | 5 5 15 10 | Hole widths and positions, in base units. Widths must be ≥ 1. |
-| `MBASE NBASE` | 32 32 | Box size at scale 1. **`NBASE` is the decomposed axis** — it drives the rank-divisibility check. `MBASE` used to size that check without reaching the solver, so setting it validated the wrong grid. |
-| `FC` | `ftn` | Fortran wrapper. `FC=mpif90` builds anywhere. The build now *checks* it exists and prints what is on PATH rather than failing inside the Makefile. |
-| `BUILD_DIR` | `build/$SLURM_JOB_ID` | Per-job build output, which is what makes **concurrent sweeps possible** — see "Checking a sweep". `BUILD_DIR=build` shares one deliberately. |
-| `ONLY_RUNS` | *(all)* | Run only these run numbers. **This is what makes a repair sweep possible**: `merge_sp_repair.py` needs matching run numbers, and those come from sweep position, so a repair must keep the full `RES`/`SCALES` and select here instead of trimming them. |
-| `DRYRUN` | 0 | Print every resolved command line, build and launch nothing. |
-| `PRECISIONS RES SCALES CONVMODES TOLS NUMITER V_INFILL NSNAP SNAPRATIO WINDOWSIZE_BASE MAX_TASKS` | as before | Now actually overridable. |
+| `WRBASE WBBASE HBASE BBASE` | 5 5 15 10 | Hole geometry, passed through to the solver |
+| `MBASE NBASE` | 32 32 | Box size. **`NBASE` is the decomposed axis** and drives the rank-divisibility check |
+| `FC` | `ftn` | Fortran wrapper. `FC=mpif90` builds anywhere. Checked before the build, with what is on `PATH` printed |
+| `BUILD_DIR` | `build/$SLURM_JOB_ID` | Per-job build output — what makes **concurrent sweeps possible**. `BUILD_DIR=build` shares one deliberately |
+| `ONLY_RUNS` | *(all)* | Run only these run numbers. **What makes a repair sweep possible**: run numbers come from sweep position, so a repair must keep the full `RES`/`SCALES` and select here |
+| `DRYRUN` | 0 | Print every resolved command line, build and launch nothing |
+| `OUTROOT RESUME COMPILER PRECISIONS RES SCALES CONVMODES TOLS NUMITER V_INFILL NSNAP SNAPRATIO WINDOWSIZE_BASE MAX_TASKS` | see the file | All overridable |
 
-`machine_learning/archer2/correction_cv_gpu.slurm`:
+### GPU trainer — `machine_learning/archer2/correction_cv_gpu.slurm`
 
-| knob | default | what it does |
-|---|---|---|
-| `PARAMS` | 1 | `0` passes `--no-params`, dropping the `eff_re`/`log2(grid)`/`is_irrot` conditioning planes. |
-| `CONVERGENCE` | 1 | `0` passes `--no-convergence-feature`. **Not independent of `PARAMS`** — the convergence planes ride inside the params vector, so `cfd_resnet.py:1253` aborts on `--no-params` without it. The script refuses the combination up front. `PARAMS=0` therefore implies a **two-variable** change against a `--snapshots train` baseline; test no-params against `14567818` (`--snapshots none`) instead if you want one variable. |
+`DATASET CV_FOLDS FOLD FOLD_START WIDTH DEPTH EPOCHS LR LOSS PADDING MIN_SIDE SNAPSHOTS
+TARGET LAPLACIAN R_SP PARAMS CONVERGENCE`, and `HELD_RE` on `correction_gpu.slurm`.
 
-**The resume line now echoes the full knob set.** It used to print `FOLD_START` alone, so a
+**`PARAMS` and `CONVERGENCE` are not independent.** The convergence planes ride inside the
+params vector, so `cfd_resnet.py` aborts on `--no-params` without
+`--no-convergence-feature`; the script refuses the combination up front. `PARAMS=0`
+therefore implies a **two-variable** change against a `--snapshots train` baseline — test
+no-params against `14567818` (`--snapshots none`) if you want one variable.
+
+**The resume line echoes the full knob set.** It used to print `FOLD_START` alone, so a
 resumed job silently reverted to `dataset_spdpconv`, `WIDTH=64`, `DEPTH=6`,
 `SNAPSHOTS=none` — `--export=ALL` propagates the *submitting* shell, and a fresh login
 shell has none of these.
@@ -1637,3 +1277,17 @@ shell has none of these.
 > `SCALES="3 6 12 24" sbatch --export=ALL,OUTROOT=… …`. This cost a job on 2026-08-06: the
 > malformed list broke environment inheritance badly enough that `ftn` left `PATH`, and it
 > surfaced as `make: ftn: Command not found` against a Makefile line number.
+
+### One open decision, not a flag
+
+> **A pre-existing bug, NOT fixed.** Importing `poisson_check` executes its module body,
+> including `_paths.use_dataset(...)`, which **overrides the dataset the importing script
+> just chose**. `dp_quality.py` sets `dataset_converged` and then loses it three lines
+> later. So `dp_quality.py`, `poisson_why.py` and `verify_fix.py` have been running against
+> whatever `poisson_check`'s default was, not the sweep `diagnostics/README.md` records for
+> them. The fix is to move each script's `use_dataset` call below the import, or give
+> `poisson_check` a `__main__` guard — left alone because it changes which sweep three
+> published-number diagnostics read. **Decide before the write-up.**
+
+`config.DEFAULT_DATASET` is what a bare `python data.py`, a diagnostic or a notebook reads
+when `CFD_DATASET` is unset. **Pin `CFD_DATASET` when reproducing an older number.**

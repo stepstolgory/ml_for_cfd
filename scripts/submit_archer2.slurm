@@ -53,7 +53,7 @@
 # immediately overwritten by the script -- silently, because Slurm exports whatever
 # it is given and bash never complains about an unread variable. Only OUTROOT,
 # RESUME and COMPILER worked. Anything else had to be edited by hand, and a command
-# like the one in docs/NEXT_STEPS_TUTORIAL.md Step 9,
+# of the documented form
 #   sbatch --export=ALL,OUTROOT=...,SCALES="3 6 12 24",NSNAP=0 ...
 # ran the DEFAULT scales with snapshots on, into the right directory.
 #

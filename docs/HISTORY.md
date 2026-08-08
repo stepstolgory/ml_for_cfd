@@ -1511,6 +1511,36 @@ input Reynolds number, so `eff_re ≤ 3.7/scale` is a hard solver constraint and
 training envelope is the reachable envelope. Recorded because the argument is seductive —
 the `re = re_in/scalefactor` line in `cfd_mpi.f90` reads as though it should work.
 
+## `docs/NEXT_STEPS_TUTORIAL.md` — retired 2026-08-07
+
+The ordered queue for the generalisation stage. Written 2026-08-04 as ten implementation
+steps; all ten completed by 2026-08-07, at which point it was a description of finished
+work competing with HANDOFF to be the file people read. Deleted rather than left to rot,
+because two files claiming to be "what to do next" is how they drift apart.
+
+Its troubleshooting table survives, folded into HANDOFF's "Environment gotchas" — that was
+the part with ongoing value, since every row is something that actually happened.
+
+**What the ten steps were, and how each landed:**
+
+| step | outcome |
+|---|---|
+| 1. Depth-8 A/B on `snap3` | **Null**, as predicted: +0.0073, CI [−0.0346, +0.0493], 8/15. And not a receptive-field result — `DEFAULT_DILATIONS` wraps, so depth 8 moved the reach only 257 → 269 px |
+| 2. Delete the dead ζ-retarget tooling | Done; the `dzeta` branch of `correction_variants` and `test_dzeta.py` removed |
+| 3. Fix the double `r_sp` load | Done; `p.load_r_sp()` was running twice per sample per epoch under `--target dzeta` |
+| 4. Run `zeta_redundancy.py` | Verdict: **do not** add `--zeta-sp`. `corr` 0.92–0.97 against the `--laplacian` plane, so genuinely different — but the difference is the already-rejected `−r_sp` term plus a border ring |
+| 5. Condition on `log2(grid_nx)` not `log2(scale)` | Done, and it turned out to make the box-size test **unnecessary** rather than possible: `scale` stopped being a feature at all |
+| 6. Record every model-changing flag in the run log | Done; `snapshots`, `laplacian`, `r_sp`, `target`, `convergence` added, later `use_params` |
+| 7. Add the `--test-dataset` evaluation path | Done — the machinery the whole Level 3 result rests on |
+| 8. Geometry knobs on the sweep script | Done, and it uncovered two silent bugs: `--export` never worked for any parameter, and `--export` is itself comma-delimited |
+| 9. Generate the transfer sweeps | Done, but rewritten mid-flight: the planned *no-hole* sweep is not buildable, so it became three *moved-hole* sweeps |
+| 10. Index, accept, evaluate | Done. Level 3 answered: geometry does not transfer, grid size does |
+
+The one part worth remembering as method rather than history: **step 9 changed because a
+measurement contradicted the plan**. `-wbbase 0` was assumed to remove a hole and was
+measured to produce a one-cell jet instead, so the sweep it specified could never have
+answered the question. The tutorial was edited rather than executed as written.
+
 ## Retired diagnostics — removed from `machine_learning/diagnostics/` 2026-08-04
 
 Five scripts were deleted. Their findings are preserved here, because the rule that
