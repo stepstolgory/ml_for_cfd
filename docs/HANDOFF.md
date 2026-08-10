@@ -152,13 +152,17 @@ ever removing it by hand.
 
 ---
 
-## Where things stand — 2026-08-06
+## Where things stand — 2026-08-07
 
-**Train on `dataset_snap3` with `--snapshots train`. Use width 128. Level 1 is met, at
-0.62, and snapshots improve on it. Adding physics as an input plane is a closed line, and
-so is retargeting the network — all four attempts failed. What is left is generalisation:
-Level 3 geometry sweeps are specified and ready to submit, Level 2 has one reachable axis
-and one that the solver forbids.**
+**Train on `dataset_snap3` with `--snapshots train`, width 128, depth 6, padding `zeros`.
+Level 1 is met at plateau 0.5928 with 0 of 15 folds above 1.0. Level 2 is half met —
+unseen grid sizes transfer, 2048² is untested. Level 3 is answered and the answer is no:
+geometry does not transfer, and it is the shape head that fails.**
+
+**Every configuration question is now closed.** Physics as an input, the ζ retarget,
+capacity, depth, padding, the conditioning planes — all measured, all either null or a
+cost. Nothing about the architecture is worth another GPU slot. What is left is one
+resolution sweep, one re-test, and the write-up.
 
 > ### The solver's hard limit: `re_in > 3.7` diverges at EVERY scale
 >
@@ -190,11 +194,12 @@ and one that the solver forbids.**
 | **Level 3 — ANSWERED, and it is a no** | **Geometry does not transfer.** Zero-shot from f13, no retraining: `geomfar` **1.0114** (40/85 pairs improving), `mbase24_fixed` **1.3318** (21/68), `geomwide` **1.5199** (30/85) — all at or above "predict nothing". Doubling the inflow speed fails too, `vinfill2` **1.2433** (23/50). **The control passes exactly**: `spdpconv` restricted to f13's own held-out Re = 0.75 returns **0.2676** against a 0.2676 validation, gap −0.0. **Reproduced on a second checkpoint** (f0): 1.0191 / 1.3242 / 1.4222 / 1.2430 — the conclusion does not depend on which fold you score from. Full table on the **Transfer sheet** of `docs/ml_run_log.xlsx`. |
 | **Why, and it was predicted** | **At Re = −1 everything transfers** (medians 0.103–0.598, geometry included); **at Re ≥ 0 the geometry sweeps fail** (1.036–1.496). `diagnostics/geometry_span.py` measured this *before* the runs: moving the holes barely changes the irrotational correction (shape corr **+0.99**) because it is the box's global Poisson mode, while at Re ≥ 0 geometry moves it about as much as Re does. **And it is the SHAPE head** — the amplitude oracle barely helps or hurts (`geomfar` 1.0114 → 1.0152) while the shape oracle recovers most of the gap (→ 0.5718). |
 | **The structural reason** | **The model is trained on exactly one geometry.** All 408 rows of `dataset_snap3` are `rw5_rl15_bw5_bl10`. Feeding hole widths/locations as conditioning features would therefore be a **constant column** — `rp_stats` standardises it to 0 everywhere and no gradient ever flows through it, so nothing is learned to extrapolate *from*. It is not an information problem either: ψ_sp already determines the geometry uniquely. The fix is multi-geometry **training**, not more inputs. See "What to do next". |
-| **Capacity** | Width **128**, depth **6**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds. 128 → 256 is −0.0768, not separated. Depth 6 → 8 is +0.0073, not separated. The ladder ends here. |
+| **Capacity and architecture — all closed** | Width **128**, depth **6**, padding **`zeros`**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds — the only capacity change that ever separated. 128 → 256 is −0.0768, not separated. Depth 6 → 8 is +0.0073, not separated. **Padding `zeros` → `replicate` is +0.0293, CI [−0.0169, +0.0754], 5/15 better — not separated** (`14655487 + 14663389`, 15/15 folds, completed 2026-08-07). Three nulls in a row on the architecture; the ladder ends here. |
 | **Snapshots** | **Use them** — `--snapshots train`, paired −0.0681 (above). Report it as a **scheme**, not as extra data: `--snapshots train` also switches on the two convergence planes, and those planes are a *precondition*, not a bundled extra. Dropping them scores **above 7.0** on all 4 folds run (job 14653101). Caveat to quote alongside: the *damped* metric does not separate (−0.0443, CI [−0.1045, +0.0158]). |
 | **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 resolves.** Paired, the floor is **σ = 0.019** — GPU non-determinism, measured by re-running one configuration twice. Pair everything that shares folds. Within-fold plateau scatter is 0.013–0.019, an order of magnitude below the fold-to-fold spread, and is **not** an error bar on a configuration. |
-| **Closed lines** | `--laplacian`, `--r-sp`, the ζ retarget (`--target dzeta`), `--no-params`, `--no-convergence-feature`, width 256, depth 8, `single_error` as a feature, box-size sweeps, `-wbbase 0`, and any sweep needing `re_in > 3.7`. Each with its measurement under "Questions that are settled". **Do not re-open.** |
-| **What is still open** | **2048²** (§5), the **padding arm** (14655487, 11/15 folds — resume command in its log), the **physics-loss re-test** and the **dilation-reach** change. Everything else is answered. |
+| **Closed lines** | `--laplacian`, `--r-sp`, the ζ retarget (`--target dzeta`), `--no-params`, `--no-convergence-feature`, width 256, depth 8, **padding `replicate`**, `single_error` as a feature, box-size sweeps, `-wbbase 0`, and any sweep needing `re_in > 3.7`. Each with its measurement under "Questions that are settled". **Do not re-open.** |
+| **What is still open** | Three things, and only the first needs a sweep. **1. 2048²** (§5) — the last Level 2 axis, and the RECL fix it needs landed 2026-08-07. **2. The physics-loss re-test**, which was never run on fixed terms (the old rejection masked to Re = −1 while validation drew from the interior, so it could not see the effect it tested for). **3. The dilation-reach change** — `DEFAULT_DILATIONS` to `(1,2,4,8,16,32,64,128)`, the one architecture variant that is genuinely untested, since depth 8 moved the receptive field only 257 → 269 px. Everything else is answered. |
+| **Not open, but the direction the result points at** | Geometry conditioning cannot be learned from one geometry, so the fix is multi-geometry **training**. Three geometries are already on disk (`default`, `geomfar`, `geomwide`), so the cheapest test needs no solver time — train on two, hold the third out. **Not before the freeze**: two geometries is thin enough that a null would be ambiguous, and a scalar geometry parameter is a poor match for a spatial shape head anyway (the natural encoding is a plane — `psi_halo` already builds one). |
 
 > ### Two dead snapshot sweeps, and the one live rule that came out of them
 >
@@ -224,8 +229,11 @@ laplacian(c) = (zet_dp - zet_sp) - r_sp,     c ~= 0 on the boundary
 ```
 
 On the 6 irrotational pairs `ζ ≡ 0` in both precisions, the identity is exact, and solving
-`∇²ĉ = −r_sp` directly reproduces the correction to **1e-4 at every grid** against **0.821**
-for the trained ResNet — four orders of magnitude, in closed form, with no training.
+`∇²ĉ = −r_sp` directly reproduces the correction to **1e-4 at every grid**, in closed form
+with no training — orders of magnitude better than any trained model. *(The comparison
+figure this line used to quote, 0.821, was the width-64 ResNet on `spdpconv`; the current
+model is at 0.5928, and the point is unchanged — a direct solve wins by orders of
+magnitude **where it is available**, which is the whole caveat below.)*
 
 ### The direct method is not available at inference — so the ResNet is not redundant
 
@@ -301,23 +309,24 @@ Ordered by what the measurements support. Anything with an expected effect under
 > conditioning is load-bearing rather than incidental. The one thing that worked was
 > changing what the network learns *from* — snapshot augmentation, −0.0681.
 >
-> **So the remaining budget is for finishing, not starting.** Two 12 h GPU slots and a
-> CPU sweep is roughly what is left, against four candidate items below. Take them in
-> order and stop when the freeze arrives: **arriving with several things half-run and no
-> completed measurement is the failure mode**, and this project's history is largely a
-> history of results that needed checking.
+> **The padding arm finished 2026-08-07 and is the third architecture null in a row**
+> (`replicate` vs `zeros`: +0.0293, CI [−0.0169, +0.0754], 5/15). With it, **there is no
+> open architecture question left** — every remaining item below is a sweep, a re-test on
+> corrected terms, or the write-up.
+>
+> **So the remaining budget is for finishing, not starting.** Roughly one CPU sweep and
+> what GPU time is left, against three items. Take them in order and stop when the freeze
+> arrives: **arriving with several things half-run and no completed measurement is the
+> failure mode**, and this project's history is largely a history of results that needed
+> checking.
 
-**1. Finish the padding arm.** Job 14655487 has 11 of 15 folds (`PADDING=replicate`,
-otherwise identical to the current best). The resume command with the full knob set is
-printed at the end of its log; ~4 h for the remaining four. Then
-`paired_cv.py --baseline 14621620,14634553 --candidate 14655487,<new>`. It is the last
-single-variable architecture question with a run already half-paid-for.
-
-**2. The 2048² sweep**, §5. CPU, does not contend with the GPU queue, and the RECL fix it
-needed landed 2026-08-07. Check the result against `ladder_fit.py`'s predicted median
+**1. The 2048² sweep**, §5 — the last Level 2 axis and the only item that produces a new
+claim. CPU, does not contend with the GPU queue, and the RECL fix it needed landed
+2026-08-07 (one grid row is one record, and 2048² was the first grid to exceed the
+compiler's default maximum). Check the result against `ladder_fit.py`'s predicted median
 interval **[21 440, 39 947]**, not by eye.
 
-**3. The physics loss, re-tested properly.** The earlier rejection (job 14519841) does not
+**2. The physics loss, re-tested properly.** The earlier rejection (job 14519841) does not
 hold, for two reasons: `physics_residual()` masked to Re = −1 while `pick_held_out_re()`
 draws validation from the *interior*, so Re = −1 was always in training and validation
 contained no irrotational pairs at all — the test could not see the effect it was testing
@@ -326,7 +335,9 @@ was ~270× too large. **Before re-running: remove the mask, scale `--physics-wei
 around 1/270 of the current value and tune from the logged epoch-1 losses, and validate on
 a split that contains the affected cases.**
 
-**4. The dilation reach.** Depth 8 was a *capacity* test, not a reach test —
+**3. The dilation reach** — the one architecture variant that is genuinely untested, and
+the reason the three nulls above do not close the question they appear to. Depth 8 was a
+*capacity* test, not a reach test —
 `DEFAULT_DILATIONS` wraps at index 6, so it moved the receptive field only 257 → 269 px.
 The reach question is a one-line change: `(1,2,4,8,16,32,64,128)` at depth 8 gives
 `RF = 1025`, full coverage at 1024². Motivation, measured on a 1024² sample: the
@@ -509,8 +520,20 @@ measurement is the failure mode.**
 - **`single_error` / `single_iters` as features?** Dead. The +0.073 R² was encoding the
   stopping bug and collapsed to +0.001 once fixed.
 - **Is the Poisson identity clean?** Yes, on `dataset_spdpconv`: explicit solve at **1e-4
-  at every grid** against **0.821** for the ResNet. Only checkable at Re = −1 until the ζ
-  dump has a sweep.
+  at every grid**, against 0.821 for the width-64 ResNet of the day (0.5928 now, and the
+  gap is still orders of magnitude). Only checkable at Re = −1 until the ζ dump has a
+  sweep — and the solve is **not available at inference**, which is the point that matters.
+- **Does padding `replicate` beat `zeros`?** No. **+0.0293, CI [−0.0169, +0.0754], 5/15
+  folds better — not separated** (`14655487 + 14663389` against `14621620 + 14634553`,
+  single variable, 15/15 folds). Per-grid it is better at 64², 512² and 1024² and worse at
+  128² and 256², which is what a null looks like. It would **not** have resolved unpaired:
+  limit ~0.36 against ~0.17 paired. `zeros` stays, and the `border.py` artefact that
+  motivated `replicate` is real but evidently not what limits the model.
+- **Do the run-parameter planes earn their place?** Yes, emphatically. Removing them
+  (`--no-params`, against the `--snapshots none` baseline `14567818` so it is a single
+  variable) costs **+0.4767, CI [+0.3323, +0.6211], 1/15 folds better** — worse at every
+  grid, and damping does not rescue it (+0.4053, 0/15). `eff_re`, `log2(grid)` and the
+  irrotational flag are load-bearing.
 - **Cross-validation protocol.** Three things worth keeping:
   - The split is over **Reynolds numbers, not samples** — holding out a Re holds out all
     five of its grids. A random split would put the same flow at a different resolution on
