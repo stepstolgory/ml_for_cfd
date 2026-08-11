@@ -34,6 +34,14 @@
 # If it turns out five folds do not fit, the options in order of preference are: cut
 # --epochs (job 14545701 plateaued by epoch ~50 and its last ten epochs moved the robust
 # metric by less than 0.005), or resubmit with FOLD_START set to the first fold missing.
+#
+# The resubmission does not have to be done by hand. archer2/cv_chain.py runs on the
+# LOGIN node, polls squeue, reads this job's log when it ends and submits the next chunk
+# with the same knobs, until every fold has a best.json:
+#
+#     nohup python3 archer2/cv_chain.py --tag minside0 \
+#       --export DATASET=dataset_snap3,CV_FOLDS=15,WIDTH=128,SNAPSHOTS=train,MIN_SIDE=0 \
+#       >/dev/null 2>&1 &
 
 #SBATCH --job-name=cfd-cv-gpu
 #SBATCH --account=e609
@@ -59,12 +67,47 @@ export MPLCONFIGDIR=${HOME}/.cache/matplotlib
 export OMP_NUM_THREADS=8
 
 DATASET=${DATASET:-dataset_spdpconv}
+
+# POOLED multi-geometry training. Colon-separated here and rewritten to commas below,
+# because --export splits on commas (HANDOFF's first symptom row) -- the trainer's own
+# flag takes a comma-separated list.
+#     sbatch --export=ALL,DATASETS=dataset_snap3:dataset_geomfar:dataset_geomwide,GEOM_PLANE=1 ...
+# Every pair key carries its hole geometry, so pooling sweeps is what puts more than
+# one geometry in the training set. Overrides DATASET.
+DATASETS=${DATASETS:-}
+DATASETS_ARG=""
+if [ -n "${DATASETS}" ]; then
+  DATASETS_ARG="--datasets $(echo "${DATASETS}" | tr ':' ',')"
+fi
+
+# The two geometry channels, separately switchable so they can be read as separate
+# arms. GEOM_PLANE is the spatial one (aimed at the shape head, which the oracle
+# blames for the geometry failure); GEOM_PARAMS is the five conditioning features
+# (aimed at the amplitude head). Both ABORT on a single-geometry training set, where
+# they would standardise to zero and be silently dead -- pool sweeps first.
+GEOM_PLANE=${GEOM_PLANE:-0}
+GEOM_PARAMS=${GEOM_PARAMS:-0}
+GEOM_ARG=""
+if [ "${GEOM_PLANE}" != "0" ]; then GEOM_ARG="${GEOM_ARG} --geom-plane"; fi
+if [ "${GEOM_PARAMS}" != "0" ]; then GEOM_ARG="${GEOM_ARG} --geom-params"; fi
+
 MIN_SIDE=${MIN_SIDE:-64}
 MIN_SIDE_ARG=""
 if [ "${MIN_SIDE}" -gt 0 ]; then MIN_SIDE_ARG="--min-side ${MIN_SIDE}"; fi
 
 CV_FOLDS=${CV_FOLDS:-5}
 FOLD_START=${FOLD_START:-0} # resume point if a previous job ran out of time
+
+# An EXPLICIT set of folds, overriding the FOLD_START..CV_FOLDS-1 run. FOLD_START resumes
+# a contiguous tail, which is the shape walltime truncation leaves behind. A fold that
+# FAILED mid-sweep leaves a HOLE instead -- fold 3 lost, 4..14 fine -- and resuming that
+# with FOLD_START=3 retrains eleven folds to recover one.
+#
+# COLON-separated, not spaces or commas. --export splits on commas (see HANDOFF's first
+# symptom row) and a space-separated value cannot survive it either:
+#     sbatch --export=ALL,...,FOLD_LIST=3:7 archer2/correction_cv_gpu.slurm
+# archer2/cv_chain.py sets it automatically when it sees a hole.
+FOLD_LIST=${FOLD_LIST:-}
 WIDTH=${WIDTH:-64}
 DEPTH=${DEPTH:-6}
 EPOCHS=${EPOCHS:-60}
@@ -171,7 +214,9 @@ cd "${SLURM_SUBMIT_DIR}"
 echo "[cv] dataset=${DATASET} folds=${CV_FOLDS} from=${FOLD_START} width=${WIDTH}" \
   "depth=${DEPTH} epochs=${EPOCHS} padding=${PADDING} loss=${LOSS}" \
   "laplacian=${LAPLACIAN} r_sp=${R_SP} snapshots=${SNAPSHOTS} target=${TARGET}" \
-  "use_params=${PARAMS} convergence=${CONVERGENCE}"
+  "use_params=${PARAMS} convergence=${CONVERGENCE} min_side=${MIN_SIDE}" \
+  "fold_list=${FOLD_LIST:-none} datasets=${DATASETS:-none}" \
+  "geom_plane=${GEOM_PLANE} geom_params=${GEOM_PARAMS}"
 echo "[cv] walltime budget ${WALL_SECONDS}s, reserving ${RESERVE}s"
 
 # --- sanity check: is a GPU actually visible? --------------------------------
@@ -190,7 +235,11 @@ fold_seconds=0
 completed=0
 remaining=""
 
-for f in $(seq "${FOLD_START}" $((CV_FOLDS - 1))); do
+# Unquoted on purpose: word splitting is what turns either source into a fold list.
+folds_to_run=$(seq "${FOLD_START}" $((CV_FOLDS - 1)))
+if [ -n "${FOLD_LIST}" ]; then folds_to_run=$(echo "${FOLD_LIST}" | tr ':' ' '); fi
+
+for f in ${folds_to_run}; do
   # Skip a fold only if we have measured how long one takes and it will not fit.
   if [ "${fold_seconds}" -gt 0 ]; then
     need=$((fold_seconds + RESERVE))
@@ -212,6 +261,8 @@ for f in $(seq "${FOLD_START}" $((CV_FOLDS - 1))); do
   srun --ntasks=1 --cpus-per-task=8 --hint=nomultithread \
     python cfd_resnet.py \
     --dataset "${DATASET}" \
+    ${DATASETS_ARG} \
+    ${GEOM_ARG} \
     --precision f32norm \
     --size-mode fcn \
     ${MIN_SIDE_ARG} \
@@ -253,11 +304,20 @@ echo "[cv] ${completed} of ${CV_FOLDS} folds completed in ${SECONDS}s"
 if [ -n "${remaining}" ]; then
   first=${remaining%% *}
   echo "[cv] NOT RUN: folds ${remaining}-- not enough walltime left."
+  # FOLD_START alone only describes a CONTIGUOUS tail. Under FOLD_LIST the folds left
+  # can have holes, and FOLD_START=first would then silently re-run folds that already
+  # have a best.json. Compare against the contiguous run and fall back to FOLD_LIST,
+  # which overrides FOLD_START in the loop above.
+  resume_folds="FOLD_START=${first}"
+  if [ "${remaining}" != "$(seq "${first}" $((CV_FOLDS - 1)) | tr '\n' ' ')" ]; then
+    resume_folds="${resume_folds},FOLD_LIST=$(echo ${remaining} | tr ' ' ':')"
+  fi
   # The full knob set, not just FOLD_START. --export=ALL propagates the SUBMITTING
   # shell's environment, and a fresh login shell has none of these, so a resumed job
   # used to fall back to dataset_spdpconv/WIDTH=64/DEPTH=6/SNAPSHOTS=none silently.
-  echo "[cv] Resume with:  sbatch --export=ALL,DATASET=${DATASET},CV_FOLDS=${CV_FOLDS},FOLD_START=${first},WIDTH=${WIDTH},DEPTH=${DEPTH},EPOCHS=${EPOCHS},PADDING=${PADDING},LOSS=${LOSS},SNAPSHOTS=${SNAPSHOTS},TARGET=${TARGET},LAPLACIAN=${LAPLACIAN},R_SP=${R_SP},PARAMS=${PARAMS},CONVERGENCE=${CONVERGENCE},MIN_SIDE=${MIN_SIDE} archer2/correction_cv_gpu.slurm"
+  echo "[cv] Resume with:  sbatch --export=ALL,DATASET=${DATASET},DATASETS=${DATASETS},CV_FOLDS=${CV_FOLDS},${resume_folds},WIDTH=${WIDTH},DEPTH=${DEPTH},EPOCHS=${EPOCHS},PADDING=${PADDING},LOSS=${LOSS},SNAPSHOTS=${SNAPSHOTS},TARGET=${TARGET},LAPLACIAN=${LAPLACIAN},R_SP=${R_SP},PARAMS=${PARAMS},CONVERGENCE=${CONVERGENCE},MIN_SIDE=${MIN_SIDE},GEOM_PLANE=${GEOM_PLANE},GEOM_PARAMS=${GEOM_PARAMS} archer2/correction_cv_gpu.slurm"
   echo "[cv] Or cut --epochs: job 14545701 plateaued by epoch ~50."
+  echo "[cv] Or let archer2/cv_chain.py do it: it watches the queue and resubmits."
 fi
 echo "[cv] Aggregate:  python summarise_cv.py runs/*_cv${CV_FOLDS}f*/best.json"
 echo "================================================================"

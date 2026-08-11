@@ -63,7 +63,14 @@ from create_cfd_dataset import (
     pick_held_out_re,
     split_pairs,
 )
-from data import load_test_pairs, pairs_from_index, select_pairs
+from data import (
+    geometry_features,
+    geometry_key,
+    load_test_pairs,
+    pairs_from_datasets,
+    pairs_from_index,
+    select_pairs,
+)
 from ml_plotter import plot_loss_curves
 from poisson import poisson_dirichlet
 
@@ -203,7 +210,7 @@ CONVERGED_ERROR_FLOOR = 1e-8
 LEGACY_MBASE = 32
 
 
-def derive_params(re, scale, snap_error=None, snapshot=None, grid_nx=None):
+def derive_params(re, scale, snap_error=None, snapshot=None, grid_nx=None, geom=None):
     """Physical conditioning features from the raw (re, scale) columns.
 
     Three fixes over feeding (re, scale) directly:
@@ -280,22 +287,48 @@ def derive_params(re, scale, snap_error=None, snapshot=None, grid_nx=None):
         err = lib.clip(err, CONVERGED_ERROR_FLOOR, 1.0)
         feats += [lib.log10(err), is_conv]
 
+    # Hole geometry, APPENDED LAST and only when asked for. Last because rp_stats and
+    # every checkpoint written so far index this vector positionally: inserting
+    # anywhere else would silently re-map an existing model's conditioning.
+    #
+    # Already normalised by the box in the dataset (fractions of the wall, not cells),
+    # so these are directly comparable across sweeps with different MBASE.
+    #
+    # THIS IS ONLY USEFUL ON A MULTI-GEOMETRY TRAINING SET. On a single geometry every
+    # column is constant, rp_stats standardises it to 0 everywhere, and no gradient
+    # ever flows through it -- main() refuses that combination rather than training a
+    # model whose geometry channels are provably dead.
+    if geom is not None:
+        feats += [geom[..., i] for i in range(geom.shape[-1])]
+
     stack = lib.stack if torch.is_tensor(re) else np.stack
     return stack(feats, -1)
 
 
-def batch_params(batch, device, dtype, use_convergence: bool = False):
+# Feature counts, so callers stop hardcoding 3 and 5 in two files. in_channels is
+# derived from these in main() and mirrored in analyse_checkpoint.py.
+N_PARAMS_BASE = 3          # eff_re, log2(grid), is_irrot
+N_PARAMS_CONVERGENCE = 2   # log10(snap_error), is_converged
+N_PARAMS_GEOM = 5          # rw, rl, bw, bl (as wall fractions), v_infill
+
+
+def batch_params(
+    batch, device, dtype, use_convergence: bool = False, use_geom: bool = False
+):
     rp = batch["run_params"].to(device=device, dtype=torch.float64)
     # grid_nx goes to BOTH branches. Passing it only on the convergence path would
     # give --no-convergence-feature a different conditioning feature from the default
     # on any sweep whose base is not 32 -- and that flag exists to be compared against
     # the default, so the two arms must condition identically.
     grid = batch["grid_nx"].to(device=device, dtype=torch.float64)
+    geom = (
+        batch["geom"].to(device=device, dtype=torch.float64) if use_geom else None
+    )
     if not use_convergence:
-        return derive_params(rp[:, 0], rp[:, 1], grid_nx=grid).to(dtype)
+        return derive_params(rp[:, 0], rp[:, 1], grid_nx=grid, geom=geom).to(dtype)
     err = batch["snap_error"].to(device=device, dtype=torch.float64)
     snap = batch["snapshot"].to(device=device, dtype=torch.float64)
-    return derive_params(rp[:, 0], rp[:, 1], err, snap, grid).to(dtype)
+    return derive_params(rp[:, 0], rp[:, 1], err, snap, grid, geom=geom).to(dtype)
 
 
 def make_input(batch, device, dtype, cfg, rp_stats):
@@ -316,6 +349,8 @@ def make_input(batch, device, dtype, cfg, rp_stats):
       r_sp      -- lap(psi_sp) - zet_sp, the true PDE residual at every Re. Built in
                    data.py at native resolution, because the exact Dirichlet halo needs
                    per-pair hole geometry that never reaches this function.
+      geom_plane -- the hole geometry as a picture: the Dirichlet psi ring folded onto
+                   the border cells (data.boundary_plane). For multi-geometry training.
     """
     x = batch["psi_sp"].to(device=device)  # float64
     mean = x.mean(dim=(1, 2, 3), keepdim=True)
@@ -398,6 +433,18 @@ def make_input(batch, device, dtype, cfg, rp_stats):
         zeta_sp = batch["zeta_sp"].to(device=device)
         chans.append((zeta_sp / (_rms(zeta_sp) + 1e-30)).to(dtype))
 
+    if getattr(cfg, "use_geom_plane", False):
+        # The hole geometry, spatially: the Dirichlet psi ring folded onto the border
+        # cells (data.boundary_plane). Already in [0, 1] by construction -- it is
+        # normalised by the flux at build time -- so unlike the physics planes above
+        # it is NOT re-normalised here; doing so would rescale each sample by its own
+        # geometry and destroy the only thing this channel carries.
+        #
+        # This is the channel aimed at the SHAPE head, which is the one the oracle
+        # blames for the geometry failure (geomfar 1.0114 -> 0.5718 with a perfect
+        # shape, against -> 1.0152 with a perfect amplitude).
+        chans.append(batch["geom_plane"].to(device=device).to(dtype))
+
     n, _, h, w = x.shape
     if cfg.use_coords:
         ys = torch.linspace(0, 1, h, device=device, dtype=dtype)
@@ -406,7 +453,13 @@ def make_input(batch, device, dtype, cfg, rp_stats):
         chans += [gy.expand(n, 1, h, w), gx.expand(n, 1, h, w)]
 
     if cfg.use_params:
-        rp = batch_params(batch, device, dtype, getattr(cfg, "use_convergence", False))
+        rp = batch_params(
+            batch,
+            device,
+            dtype,
+            getattr(cfg, "use_convergence", False),
+            getattr(cfg, "use_geom_params", False),
+        )
         mean_p, std_p = rp_stats
         rp = (rp - mean_p) / std_p
         chans.append(rp.view(n, rp.shape[1], 1, 1).expand(n, rp.shape[1], h, w))
@@ -568,12 +621,15 @@ def physics_residual(shape_pred, amp_pred, batch, device, amp_stats):
 # --------------------------------------------------------------------------------
 
 
-def build_loader(pairs, args, shuffle):
+def build_loader(pairs, args, shuffle, batch_floor=2):
     """The DataLoader for a set of pairs, in whichever size mode `args` asks for.
 
     `--size-mode fcn` (the one used) keeps every field at its native resolution, so
     batches are grouped by grid size -- fields of different sizes cannot be stacked.
     `expand` pads everything to config.MAX_SIDE_LENGTH and is kept for comparison.
+
+    `batch_floor` is the smallest batch the size-grouped sampler may emit; see the
+    comment on `caps` below for why gradient-free callers pass 1.
 
     Which optional input planes the dataset builds is derived HERE rather than passed
     in, so the trainer, analyse_checkpoint.py and the tests cannot disagree about it.
@@ -604,6 +660,7 @@ def build_loader(pairs, args, shuffle):
         pairs=pairs,
         want_r_sp=want_r_sp,
         want_zeta=want_zeta,
+        want_geom_plane=getattr(args, "use_geom_plane", False),
     )
     if args.size_mode == "expand":
         loader = DataLoader(
@@ -623,8 +680,16 @@ def build_loader(pairs, args, shuffle):
         # increasingly wrongly as the transfer sweeps arrived: dataset_midscale is
         # 96/192/384/768 and got batch 2 at every one of them, and a 2048^2 Level 2
         # sweep would too. Identical on 32..1024, so no trained result moves.
+        #
+        # The floor of 2 is a TRAINING constraint -- it is there to stop one-sample
+        # gradient steps -- so `batch_floor` exists to relax it for callers that take
+        # no gradients. Peak activation memory is the binding constraint there: at
+        # 2048^2 one width-128 activation is 128 x 2048^2 x 4 B = 2.1 GB per sample,
+        # and batch 2 doubles that for no benefit. analyse_checkpoint.py passes 1;
+        # every training and in-training-eval caller keeps the default 2, so no
+        # recorded result moves.
         caps = {
-            int(s): max(2, args.batch_size // max(1, (int(s) // 256) ** 2))
+            int(s): max(batch_floor, args.batch_size // max(1, (int(s) // 256) ** 2))
             for s in set(dataset.grid_sizes)
         }
         loader = DataLoader(
@@ -794,6 +859,33 @@ def parse_args():
     p = argparse.ArgumentParser(description="CFD SP->DP correction ResNet")
     p.add_argument("--dataset", default=None, help="Sweep under data/datasets/.")
     p.add_argument(
+        "--datasets",
+        default=None,
+        help="Comma-separated sweeps to POOL into one training set, e.g. "
+        "dataset_snap3,dataset_geomfar,dataset_geomwide. This is how a training set "
+        "gets more than one hole geometry in it -- there is no multi-geometry sweep, "
+        "and the geometry lives in each pair's key. Overrides --dataset for the data; "
+        "--dataset still names the sweep whose config is used for paths.",
+    )
+    p.add_argument(
+        "--geom-plane",
+        action="store_true",
+        dest="use_geom_plane",
+        help="Add the hole geometry as an INPUT PLANE (data.boundary_plane): the "
+        "Dirichlet psi ring folded onto the border cells. Aimed at the shape head, "
+        "which is the half the oracle blames for the geometry failure. Only useful "
+        "with a multi-geometry training set.",
+    )
+    p.add_argument(
+        "--geom-params",
+        action="store_true",
+        dest="use_geom_params",
+        help="Add the hole geometry as five CONDITIONING features (rw, rl, bw, bl as "
+        "fractions of the box, plus v_infill), tiled as constant planes alongside Re "
+        "and log2(grid). Aimed at the amplitude head. Refused on a single-geometry "
+        "training set, where every column would be constant and provably dead.",
+    )
+    p.add_argument(
         "--test-dataset",
         default=None,
         help="Sweep under data/datasets/ on which the model hasn't trained. Used purely for testing.",
@@ -842,6 +934,16 @@ def parse_args():
     )
     p.add_argument("--max-side", type=int, default=None)
     p.add_argument("--val-frac", type=float, default=0.2)
+    p.add_argument(
+        "--no-val",
+        action="store_true",
+        help="Train on EVERY pair, with no validation split -- the deployment model, "
+        "the 'combination of all folds'. There is then no metric to select an epoch "
+        "on, so --epochs is fixed in advance and the LAST epoch is what you get. Such "
+        "a run has no score of its own and cannot be given one: quote the "
+        "cross-validation plateau for it. Incompatible with --cv-folds and "
+        "--held-out-re-values, which exist to create a validation set.",
+    )
     p.add_argument(
         "--held-out-re",
         type=int,
@@ -972,6 +1074,13 @@ def parse_args():
 
 def main():
     args = parse_args()
+    if args.datasets and not args.dataset:
+        # Point config at the FIRST pooled sweep. Not cosmetic: config.DATASET_DIR is
+        # what _reroot falls back to outside pairs_from_datasets' per-sweep scope, and
+        # leaving it on DEFAULT_DATASET made the [config] banner report a sweep that
+        # was not being trained on -- the exact class of silent drift docs/HISTORY.md
+        # records six of. The pool itself is printed by the [data] line below.
+        args.dataset = args.datasets.split(",")[0].strip()
     if args.dataset:
         config.set_dataset(args.dataset)
 
@@ -997,11 +1106,23 @@ def main():
             "be two constant planes)"
         )
         args.use_convergence = False
-    pairs = [
-        p
-        for p in pairs_from_index(include_snapshots=want_snapshots)
-        if p.both_converged
-    ]
+    if args.datasets:
+        # Pooled multi-sweep training. Each sweep is read under its own path scope
+        # inside pairs_from_datasets -- see the warning on data._dataset_dir about
+        # what happens when it is not.
+        names = [n.strip() for n in args.datasets.split(",") if n.strip()]
+        pairs = [
+            p
+            for p in pairs_from_datasets(names, include_snapshots=want_snapshots)
+            if p.both_converged
+        ]
+        print(f"[data] pooled {len(names)} sweep(s): {', '.join(names)}")
+    else:
+        pairs = [
+            p
+            for p in pairs_from_index(include_snapshots=want_snapshots)
+            if p.both_converged
+        ]
     if args.min_side is not None:
         pairs = [p for p in pairs if p.grid_nx >= args.min_side]
     if args.max_side is not None:
@@ -1012,6 +1133,22 @@ def main():
         f"(min_side={args.min_side} max_side={args.max_side}) "
         f"grids={sorted({p.grid_nx for p in pairs})}"
     )
+
+    # Geometry inventory, printed whether or not the geometry channels are on: it is
+    # the single number that says whether a multi-geometry experiment is actually
+    # multi-geometry, and it costs nothing to look. All 408 rows of dataset_snap3 are
+    # rw5_rl15_bw5_bl10, which is why Level 3 transfer failed and why this line exists.
+    geoms = sorted({geometry_key(p.key) for p in pairs})
+    print(f"[data] {len(geoms)} distinct geometry/geometries: {', '.join(geoms)}")
+    if (args.use_geom_params or args.use_geom_plane) and len(geoms) < 2:
+        raise SystemExit(
+            f"[data] --geom-params/--geom-plane on a SINGLE geometry ({geoms[0]}). "
+            f"Every geometry feature would be constant: rp_stats standardises a "
+            f"constant column to 0 everywhere, so no gradient ever flows through it "
+            f"and the plane is a fixed picture the network can absorb into its bias. "
+            f"Pool several sweeps with --datasets first -- there is nothing to learn "
+            f"to extrapolate FROM here."
+        )
     if want_snapshots and not n_snap:
         raise SystemExit(
             f"[data] --snapshots {args.snapshots} but the index has no snapshot "
@@ -1104,7 +1241,37 @@ def main():
             f"rotational pair(s); {n_irrot} irrotational pair(s) use zet == 0"
         )
 
-    if args.held_out_re_values:
+    if args.no_val:
+        # The deployment model: every pair trains, nothing is held back. Checked here
+        # rather than left to the user to arrange with --held-out-re 0 --val-frac 0,
+        # because that combination used to reach the empty-val guard below and abort --
+        # and if it had not, the run would have trained for hours and saved NOTHING:
+        # robust_aggregate({}) is inf, `best` starts at inf, and `inf < inf` is False at
+        # every epoch. Fold-creating flags are refused rather than silently ignored.
+        # --held-out-re is NOT in this list: its default is 4, so including it would
+        # make --no-val abort unless the user also passed --held-out-re 0, which is
+        # exactly the confusing double-negative this flag exists to remove. The two
+        # below default to off, so seeing them set is a real conflict of intent.
+        conflict = [
+            name
+            for name, on in (
+                ("--cv-folds", args.cv_folds > 1),
+                ("--held-out-re-values", bool(args.held_out_re_values)),
+            )
+            if on
+        ]
+        if conflict:
+            raise SystemExit(
+                f"[data] --no-val trains on everything, so {', '.join(conflict)} "
+                f"cannot also apply. Drop one."
+            )
+        train_pairs, val_pairs = list(pairs), []
+        print(
+            f"[data] --no-val: training on ALL {len(train_pairs)} pair(s), no "
+            f"validation split. The last epoch is the model; there is no held-out "
+            f"number for this run."
+        )
+    elif args.held_out_re_values:
         # Named Re, checked against what is present. pick_held_out_re and cv_folds_re
         # both DROP the endpoints on purpose -- Re = -1 is the irrotational sentinel and
         # the largest Re sits at the Jacobi stability limit -- so neither can ever put
@@ -1188,11 +1355,11 @@ def main():
         f"[data] split -> {len(train_pairs)} train ({n_tr_snap} snapshot) / "
         f"{len(val_pairs)} val ({n_va_snap} snapshot)"
     )
-    if not val_pairs:
+    if not val_pairs and not args.no_val:
         raise SystemExit("[data] the snapshot policy left no validation pairs")
 
     train_loader = build_loader(train_pairs, args, shuffle=True)
-    val_loader = build_loader(val_pairs, args, shuffle=False)
+    val_loader = None if args.no_val else build_loader(val_pairs, args, shuffle=False)
 
     dtype = torch.float64 if args.precision == "f64" else torch.float32
 
@@ -1206,6 +1373,13 @@ def main():
     re = np.array([p.re for p in train_pairs], dtype=np.float64)
     scale = np.array([p.scale for p in train_pairs], dtype=np.float64)
     grid_nx = np.array([p.grid_nx for p in train_pairs], dtype=np.float64)
+    # Built exactly as the dataset builds it per sample, box-normalised, or the
+    # statistics standardise a different quantity from the one the batch carries.
+    geom_train = (
+        np.stack([geometry_features(p.key, p.grid_nx, p.scale) for p in train_pairs])
+        if args.use_geom_params
+        else None
+    )
     if args.use_convergence:
         rp_train = derive_params(
             re,
@@ -1213,13 +1387,39 @@ def main():
             np.array([p.snap_error for p in train_pairs], dtype=np.float64),
             np.array([p.snapshot for p in train_pairs], dtype=np.float64),
             grid_nx,
+            geom=geom_train,
         )
     else:
-        rp_train = derive_params(re, scale, grid_nx=grid_nx)
+        rp_train = derive_params(re, scale, grid_nx=grid_nx, geom=geom_train)
+    rp_std = rp_train.std(0)
     rp_stats = (
         torch.tensor(rp_train.mean(0), device=device, dtype=dtype),
-        torch.tensor(rp_train.std(0) + 1e-8, device=device, dtype=dtype),
+        torch.tensor(rp_std + 1e-8, device=device, dtype=dtype),
     )
+    if args.use_geom_params:
+        # The +1e-8 above turns a constant column into a feature that is 0 for every
+        # sample -- silently. That is the documented reason geometry features were
+        # never added before, so it is checked on the TRAIN split rather than on the
+        # dataset as a whole: holding out a geometry can leave the training half
+        # single-geometry even when the pool is not.
+        names = ("rw", "rl", "bw", "bl", "v_infill")
+        dead = [
+            n
+            for n, s in zip(names, rp_std[-N_PARAMS_GEOM:])
+            if s < 1e-12
+        ]
+        if len(dead) == len(names):
+            raise SystemExit(
+                f"[data] every geometry feature is constant across the TRAINING "
+                f"pairs, so all {N_PARAMS_GEOM} planes standardise to 0 and no "
+                f"gradient can flow through them. Pool more geometries."
+            )
+        if dead:
+            print(
+                f"[config] geometry features constant across train and therefore "
+                f"inert: {', '.join(dead)}. The others do vary; this is a note, not "
+                f"an error."
+            )
 
     # log10(rms(res)/rms(sp)) still spans orders of magnitude across grid sizes;
     # standardising puts the amplitude loss on the same footing as the field loss.
@@ -1265,13 +1465,26 @@ def main():
         )
 
     in_channels = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
-    in_channels += (5 if args.use_convergence else 3) if args.use_params else 0
+    if args.use_params:
+        in_channels += N_PARAMS_BASE
+        in_channels += N_PARAMS_CONVERGENCE if args.use_convergence else 0
+        in_channels += N_PARAMS_GEOM if args.use_geom_params else 0
     in_channels += 1 if args.use_laplacian else 0
     in_channels += 1 if args.use_r_sp else 0
     # zeta_sp, which make_input appends under the dzeta target. Mirrored in
     # analyse_checkpoint.py -- both must move together or a checkpoint is rebuilt
     # under the wrong architecture.
     in_channels += 1 if args.target == "dzeta" else 0
+    in_channels += 1 if args.use_geom_plane else 0
+    if args.use_geom_params and not args.use_params:
+        # Same shape of trap as the convergence planes below: the geometry features
+        # ride inside the conditioning vector, so --no-params would drop them without
+        # changing in_channels or saying anything.
+        raise SystemExit(
+            "[config] --geom-params rides in the conditioning params vector, so "
+            "--no-params would drop it silently. Use --geom-plane if you want "
+            "geometry without the conditioning planes."
+        )
     if args.use_convergence and not args.use_params:
         raise SystemExit(
             "[config] the convergence feature rides in the conditioning params "
@@ -1298,7 +1511,8 @@ def main():
         # drops three planes (five with the convergence pair), so a run without it was
         # distinguishable only by arithmetic on in_ch -- and collect_runs' `params`
         # column is the PARAMETER COUNT, which is a different thing with the same name.
-        f"use_params={args.use_params}"
+        f"use_params={args.use_params} "
+        f"geom_plane={args.use_geom_plane} geom_params={args.use_geom_params}"
     )
 
     optimiser = torch.optim.Adam(
@@ -1351,25 +1565,37 @@ def main():
 
         scheduler.step()
         train_loss = running / max(seen, 1)
-        val = evaluate(model, val_loader, device, dtype, args, rp_stats, amp_stats)
+        val = (
+            None
+            if args.no_val
+            else evaluate(model, val_loader, device, dtype, args, rp_stats, amp_stats)
+        )
 
-        print(
-            f"[epoch {epoch + 1:3d}/{args.epochs}] "
-            f"train_loss={train_loss:.6e} val_loss={val['loss']:.6e} "
-            f"val_relL2={val['relL2']:.4f} val_improvement={val['improvement']:.4f} "
-            f"robust={val['improvement_robust']:.4f} dAmp={val['amp_log10']:.3f} "
-            f"lr={scheduler.get_last_lr()[0]:.2e} {time.time() - t0:.1f}s",
-            flush=True,
-        )
-        print(
-            "            per-grid "
-            + "  ".join(
-                f"{g}:rel={m['rel']:.3f} imp={m['imp']:.2f}/{m['imp_med']:.2f} "
-                f"dAmp={m['amp']:.2f}"
-                for g, m in val["per_grid"].items()
-            ),
-            flush=True,
-        )
+        if val is None:
+            print(
+                f"[epoch {epoch + 1:3d}/{args.epochs}] "
+                f"train_loss={train_loss:.6e} (no validation: --no-val) "
+                f"lr={scheduler.get_last_lr()[0]:.2e} {time.time() - t0:.1f}s",
+                flush=True,
+            )
+        else:
+            print(
+                f"[epoch {epoch + 1:3d}/{args.epochs}] "
+                f"train_loss={train_loss:.6e} val_loss={val['loss']:.6e} "
+                f"val_relL2={val['relL2']:.4f} val_improvement={val['improvement']:.4f} "
+                f"robust={val['improvement_robust']:.4f} dAmp={val['amp_log10']:.3f} "
+                f"lr={scheduler.get_last_lr()[0]:.2e} {time.time() - t0:.1f}s",
+                flush=True,
+            )
+            print(
+                "            per-grid "
+                + "  ".join(
+                    f"{g}:rel={m['rel']:.3f} imp={m['imp']:.2f}/{m['imp_med']:.2f} "
+                    f"dAmp={m['amp']:.2f}"
+                    for g, m in val["per_grid"].items()
+                ),
+                flush=True,
+            )
 
         # Checkpoint on the metric that matters -- whether the correction helps --
         # not on the loss. Nothing was saved at all before, so a 60-epoch run
@@ -1379,7 +1605,40 @@ def main():
         # The plain mean is a mean of ratios across strata that differ by orders of
         # magnitude, so one pathological sample decides which epoch gets saved. See
         # evaluate().
-        if val["improvement_robust"] < best:
+        #
+        # Under --no-val there is nothing to select on, so EVERY epoch overwrites the
+        # checkpoint and the last one is the model. Written every epoch rather than once
+        # at the end so a job killed at the 12 h wall still leaves usable weights --
+        # the same reason the CV script writes each fold as it goes.
+        if args.no_val:
+            torch.save(
+                {
+                    "epoch": epoch + 1,
+                    "model": model.state_dict(),
+                    "args": vars(args),
+                    "amp_stats": [a.item() for a in amp_stats],
+                    # Explicitly null, not absent: analyse_checkpoint.py prints
+                    # ck["val"] as the recorded score, and a MISSING key there would
+                    # read as an old checkpoint rather than as a run that has no score.
+                    "val": None,
+                    "no_val": True,
+                },
+                os.path.join(args.out_dir, "best.pt"),
+            )
+            with open(os.path.join(args.out_dir, "best.json"), "w") as f:
+                json.dump(
+                    {
+                        "epoch": epoch + 1,
+                        "no_val": True,
+                        "train_loss": train_loss,
+                        "n_train": len(train_pairs),
+                        "note": "trained on every pair; no held-out score exists for "
+                                "this run -- quote the cross-validation plateau",
+                    },
+                    f,
+                    indent=2,
+                )
+        elif val["improvement_robust"] < best:
             best = val["improvement_robust"]
             torch.save(
                 {
@@ -1395,19 +1654,28 @@ def main():
                 json.dump({"epoch": epoch + 1, **val}, f, indent=2)
 
         train_hist.append(train_loss)
-        val_hist.append(val["loss"])
+        if val is not None:
+            val_hist.append(val["loss"])
         if (epoch + 1) % 10 == 0 or epoch + 1 == args.epochs:
             plot_loss_curves(
                 train_hist,
-                val_hist,
+                val_hist or None,  # None, not [], so the legend has no empty val series
                 save_path=os.path.join(args.out_dir, "loss_curve.png"),
             )
 
-    print(
-        f"\n[done] best robust val improvement ratio = {best:.4f} "
-        "(<1.0 means the correction helps; see best.json for the plain mean and the "
-        "per-grid breakdown)"
-    )
+    if args.no_val:
+        print(
+            f"\n[done] --no-val: {args.epochs} epochs on all {len(train_pairs)} pair(s), "
+            f"final train_loss={train_hist[-1]:.6e}. THIS RUN HAS NO SCORE. It trained "
+            f"on everything, so any improvement ratio computed from this data would be "
+            f"a training number -- quote the cross-validation plateau for it instead."
+        )
+    else:
+        print(
+            f"\n[done] best robust val improvement ratio = {best:.4f} "
+            "(<1.0 means the correction helps; see best.json for the plain mean and the "
+            "per-grid breakdown)"
+        )
 
     # --- amplitude damping ------------------------------------------------------
     # Fitted on TRAIN, then applied to VAL, using the best checkpoint rather than the
@@ -1415,6 +1683,7 @@ def main():
     ckpt_path = os.path.join(args.out_dir, "best.pt")
     if os.path.exists(ckpt_path):
         model.load_state_dict(torch.load(ckpt_path, map_location=device)["model"])
+    curve = None
     if args.amp_shrink is None:
         gamma, curve = calibrate_shrink(
             model, train_loader, device, dtype, args, rp_stats, amp_stats
@@ -1435,29 +1704,43 @@ def main():
         gamma = args.amp_shrink
         print(f"\n[shrink] gamma={gamma:.2f} (forced by --amp-shrink, not fitted)")
 
-    args.amp_shrink = 1.0
-    undamped = evaluate(model, val_loader, device, dtype, args, rp_stats, amp_stats)
+    # gamma is fitted on TRAIN either way, so --no-val loses none of the calibration --
+    # only the val-side report of what it bought, which cannot exist without a held-out
+    # set. The test sweep below still runs, and is the only honest number a --no-val run
+    # can produce.
     args.amp_shrink = gamma
-    damped = evaluate(model, val_loader, device, dtype, args, rp_stats, amp_stats)
-    print(
-        f"[shrink] val robust  {undamped['improvement_robust']:.4f} (gamma=1) "
-        f"-> {damped['improvement_robust']:.4f} (gamma={gamma:.2f})"
-    )
-    print(
-        f"[shrink] val mean    {undamped['improvement']:.4f} (gamma=1) "
-        f"-> {damped['improvement']:.4f} (gamma={gamma:.2f})"
-    )
-    print(
-        "[shrink] per-grid "
-        + "  ".join(
-            f"{g}:{undamped['per_grid'][g]['imp_med']:.2f}->{m['imp_med']:.2f}"
-            for g, m in damped["per_grid"].items()
+    if args.no_val:
+        print(f"[shrink] gamma={gamma:.2f} applied; no val split to report it against")
+        shrink_record = {
+            "gamma": gamma,
+            "no_val": True,
+            "fitted_on": "train",
+            "train_curve": None if curve is None
+            else {f"{g:.2f}": curve[g] for g in sorted(curve)},
+        }
+    else:
+        args.amp_shrink = 1.0
+        undamped = evaluate(model, val_loader, device, dtype, args, rp_stats, amp_stats)
+        args.amp_shrink = gamma
+        damped = evaluate(model, val_loader, device, dtype, args, rp_stats, amp_stats)
+        print(
+            f"[shrink] val robust  {undamped['improvement_robust']:.4f} (gamma=1) "
+            f"-> {damped['improvement_robust']:.4f} (gamma={gamma:.2f})"
         )
-    )
+        print(
+            f"[shrink] val mean    {undamped['improvement']:.4f} (gamma=1) "
+            f"-> {damped['improvement']:.4f} (gamma={gamma:.2f})"
+        )
+        print(
+            "[shrink] per-grid "
+            + "  ".join(
+                f"{g}:{undamped['per_grid'][g]['imp_med']:.2f}->{m['imp_med']:.2f}"
+                for g, m in damped["per_grid"].items()
+            )
+        )
+        shrink_record = {"gamma": gamma, "val_gamma1": undamped, "val_damped": damped}
     with open(os.path.join(args.out_dir, "shrink.json"), "w") as f:
-        json.dump(
-            {"gamma": gamma, "val_gamma1": undamped, "val_damped": damped}, f, indent=2
-        )
+        json.dump(shrink_record, f, indent=2)
 
     # --- held-out sweep ---------------------------------------------------------
     # Last, deliberately: best.pt is loaded above and gamma is calibrated, so the test

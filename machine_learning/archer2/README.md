@@ -193,7 +193,68 @@ JOB2=$(sbatch --parsable --dependency=afterany:${JOB1} archer2/train_ddp.slurm)
 sbatch --dependency=afterany:${JOB2} archer2/train_ddp.slurm
 ```
 
-## 8. Retrieve results (run in WSL, on your machine)
+## 8. Run a k-fold sweep to completion without babysitting it
+
+15 folds do not fit one 12 h slot. `correction_cv_gpu.slurm` stops cleanly and prints a
+resume line, but someone still has to be there to paste it — and the queue wait for the
+next chunk only starts when they do. `cv_chain.py` does it instead: submit, wait, read
+the log, submit the next chunk, until every fold has a `best.json`.
+
+It runs on the **login node**, not in a job (compute nodes cannot call `sbatch`), and
+imports nothing outside the standard library, so no `module load` is needed.
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu
+nohup python3 archer2/cv_chain.py --tag minside0 \
+  --export DATASET=dataset_snap3,CV_FOLDS=15,WIDTH=128,SNAPSHOTS=train,MIN_SIDE=0 \
+  >/dev/null 2>&1 &
+```
+
+Its first line names its own log, which is where everything after that goes:
+
+```bash
+tail -f logs/cv_chain_minside0_<timestamp>.log
+```
+
+The log and the chain-state JSON (`runs/cv_chain_<tag>_<timestamp>.json`) are named per
+chain rather than fixed, so two sweeps days apart cannot truncate or interleave each
+other's record of which job ids belong together — the one thing the chain exists to keep
+straight.
+
+| Flag | Default | What it is for |
+|---|---|---|
+| `--export` | none | The knobs, exactly as `sbatch --export` takes them. `FOLD_START`/`FOLD_LIST` are set by the watcher and ignored here |
+| `--tag` | `<CV_FOLDS>f` | Names the log and state files. Use something you will recognise |
+| `--attach JOBID` | — | Adopt a sweep already queued or running instead of submitting a first chunk |
+| `--poll` | 300 s | Between `squeue` checks. Queue waits are hours; faster only loads the login node |
+| `--max-jobs` | 5 | Chunks before it gives up and says what is still missing |
+| `--dry-run` | — | Print the `sbatch` for the next chunk and exit |
+
+**It owns the configuration; the log only tells it which folds landed.** It deliberately
+does *not* reuse the job's own `[cv] Resume with: …` line — that line printed
+`FOLD_START` and dropped every other knob on job 14621620, and even the repaired version
+omits `MIN_SIDE` (see `logs/cfd-cv-gpu-14655487.out`). Every fold it believes is finished
+is confirmed against `runs/<jobid>_cv<K>f<N>/best.json`, and a disagreement is logged with
+the file winning.
+
+**It stops rather than looping** when every fold exists, when `--max-jobs` is reached,
+when a job ends `CANCELLED`, or when a chunk it submitted gained no folds — job 14629554
+exited cleanly in 77 s having completed nothing, and resubmitting that is an infinite
+loop. To stop it by hand: `pkill -f cv_chain.py` (that leaves any running Slurm job
+alone; `scancel` it separately if you want it gone).
+
+**Restarting after a login-node reboot**: find the last job id in the chain's state file
+and re-attach.
+
+```bash
+python3 archer2/cv_chain.py --attach <last jobid> --tag minside0 --export <same knobs>
+```
+
+Behaviour is covered by `../diagnostics/tests/test_cv_chain.py`, which runs the whole
+loop against stubbed `sbatch`/`squeue`/`sacct` and parses the real logs in
+`machine_learning/logs/`.
+
+## 9. Retrieve results (run in WSL, on your machine)
 
 ```bash
 rsync -avP <user>@login.archer2.ac.uk:/work/e609/e609/<user>/cfd-ml/runs ./archer2_runs

@@ -115,10 +115,36 @@ if [ "${MIN_SIDE}" -gt 0 ]; then MIN_SIDE_ARG="--min-side ${MIN_SIDE}"; fi
 #     sbatch --export=ALL,WIDTH=96,EPOCHS=90 archer2/correction_gpu.slurm
 WIDTH=${WIDTH:-64}
 DEPTH=${DEPTH:-6}
-EPOCHS=${EPOCHS:-60}
 LR=${LR:-1e-4}
 PADDING=${PADDING:-replicate}
 LOSS=${LOSS:-mse}
+
+# Train on EVERY pair, with no validation split -- the deployment model, the
+# "combination of all folds". Cross-validation measures the method; this produces the
+# weights you would actually deploy, trained on 15/15 of the data instead of 14/15.
+#
+#     sbatch --export=ALL,NO_VAL=1,DATASET=dataset_snap3,WIDTH=128,SNAPSHOTS=train \
+#       archer2/correction_gpu.slurm
+#
+# THE RUN HAS NO SCORE, and cannot be given one: every pair is a training pair, so any
+# improvement ratio computed from this sweep is a training number. Quote the CV plateau
+# (0.5928, CI [0.4585, 0.7272]) as its expected performance. `analyse_checkpoint.py`
+# refuses --split val on the resulting checkpoint for exactly this reason.
+NO_VAL=${NO_VAL:-0}
+
+# 55 rather than 60 under NO_VAL, because with no validation there is no early stopping
+# and no epoch selection -- the last epoch IS the model, so the count has to be chosen
+# in advance. 55 is the middle of the best-epoch range the 15 snap3 folds actually
+# picked (50-57), and job 14545701 plateaued by ~50 with its last ten epochs moving the
+# robust metric by less than 0.005.
+if [ "${NO_VAL}" = "1" ]; then EPOCHS=${EPOCHS:-55}; else EPOCHS=${EPOCHS:-60}; fi
+
+# Convergence snapshots: none | train | both. `train` is the current best configuration
+# (paired -0.0681, CI [-0.1310, -0.0052], 13/15 folds) and switches on the two
+# convergence planes with it. Default none so no existing comparison shifts.
+SNAPSHOTS=${SNAPSHOTS:-none}
+SNAP_ARG=""
+if [ "${SNAPSHOTS}" != "none" ]; then SNAP_ARG="--snapshots ${SNAPSHOTS}"; fi
 
 # Validation split. Default is the single held-out-Re draw.
 #
@@ -142,7 +168,19 @@ FOLD=${SLURM_ARRAY_TASK_ID:-${FOLD:-0}}
 # range. For the Level 2 test:
 #     sbatch --export=ALL,HELD_RE=3.7 archer2/correction_gpu.slurm
 HELD_RE=${HELD_RE:-}
-if [ -n "${HELD_RE}" ]; then
+if [ "${NO_VAL}" = "1" ]; then
+    # First, and it refuses to share: a held-out set is the one thing this mode does
+    # not have, so silently letting HELD_RE or CV_FOLDS through would produce something
+    # that is neither the deployment model nor a measured one. cfd_resnet.py aborts on
+    # the combination too; this is the earlier, cheaper failure.
+    if [ -n "${HELD_RE}" ] || [ "${CV_FOLDS}" -gt 1 ]; then
+        echo "[slurm] ERROR: NO_VAL=1 trains on everything -- HELD_RE/CV_FOLDS cannot" >&2
+        echo "[slurm]        also apply. Drop one." >&2
+        exit 1
+    fi
+    SPLIT_ARG="--no-val"
+    TAG="alldata_w${WIDTH}d${DEPTH}"
+elif [ -n "${HELD_RE}" ]; then
     SPLIT_ARG="--held-out-re-values ${HELD_RE}"
     TAG="held$(echo "${HELD_RE}" | tr -d ' .-')"
 elif [ "${CV_FOLDS}" -gt 1 ]; then
@@ -158,7 +196,8 @@ OUT=${SLURM_SUBMIT_DIR}/runs/${SLURM_JOB_ID}_${TAG}
 mkdir -p "${OUT}"
 
 echo "[slurm] width=${WIDTH} depth=${DEPTH} epochs=${EPOCHS} lr=${LR} loss=${LOSS}" \
-     "padding=${PADDING} ${SPLIT_ARG} out=${OUT}"
+     "padding=${PADDING} snapshots=${SNAPSHOTS} min_side=${MIN_SIDE}" \
+     "${SPLIT_ARG} out=${OUT}"
 
 cd "${SLURM_SUBMIT_DIR}"
 
@@ -185,6 +224,7 @@ srun --ntasks=1 --cpus-per-task=8 --hint=nomultithread \
         --size-mode     fcn \
         ${MIN_SIDE_ARG} \
         ${SPLIT_ARG} \
+        ${SNAP_ARG} \
         --loss          "${LOSS}" \
         --width         "${WIDTH}" \
         --depth         "${DEPTH}" \

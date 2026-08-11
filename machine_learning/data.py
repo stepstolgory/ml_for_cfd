@@ -120,11 +120,15 @@ def _dataset_dir(path: str):
         config.DATASET_DIR = saved
 
 
-def load_test_pairs(name: str) -> list[Pair]:
+def load_test_pairs(name: str, include_snapshots: bool = False) -> list[Pair]:
     """Pairs from a sweep OTHER than the training one, without moving config.
 
     config.DATASET_NAME/INDEX_CSV are left alone -- only the path re-rooting is
     redirected, and only while the Pair records are built.
+
+    `include_snapshots` defaults False for the same reason as in pairs_from_index:
+    a transfer sweep is scored on converged pairs. Multi-sweep TRAINING
+    (pairs_from_datasets) is the caller that needs it True.
     """
     root = os.path.join(config.DATA_DIR, "datasets", name)
     index = os.path.join(root, "dataset_index.csv")
@@ -134,7 +138,46 @@ def load_test_pairs(name: str) -> list[Pair]:
             f"`python scripts/dataset.py index <sweep>/inputs.dat` first."
         )
     with _dataset_dir(root):
-        return pairs_from_index(df=load_index(index))
+        return pairs_from_index(
+            df=load_index(index), include_snapshots=include_snapshots
+        )
+
+
+def pairs_from_datasets(
+    names: list[str], include_snapshots: bool = False
+) -> list[Pair]:
+    """Pairs pooled across SEVERAL sweeps -- the multi-geometry training set.
+
+    Each sweep is read under its own `_dataset_dir` scope, so its rows re-root onto
+    its own files; the Pair records then carry absolute paths and can be mixed
+    freely afterwards. Doing it any other way is the failure `_dataset_dir` exists
+    to prevent: every sweep shares the re_<re>/<single|double>/psi_<n>.dat layout,
+    so a mis-rooted path usually EXISTS and silently loads the wrong field.
+
+    Pair keys carry the hole geometry (`geometry_from_key`), so pooling sweeps is
+    how a training set gets more than one geometry in it -- there is no
+    multi-geometry sweep, and building one by copying files would duplicate several
+    GB per combination.
+
+    Keys are checked for collisions across sweeps rather than assumed unique: two
+    sweeps that share a geometry AND a resolution (dataset_snap3 and
+    dataset_spdpconv, whose converged SP halves are bit-identical) would otherwise
+    contribute the same configuration twice and weight it double.
+    """
+    out: list[Pair] = []
+    seen: dict[str, str] = {}
+    for name in names:
+        got = load_test_pairs(name, include_snapshots=include_snapshots)
+        dupes = [p.key for p in got if p.key in seen]
+        if dupes:
+            raise SystemExit(
+                f"[data] {name} repeats {len(dupes)} key(s) already contributed by "
+                f"{seen[dupes[0]]}, e.g. {dupes[0]}. Pooling them would train on the "
+                f"same configuration twice; drop one of the two sweeps."
+            )
+        seen.update({p.key: name for p in got})
+        out += got
+    return out
 
 
 def select_pairs(
@@ -318,6 +361,87 @@ def psi_halo(field: np.ndarray, scale: int, geom: dict[str, float]) -> np.ndarra
     for j in range(h + 1, h + wr):
         out[j, m + 1] = slope_r * (h + wr - j)
     return out
+
+
+def geometry_key(key: str) -> str:
+    """Canonical geometry label for a pair key: `rw5_rl15_bw5_bl10` (+`_vi2`).
+
+    The identity a multi-geometry split holds out, and what the trainer counts to
+    decide whether an experiment is actually multi-geometry. Built from the parsed
+    tokens rather than sliced out of the key so it is not a second, silently
+    diverging parser -- `geometry_from_key` stays the only thing that reads the
+    contract with scripts/dataset.py.
+
+    v_infill is included because it changes the boundary condition, i.e. the flow
+    the network sees: dataset_vinfill2 has the same holes as dataset_snap3 but
+    twice the inflow, and calling those one geometry would make a pooled training
+    set look more diverse than it is.
+    """
+    g = geometry_from_key(key)
+    label = f"rw{int(g['rw'])}_rl{int(g['rl'])}_bw{int(g['bw'])}_bl{int(g['bl'])}"
+    return label if g["vi"] == 1.0 else f"{label}_vi{g['vi']:g}"
+
+
+def geometry_features(key: str, grid_nx: int, scale: int) -> np.ndarray:
+    """The 5 geometry conditioning features for one pair: rw, rl, bw, bl, v_infill.
+
+    THE single definition. The dataset emits it per sample and cfd_resnet builds the
+    standardising statistics from it over the training split; if those two ever
+    computed it differently the model would be standardised against a distribution
+    it is not fed, and nothing in the log would look wrong. That failure has happened
+    on this project before with log2(scale) vs log2(grid) -- see derive_params.
+
+    NORMALISED BY THE BOX, not left in cells. rw/rl/bw/bl are counts at the base
+    resolution, and the base is grid_nx/scale: 32 on most sweeps but 24 on
+    dataset_mbase24, where `bl=10` is a different physical position from the same
+    token at base 32. Fractions of the wall are the thing that transfers, and they
+    match the normalised coordinate planes make_input already builds.
+
+    v_infill is passed through unnormalised -- it is already O(1) and is a speed, not
+    a length.
+    """
+    g = geometry_from_key(key)
+    base = max(float(grid_nx) / max(float(scale), 1.0), 1.0)
+    return np.array(
+        [g["rw"] / base, g["rl"] / base, g["bw"] / base, g["bl"] / base, g["vi"]],
+        dtype=np.float64,
+    )
+
+
+def boundary_plane(shape: tuple[int, int], scale: int, geom: dict[str, float]):
+    """The geometry as an input PLANE: the Dirichlet psi boundary, folded inward.
+
+    Why a plane and not four numbers. The oracle decomposition says the head that
+    fails on a new geometry is the SHAPE head, not the amplitude head (`geomfar`
+    1.0114 -> 1.0152 with a perfect amplitude, but -> 0.5718 with a perfect shape;
+    docs/HANDOFF.md). A scalar tiled as a constant plane is a global code the network
+    must associate with a spatial layout, which is what conditioning an AMPLITUDE on
+    is good for. A fully-convolutional shape head instead wants the geometry where
+    it is: then a hole moved along the wall is the same pattern at a different
+    offset, which convolution handles by construction rather than by memorising.
+
+    What it contains. `psi_halo` reconstructs the exact ring the solver applied --
+    flux carried along the floor past the inlet and up the right wall below the
+    outlet, with a linear ramp across each hole. That ring IS the geometry: the
+    positions where it steps are the hole edges. Here it is built on a zero field
+    (the ring does not depend on the interior at all) and folded onto the border
+    cells of an otherwise-zero plane, so it lines up with the field it accompanies.
+
+    Normalised by the flux, so the plane spans [0, 1] at every grid and every
+    v_infill. That deliberately drops the magnitude -- flux = vi*rw*scale, which
+    scales with resolution and would otherwise reach 160 -- and leaves position,
+    which is what this channel is for. The magnitudes are what --geom-params carries.
+    """
+    n, m = shape
+    ring = psi_halo(np.zeros((n, m), dtype=np.float64), scale, geom)
+    flux = geom["vi"] * geom["rw"] * scale
+    plane = np.zeros((n, m), dtype=np.float64)
+    # Fold the ring inward: the floor row of the halo onto row 0, the right-wall
+    # column onto the last column. Row 0 is j=0, the floor -- psi_halo's docstring
+    # is explicit that getting this upside down still looks plausible.
+    plane[0, :] = ring[0, 1:-1]
+    plane[:, -1] = np.maximum(plane[:, -1], ring[1:-1, -1])
+    return plane / flux if flux else plane
 
 
 def lap5(padded: np.ndarray) -> np.ndarray:

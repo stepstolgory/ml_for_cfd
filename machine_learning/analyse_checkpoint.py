@@ -262,6 +262,7 @@ def plot_sample(model, splits, cli, device, dtype, args, rp_stats, amp_mean, amp
         pairs=[pair],
         want_r_sp=getattr(args, "use_r_sp", False) or target == "dzeta",
         want_zeta=target == "dzeta",
+        want_geom_plane=getattr(args, "use_geom_plane", False),
     )
     batch = default_collate([dataset[0]])
     v = correction_variants(
@@ -297,9 +298,12 @@ def main(argv=None):
     p.add_argument("checkpoint", help="Path to best.pt")
     p.add_argument(
         "--split",
-        choices=["val", "train", "both"],
+        choices=["val", "train", "both", "none"],
         default="val",
-        help="'both' separates a fitting failure from a generalisation failure.",
+        help="'both' separates a fitting failure from a generalisation failure. "
+        "'none' scores only --test-dataset, which is what transfer_chunked.py wants: "
+        "re-scoring val in every chunk costs a full pass for a number that does not "
+        "change between them.",
     )
     p.add_argument("--num-workers", type=int, default=0)
     p.add_argument(
@@ -346,6 +350,10 @@ def main(argv=None):
                    help="Restrict the test sweep to these scale values.")
     p.add_argument("--test-grids", type=int, nargs="+", default=None,
                    help="Restrict the test sweep to these grid sizes.")
+    p.add_argument("--out-tag", default="",
+                   help="Suffix for the transfer json, so a chunked run does not "
+                        "overwrite itself: transfer_<sweep><tag>.json. Set by "
+                        "transfer_chunked.py; not normally passed by hand.")
     cli = p.parse_args(argv)
 
     ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
@@ -360,12 +368,21 @@ def main(argv=None):
         f"  width={a['width']} depth={a['depth']} amp_weight={a['amp_weight']} "
         f"loss={a['loss']}"
     )
-    v = ck.get("val", {})
-    print(
-        f"  recorded val: improvement={v.get('improvement', float('nan')):.4f} "
-        f"robust={v.get('improvement_robust', float('nan')):.4f} "
-        f"relL2={v.get('relL2', float('nan')):.4f}"
-    )
+    # `val` is None -- not missing -- on a --no-val deployment checkpoint. Distinguish
+    # the two: a missing key is an old checkpoint, a null one is a run that trained on
+    # everything and therefore has no held-out number by construction.
+    v = ck.get("val") or {}
+    if a.get("no_val"):
+        print(
+            "  recorded val: NONE -- trained with --no-val on every pair. There is no "
+            "held-out score for this checkpoint; quote the cross-validation plateau."
+        )
+    else:
+        print(
+            f"  recorded val: improvement={v.get('improvement', float('nan')):.4f} "
+            f"robust={v.get('improvement_robust', float('nan')):.4f} "
+            f"relL2={v.get('relL2', float('nan')):.4f}"
+        )
 
     if a.get("dataset"):
         config.set_dataset(a["dataset"])
@@ -373,6 +390,9 @@ def main(argv=None):
     # Imported after set_dataset so the index path resolves from the final config.
     from cfd_resnet import (
         DEFAULT_DILATIONS,
+        N_PARAMS_BASE,
+        N_PARAMS_CONVERGENCE,
+        N_PARAMS_GEOM,
         CorrectionResNet,
         build_loader,
         derive_params,
@@ -383,7 +403,13 @@ def main(argv=None):
         pick_held_out_re,
         split_pairs,
     )
-    from data import load_test_pairs, pairs_from_index, select_pairs
+    from data import (
+        geometry_features,
+        load_test_pairs,
+        pairs_from_datasets,
+        pairs_from_index,
+        select_pairs,
+    )
 
     args = SimpleNamespace(**a)
     args.num_workers = cli.num_workers
@@ -394,30 +420,63 @@ def main(argv=None):
     # rebuilt from the wrong training set. 'none' for anything predating the flag.
     args.snapshots = a.get("snapshots", "none")
     args.use_convergence = a.get("use_convergence", False)
-    pairs = [
-        q
-        for q in pairs_from_index(include_snapshots=args.snapshots != "none")
-        if q.both_converged
-    ]
+    # A checkpoint trained on POOLED sweeps has to be rebuilt from the same pool, or
+    # rp_stats is fitted on a fraction of the training set and the split is a
+    # different one. `datasets` is absent on every single-sweep checkpoint.
+    trained_on = a.get("datasets")
+    if trained_on:
+        names = [n.strip() for n in str(trained_on).split(",") if n.strip()]
+        print(f"  trained on {len(names)} pooled sweep(s): {', '.join(names)}")
+        pairs = [
+            q
+            for q in pairs_from_datasets(
+                names, include_snapshots=args.snapshots != "none"
+            )
+            if q.both_converged
+        ]
+    else:
+        pairs = [
+            q
+            for q in pairs_from_index(include_snapshots=args.snapshots != "none")
+            if q.both_converged
+        ]
     if args.min_side is not None:
         pairs = [q for q in pairs if q.grid_nx >= args.min_side]
     if args.max_side is not None:
         pairs = [q for q in pairs if q.grid_nx <= args.max_side]
 
-    if getattr(args, "cv_folds", 0) > 1:
-        held = cv_folds_re(pairs, args.cv_folds, seed=args.seed)[
-            args.fold % args.cv_folds
-        ]
+    if getattr(args, "no_val", False):
+        # A --no-val checkpoint saw every pair. Reconstructing a split here would be
+        # actively misleading: pick_held_out_re would invent a "validation" set out of
+        # data this model trained on, and the table would print a TRAINING number under
+        # the heading `val`. So there is no val split, and `train` is labelled as what
+        # it is.
+        held, train_pairs, val_pairs = [], list(pairs), []
+        train_pairs, _ = apply_snapshot_policy(train_pairs, [], args.snapshots)
+        print(f"  --no-val checkpoint: {len(train_pairs)} pair(s), ALL of them trained "
+              f"on (snapshots={args.snapshots})")
+        if cli.split in ("val", "both"):
+            raise SystemExit(
+                "[split] this checkpoint trained on everything, so there is no "
+                "validation set to score. Use --split train to see its fit on the data "
+                "it saw, or --test-dataset <sweep> for the only honest number "
+                "available -- a sweep it never trained on."
+            )
     else:
-        held = pick_held_out_re(pairs, args.held_out_re, seed=args.seed)
-    train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
-    train_pairs, val_pairs = apply_snapshot_policy(
-        train_pairs, val_pairs, args.snapshots
-    )
-    print(
-        f"  held-out Re={held} -> {len(train_pairs)} train / {len(val_pairs)} val"
-        f"  (snapshots={args.snapshots})"
-    )
+        if getattr(args, "cv_folds", 0) > 1:
+            held = cv_folds_re(pairs, args.cv_folds, seed=args.seed)[
+                args.fold % args.cv_folds
+            ]
+        else:
+            held = pick_held_out_re(pairs, args.held_out_re, seed=args.seed)
+        train_pairs, val_pairs = split_pairs(pairs, held_out_re=held)
+        train_pairs, val_pairs = apply_snapshot_policy(
+            train_pairs, val_pairs, args.snapshots
+        )
+        print(
+            f"  held-out Re={held} -> {len(train_pairs)} train / {len(val_pairs)} val"
+            f"  (snapshots={args.snapshots})"
+        )
 
     # Conditioning stats must be rebuilt from TRAIN pairs exactly as main() did.
     snap_args = ()
@@ -434,6 +493,15 @@ def main(argv=None):
         np.array([q.scale for q in train_pairs], dtype=np.float64),
         *snap_args,
         grid_nx=np.array([q.grid_nx for q in train_pairs], dtype=np.float64),
+        # Must match what main() standardised against, or every conditioning plane is
+        # offset and the checkpoint is scored under a distribution it never saw.
+        geom=(
+            np.stack(
+                [geometry_features(q.key, q.grid_nx, q.scale) for q in train_pairs]
+            )
+            if args.use_geom_params
+            else None
+        ),
     )
     rp_stats = (
         torch.tensor(rp_train.mean(0), device=device, dtype=dtype),
@@ -454,11 +522,21 @@ def main(argv=None):
     # this off `args`.
     args.target = a.get("target", "c")
 
+    # Geometry channels, defaulted for every checkpoint written before they existed --
+    # same rule as the flags above: a flag absent from an old run raises on attribute
+    # access, it is not merely False.
+    args.use_geom_plane = a.get("use_geom_plane", False)
+    args.use_geom_params = a.get("use_geom_params", False)
+
     in_ch = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
-    in_ch += (5 if args.use_convergence else 3) if args.use_params else 0
+    if args.use_params:
+        in_ch += N_PARAMS_BASE
+        in_ch += N_PARAMS_CONVERGENCE if args.use_convergence else 0
+        in_ch += N_PARAMS_GEOM if args.use_geom_params else 0
     in_ch += 1 if args.use_laplacian else 0
     in_ch += 1 if args.use_r_sp else 0
     in_ch += 1 if args.target == "dzeta" else 0  # zeta_sp; mirrors cfd_resnet.main()
+    in_ch += 1 if args.use_geom_plane else 0
     dil = tuple(
         DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth)
     )
@@ -470,13 +548,16 @@ def main(argv=None):
     print(
         f"  rebuilt: in_ch={in_ch} width={args.width} depth={args.depth} "
         f"padding={pad} laplacian={args.use_laplacian} r_sp={args.use_r_sp} "
-        f"target={args.target} convergence={args.use_convergence}"
+        f"target={args.target} convergence={args.use_convergence} "
+        f"geom_plane={args.use_geom_plane} geom_params={args.use_geom_params}"
     )
     model.load_state_dict(ck["model"])
     model.eval()
 
     todo = {"val": val_pairs, "train": train_pairs}
-    if cli.split != "both":
+    if cli.split == "none":
+        todo = {}
+    elif cli.split != "both":
         todo = {cli.split: todo[cli.split]}
 
     # A sweep the checkpoint never trained on. This is the ZERO-SHOT transfer path:
@@ -506,6 +587,9 @@ def main(argv=None):
         )
         todo[f"test:{cli.test_dataset}"] = test_pairs
 
+    if not todo:
+        raise SystemExit("--split none scores nothing without --test-dataset <sweep>")
+
     if cli.plot is not None:
         chosen = resolve_plot_split(todo, cli)
         plot_sample(model, chosen, cli, device, dtype, args, rp_stats, amp_mean,
@@ -520,7 +604,12 @@ def main(argv=None):
 
     out, rows_by_split = {}, {}
     for name, ps in todo.items():
-        loader = build_loader(ps, args, shuffle=False)
+        # batch_floor=1: nothing here takes a gradient, and at 2048^2 the sampler's
+        # training floor of 2 doubles peak activation memory for no benefit -- enough
+        # to OOM a workstation part way through the grid. Results are unchanged: the
+        # network has no normalisation layers, so every per-sample row is independent
+        # of what it was batched with.
+        loader = build_loader(ps, args, shuffle=False, batch_floor=1)
         rows_by_split[name] = analyse(
             model, loader, device, dtype, args, rp_stats, amp_mean, amp_std
         )
@@ -533,7 +622,7 @@ def main(argv=None):
         key = f"test:{cli.test_dataset}"
         dest = os.path.join(
             os.path.dirname(os.path.abspath(cli.checkpoint)),
-            f"transfer_{cli.test_dataset}.json",
+            f"transfer_{cli.test_dataset}{cli.out_tag}.json",
         )
         payload = {
             "checkpoint": os.path.abspath(cli.checkpoint),

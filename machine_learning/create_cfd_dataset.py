@@ -42,7 +42,14 @@ from torch.utils.data import Dataset, Sampler, Subset
 from typing import Callable, Iterable
 import warnings
 import config
-from data import pairs_from_index, load_field, Pair
+from data import (
+    Pair,
+    boundary_plane,
+    geometry_features,
+    geometry_from_key,
+    load_field,
+    pairs_from_index,
+)
 
 warnings.filterwarnings("ignore")
 
@@ -64,6 +71,7 @@ class CFDCorrectionDataset(Dataset):
         converged_only: bool = True,
         want_r_sp: bool = False,
         want_zeta: bool = False,
+        want_geom_plane: bool = False,
     ):
         if pairs is None:
             pairs = pairs_from_index()
@@ -77,6 +85,9 @@ class CFDCorrectionDataset(Dataset):
         # sweep that cannot support this fails here rather than training on nonsense.
         self.want_r_sp = want_r_sp
         self.want_zeta = want_zeta
+        # The Dirichlet boundary ring as a plane -- see data.boundary_plane. Costs no
+        # file read: it is built from the pair KEY and the field's shape.
+        self.want_geom_plane = want_geom_plane
 
     def __len__(self) -> int:
         return len(self.pairs)
@@ -87,6 +98,7 @@ class CFDCorrectionDataset(Dataset):
         p: Pair = self.pairs[index]
         # All float64; res_arr = dp - sp is computed in float64 (no cancellation).
         sp_arr, dp_arr, res_arr = p.load()
+        geom = geometry_from_key(p.key)
         run_params = np.asarray([p.re, p.scale], dtype=np.float32)
         # Convergence state of the SP input, as its own batch keys rather than
         # extra run_params columns: run_params is consumed positionally by
@@ -117,6 +129,13 @@ class CFDCorrectionDataset(Dataset):
         if self.want_zeta:
             zs, zd = p.load_zet()
             fields += (("zeta_sp", zs), ("zeta_dp", zd))
+        if self.want_geom_plane:
+            # Through the same transform as the fields, for the same reason r_sp is:
+            # under `expand` the plane has to be resampled with its field, not built
+            # at the padded size where the walls are in the wrong place.
+            fields += (
+                ("geom_plane", boundary_plane(sp_arr.shape, p.scale, geom)),
+            )
         for name, arr in fields:
             sample = {"image": arr, "run_params": run_params}
             if self.transform is not None:
@@ -128,6 +147,16 @@ class CFDCorrectionDataset(Dataset):
         out["grid_nx"] = p.grid_nx
         out["snap_error"] = torch.tensor(snap_error, dtype=torch.float64)
         out["snapshot"] = p.snapshot
+        # Hole geometry, ALWAYS emitted -- five floats, no file read -- so that
+        # --geom-params needs no second dataset flag and analyse_checkpoint can read
+        # it off any batch. It is a separate key rather than extra `run_params`
+        # columns for the reason given above: run_params is consumed POSITIONALLY by
+        # derive_params, so widening it would change the meaning of existing
+        # checkpoints' conditioning vectors silently. data.geometry_features is the
+        # only definition of what these five numbers are.
+        out["geom"] = torch.from_numpy(
+            geometry_features(p.key, p.grid_nx, p.scale)
+        )
         return out
 
     @property
@@ -402,12 +431,15 @@ def argument_parser(argv=None):
     return args
 
 
-def create_dataset(func, dim, pairs=None, want_r_sp=False, want_zeta=False):
+def create_dataset(
+    func, dim, pairs=None, want_r_sp=False, want_zeta=False, want_geom_plane=False
+):
     return CFDCorrectionDataset(
         pairs=pairs,
         transform=Compose([partial(func, dim=dim), ToTensor()]),
         want_r_sp=want_r_sp,
         want_zeta=want_zeta,
+        want_geom_plane=want_geom_plane,
     )
 
 
