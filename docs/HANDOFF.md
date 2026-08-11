@@ -193,7 +193,7 @@ resolution sweep, one re-test, and the write-up.
 | **Level 2 — half met** | **Unseen grid sizes transfer.** `midscale_fixed` (96/192/384/768, none trained on) scores **0.4336** zero-shot against f13's **0.2676** validation, 54/68 pairs improving. **2048² is the open half** — see §5; it needs the RECL fix that landed 2026-08-07. |
 | **Level 3 — ANSWERED, and it is a no** | **Geometry does not transfer.** Zero-shot from f13, no retraining: `geomfar` **1.0114** (40/85 pairs improving), `mbase24_fixed` **1.3318** (21/68), `geomwide` **1.5199** (30/85) — all at or above "predict nothing". Doubling the inflow speed fails too, `vinfill2` **1.2433** (23/50). **The control passes exactly**: `spdpconv` restricted to f13's own held-out Re = 0.75 returns **0.2676** against a 0.2676 validation, gap −0.0. **Reproduced on a second checkpoint** (f0): 1.0191 / 1.3242 / 1.4222 / 1.2430 — the conclusion does not depend on which fold you score from. Full table on the **Transfer sheet** of `docs/ml_run_log.xlsx`. |
 | **Why, and it was predicted** | **At Re = −1 everything transfers** (medians 0.103–0.598, geometry included); **at Re ≥ 0 the geometry sweeps fail** (1.036–1.496). `diagnostics/geometry_span.py` measured this *before* the runs: moving the holes barely changes the irrotational correction (shape corr **+0.99**) because it is the box's global Poisson mode, while at Re ≥ 0 geometry moves it about as much as Re does. **And it is the SHAPE head** — the amplitude oracle barely helps or hurts (`geomfar` 1.0114 → 1.0152) while the shape oracle recovers most of the gap (→ 0.5718). |
-| **The structural reason** | **The model is trained on exactly one geometry.** All 408 rows of `dataset_snap3` are `rw5_rl15_bw5_bl10`. Feeding hole widths/locations as conditioning features would therefore be a **constant column** — `rp_stats` standardises it to 0 everywhere and no gradient ever flows through it, so nothing is learned to extrapolate *from*. It is not an information problem either: ψ_sp already determines the geometry uniquely. The fix is multi-geometry **training**, not more inputs. See "What to do next". |
+| **The structural reason** | **The model is trained on exactly one geometry.** All 408 rows of `dataset_snap3` are `rw5_rl15_bw5_bl10`. Feeding hole widths/locations as conditioning features would therefore be a **constant column** — `rp_stats` standardises it to 0 everywhere and no gradient ever flows through it, so nothing is learned to extrapolate *from*. It is not an information problem either: ψ_sp already determines the geometry uniquely. The fix is multi-geometry **training**, not more inputs. See "What to do next". **The machinery for it landed 2026-08-11 and is unrun**: `--datasets a,b,c` pools sweeps into one training set (the geometry is in every pair key), `--geom-plane` adds the Dirichlet boundary as a spatial channel, `--geom-params` adds five box-normalised conditioning features. Both geometry flags **abort** on a single-geometry training set rather than standardising a constant column to zero — the failure this row describes is now loud. Only 4 conditions exist to pool (`snap3`/`geomfar`/`geomwide`/`vinfill2`), and using `geomfar` or `geomwide` for training spends the Level 3 test set, so new sweeps are the next step. |
 | **Capacity and architecture — all closed** | Width **128**, depth **6**, padding **`zeros`**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds — the only capacity change that ever separated. 128 → 256 is −0.0768, not separated. Depth 6 → 8 is +0.0073, not separated. **Padding `zeros` → `replicate` is +0.0293, CI [−0.0169, +0.0754], 5/15 better — not separated** (`14655487 + 14663389`, 15/15 folds, completed 2026-08-07). Three nulls in a row on the architecture; the ladder ends here. |
 | **Snapshots** | **Use them** — `--snapshots train`, paired −0.0681 (above). Report it as a **scheme**, not as extra data: `--snapshots train` also switches on the two convergence planes, and those planes are a *precondition*, not a bundled extra. Dropping them scores **above 7.0** on all 4 folds run (job 14653101). Caveat to quote alongside: the *damped* metric does not separate (−0.0443, CI [−0.1045, +0.0158]). |
 | **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 resolves.** Paired, the floor is **σ = 0.019** — GPU non-determinism, measured by re-running one configuration twice. Pair everything that shares folds. Within-fold plateau scatter is 0.013–0.019, an order of magnitude below the fold-to-fold spread, and is **not** an error bar on a configuration. |
@@ -320,6 +320,90 @@ Ordered by what the measurements support. Anything with an expected effect under
 > failure mode**, and this project's history is largely a history of results that needed
 > checking.
 
+### Queued and ready to launch — 2026-08-11
+
+Six runs whose commands are settled and whose machinery is tested but **none of which has
+been run**. Every one is a single command; none needs a code change. Ordered by what each
+buys, not by cost.
+
+**None of these has a number yet.** They are listed here so the next session launches
+rather than re-derives, and every one of them should arrive in `ml_run_log.xlsx` before
+being quoted.
+
+**a. `--min-side 0`** — the small-grid ablation this file has owed since 2026-08-04, to
+quantify the noise floor for the write-up. 15 folds, chained, everything else at the
+current best:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu && nohup python3 archer2/cv_chain.py --tag minside0 --export DATASET=dataset_snap3,CV_FOLDS=15,WIDTH=128,DEPTH=6,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=0 >/dev/null 2>&1 &
+```
+
+Read it **paired** against `14621620 + 14634553` (plateau 0.5928), not unpaired — the
+folds are the same partition, and unpaired nothing below ~0.4 resolves. Expect the 32²
+and 64²-only rows to be worse; the question is what including them costs the rest.
+
+**b. `dataset_snap8` at `--snapshots train`, 15 folds** — does the fuller 8-rung ladder
+beat the 3-rung one? `snap3` exists because `snap8` was too expensive to finish; this
+finishes it. **~2.9 h/fold estimated** (9× the training rows), so ~44 h ≈ 4 chunks — this
+is the run `cv_chain.py` was written for:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu && nohup python3 archer2/cv_chain.py --tag snap8 --max-jobs 6 --export DATASET=dataset_snap8,CV_FOLDS=15,WIDTH=128,DEPTH=6,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64 >/dev/null 2>&1 &
+```
+
+Not directly comparable with the `snap3` plateau — different training-set size, the same
+caveat as `spdpconv` → `snap3`. Quote the paired comparison against `14567818` the way the
+snapshot gain itself was quoted, or state the datasets differ.
+
+**c. The deployment model — `--no-val`, 55 epochs.** The "combination of all folds": one
+model trained on 15/15 of the data rather than 14/15. Fits one 12 h slot, no chaining:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,NO_VAL=1,DATASET=dataset_snap3,WIDTH=128,DEPTH=6,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64 archer2/correction_gpu.slurm
+```
+
+`PADDING=zeros` is passed explicitly because `correction_gpu.slurm` defaults to
+`replicate` while every CV sweep used `zeros`. **55 epochs, not 60**, because with no
+validation there is no epoch selection: the last epoch is the model, so the count is fixed
+in advance from the 15 folds' observed best epochs (50–57) and 14545701's plateau by ~50.
+**Its expected performance is the CV plateau 0.5928, CI [0.4585, 0.7272]** — it has no
+number of its own, by construction.
+
+**d and e. Two solver sweeps, `NSNAP=4` and `NSNAP=5`** — the rungs between `snap3` and
+`snap8`, built exactly as `snap3` was (job 14618802: all defaults, `snapratio 1.4`). CPU,
+so they do not contend with the GPU queue, and they can run at once:
+
+```bash
+cd /work/e609/e609/smikoyan && sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_snap4,NSNAP=4 scripts/submit_archer2.slurm
+```
+
+```bash
+cd /work/e609/e609/smikoyan && sbatch --export=ALL,OUTROOT=/work/e609/e609/smikoyan/data/datasets/dataset_snap5,NSNAP=5 scripts/submit_archer2.slurm
+```
+
+Expect ~3.4 GB and ~3.9 GB (estimated from `snap3`'s 2.9 GB and `snap8`'s 5.4 GB, ~0.5 GB
+per rung), 102 runs each, and index rows of 510 and 612. `OUTROOT` is **not** optional —
+the script's default is `dataset_snap3` itself. Then verify → `dataset.py qc`/`index` →
+`sweep_acceptance.py`, per "Preparing a new sweep".
+
+**f. Multi-geometry training, first pass.** The machinery landed 2026-08-11 (`--datasets`,
+`--geom-plane`, `--geom-params`); this is the run that exercises it. Only **four**
+conditions exist to pool — `snap3`, `geomfar`, `geomwide`, `vinfill2` — and `vinfill2`
+shares `snap3`'s holes, so it varies the boundary condition, not the hole positions:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,DATASETS=dataset_snap3:dataset_geomfar:dataset_vinfill2,GEOM_PLANE=1,CV_FOLDS=15,WIDTH=128,PADDING=zeros,SNAPSHOTS=train archer2/correction_cv_gpu.slurm
+```
+
+`DATASETS` is **colon**-separated (`--export` splits on commas) and `geomwide` is left out
+deliberately, to be scored zero-shot as the held-out geometry with
+`analyse_checkpoint.py --test-dataset dataset_geomwide` against its 1.5199 baseline.
+**Run the arms separately**: `GEOM_PLANE=1` and `GEOM_PARAMS=1` are two variables, and the
+noise floor will not resolve them together. **This cannot support a Level 3 claim either
+way** — with two of the three real geometries in training, one held-out sweep is a single
+sample. It tells you whether the direction is worth new hole sweeps
+(`WRBASE/WBBASE/HBASE/BBASE`), which is the actual next step.
+
 **1. The 2048² sweep**, §5 — the last Level 2 axis and the only item that produces a new
 claim. CPU, does not contend with the GPU queue, and the RECL fix it needed landed
 2026-08-07 (one grid row is one record, and 2048² was the first grid to exceed the
@@ -401,11 +485,33 @@ it is not re-derived.
 **Evaluating at a new resolution is no longer blocked.** `build_loader`'s `caps` dict was a
 hardcoded 32–1024, so any other grid fell through to the sampler's minimum of 2 — silently,
 and it had already been happening on every transfer sweep. Now keyed on
-`set(dataset.grid_sizes)`. Peak memory at 2048² forward-only has never been measured.
+`set(dataset.grid_sizes)`.
+
+**Scoring 2048² needs `transfer_chunked.py`, not `analyse_checkpoint.py` directly**
+(2026-08-11). One width-128 activation at 2048² is 128 × 2048² × 4 B = **2.1 GB per
+sample**, and the sampler's training floor of 2 doubled that for nothing on a path that
+takes no gradients — enough to be OOM-killed part way through the grid, losing the pairs
+already scored. Two changes: `build_loader` takes `batch_floor` (1 from
+`analyse_checkpoint.py`, still 2 everywhere that trains, so no recorded result moves), and
+`machine_learning/transfer_chunked.py` runs one subprocess per (grid, Re) group and merges
+the per-pair rows into the usual `transfer_<sweep>.json`.
+
+```bash
+cd machine_learning && python transfer_chunked.py runs/14634553_cv15f13/best.pt --test-dataset dataset_2048
+```
+
+`dataset_2048` is 9 converged pairs, one per Re, so that is 9 chunks of one sample.
+**Chunking is not an approximation** — measured in `diagnostics/chunked_equivalence.py`:
+34 pairs of `geomfar` at 64²/128², robust `actual` **0.8149890618** chunked against
+**0.8149890243** whole, largest per-pair relative difference 5.1e-07 (`actual`), 4.6e-05
+(`true shape`). Not bit-identical, because float32 conv kernels are chosen by batch shape,
+but four orders below the σ = 0.019 paired floor. Peak memory at 2048² is still unmeasured;
+if a chunk dies with exit 137 the answer is swap or a compute node, not smaller chunks.
 ### Also owed, none of them urgent, none of them before the freeze
 
 - **An ablation with the small grids included** (`--min-side 0`), to quantify the noise
-  floor for the write-up. A genuine finding, not just a bug fix.
+  floor for the write-up. A genuine finding, not just a bug fix. **The command is ready —
+  see "Queued and ready to launch", item (a).**
 - **Denser Re spacing** — the gap hypothesis (`corr(widest gap, robust) = +0.87`) has made
   one correct out-of-sample prediction and this would be its next. Snapshots attacked the
   same problem (too little data) from a different direction and **worked**, so check
@@ -663,7 +769,7 @@ cd ~/projects/ml_in_cfd && rsync -avz --progress --exclude='__pycache__/' --excl
 ```
 
 ```bash
-cd ~/projects/ml_in_cfd && rsync -avz --include='archer2/' --include='archer2/correction_gpu.slurm' --include='archer2/correction_cv_gpu.slurm' --include='archer2/capacity_sweep_gpu.slurm' --include='cfd_resnet.py' --include='config.py' --include='create_cfd_dataset.py' --include='data.py' --include='ml_plotter.py' --include='analyse_checkpoint.py' --include='diagnose_residuals.py' --include='summarise_cv.py' --include='collect_runs.py' --exclude='*' machine_learning/ smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/machine_learning_gpu/
+cd ~/projects/ml_in_cfd && rsync -avz --include='archer2/' --include='archer2/correction_gpu.slurm' --include='archer2/correction_cv_gpu.slurm' --include='archer2/capacity_sweep_gpu.slurm' --include='archer2/cv_chain.py' --include='cfd_resnet.py' --include='config.py' --include='create_cfd_dataset.py' --include='data.py' --include='ml_plotter.py' --include='analyse_checkpoint.py' --include='diagnose_residuals.py' --include='summarise_cv.py' --include='transfer_chunked.py' --include='collect_runs.py' --exclude='*' machine_learning/ smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/machine_learning_gpu/
 ```
 
 ```bash
@@ -1016,9 +1122,13 @@ Every row is something that actually happened.
 | Transfer score much worse than validation on data you expect to match | The test sweep's index predates the `snap_error` column | Re-index it. Measured at 0.3783 → 0.8598 on bit-identical fields — see the box below |
 | Test sweep evaluates suspiciously *well* | `_reroot` rebuilding paths under the training sweep's directory | Fixed 2026-08-04 by the scoped `data._dataset_dir`; `test_final.py` asserts it and is the canary |
 | Job dies at import with a numpy ABI `ValueError` | A pandas import reached the training path | `test_final.py` reproduces it; keep `cfd_resnet.py` free of pandas/scipy |
-| `[cv] 0 of N folds completed` in ~80 s | `FOLD_START` ≥ `CV_FOLDS`, so `seq` produced nothing | Job 14629554 did exactly this; check the resume index |
+| `[cv] 0 of N folds completed` in ~80 s | `FOLD_START` ≥ `CV_FOLDS`, so `seq` produced nothing | Job 14629554 did exactly this; check the resume index. `cv_chain.py` stops on it rather than resubmitting — a chunk that gains no fold would otherwise loop forever |
+| `cv_chain.py` stops saying "chunk gained no folds" | The chunk it submitted produced no new `best.json` — wrong resume index, or the job died early | Read `logs/cfd-cv-gpu-<jobid>.out`. This is the guard working; do not just raise `--max-jobs` |
 | Solver silently ignores a flag | The argument parser has **no `case default`** | Check `run_conditions.txt` and `strings` on the binary, never the log alone. The binary is per-job now: read `build_dir` off the `[sweep]` banner |
 | `[data] --target dzeta needs a vorticity dump` | Sweep has no ζ | Use `snap3`/`snap8`; `spdpconv` has none and is the slurm default |
+| WSL dies of OOM scoring `dataset_2048` | One width-128 activation at 2048² is 2.1 GB/sample, and eval batched 2 of them | Use `transfer_chunked.py` (§5). The training batch floor of 2 no longer applies to gradient-free paths |
+| An analysis job's `.out` is empty for hours | Either it is still `PENDING`, or Python is block-buffering stdout to a file | `squeue -u $USER` first. If RUNNING, add `export PYTHONUNBUFFERED=1` (or `python -u`) — it only affects the *next* submission |
+| `[data] --geom-params/--geom-plane on a SINGLE geometry` | Every geometry feature would be a constant column, standardised to 0 and dead | Pool sweeps with `--datasets`. This is the failure the Level 3 "structural reason" row describes, made loud |
 
 > **Re-index an old sweep before using it as a transfer test set.** Found 2026-08-04 and
 > it is silent. A model trained with `--snapshots train` carries `log10(snap_error)` as a
@@ -1116,8 +1226,11 @@ command above is written for Machine B.
    `--snapshots train`, width 128, depth 6. Level 1 is met at plateau **0.5928** with 0/15
    folds above 1.0; the best fold is **f13**, `runs/14634553_cv15f13/best.pt`, which is the
    checkpoint to use for figures and transfer scoring. Unseen grid sizes transfer;
-   geometry does not. Then **"What to do next"** — four items, ordered, with the freeze
-   checklist under them.
+   geometry does not. Then **"What to do next"** — which now opens with **"Queued and
+   ready to launch"**, six settled commands (the `--min-side 0` ablation, `snap8` at 15
+   folds, the `--no-val` deployment model, the `NSNAP=4`/`NSNAP=5` sweeps, and the first
+   multi-geometry run). **Launch from there rather than re-deriving a command**; none has
+   been run and none needs a code change.
 2. `docs/model_fixes_explained.md` — why each change was made, with the transferable rule
    behind it. **§0 first**: it lists which of this project's conclusions were wrong. Then
    §3.13–3.15, the three lessons that cost the most time (noise floor, cross-validating the
@@ -1213,6 +1326,11 @@ Returning them by default would silently change the numbers in every diagnostic.
 | `--laplacian` | off | `lap(psi_sp)` as a plane. **No effect** (+0.0125), closed |
 | `--r-sp` | off | `lap(psi_sp) − zet_sp` as a plane. **A real small cost** (+0.0478), closed. Requires a ζ dump; aborts listing the Re that lack it |
 | `--target c\|dzeta` | `c` | `dzeta` retargets at `ζ_dp − ζ_sp`. **Refuted** (2.716 against 0.6240), closed |
+| `--no-val` | off | **Train on every pair — the deployment model, no validation split.** There is then nothing to select an epoch on, so `--epochs` is fixed in advance and the LAST epoch is the model (written every epoch, so a killed job still leaves weights). The checkpoint carries `val: null` and `no_val: true`, and `analyse_checkpoint.py` **refuses `--split val`** on it. **Such a run has no score and cannot be given one** — quote the CV plateau. Added 2026-08-11, unrun |
+| `--datasets a,b,c` | — | **Pool several sweeps into one training set.** The hole geometry lives in each pair key, so this is what puts more than one geometry in training. Each sweep is read under its own path scope; a repeated key aborts. Overrides `--dataset` for the data. Added 2026-08-11, unrun |
+| `--geom-plane` | off | Hole geometry as an input **plane** — the Dirichlet ψ ring folded onto the border cells (`data.boundary_plane`), normalised to [0,1]. Aimed at the **shape** head, which the oracle blames for the geometry failure. Added 2026-08-11, unrun |
+| `--geom-params` | off | Hole geometry as **five conditioning features** (`rw/rl/bw/bl` as box fractions, plus `v_infill`), appended last so existing checkpoints' indices do not move. Aimed at the amplitude head. Added 2026-08-11, unrun |
+| *(both geometry flags)* | — | **Abort on a single-geometry training set**, checked again on the train split after the fold is cut. A constant column standardises to 0 everywhere and the channel is provably dead — that failure is now loud rather than silent |
 | `--test-dataset NAME` | — | **Zero-shot** scoring on a sweep never trained on, keeping the training `rp_stats`/`amp_stats`. Writes `test.json`; `analyse_checkpoint.py` writes `transfer_<sweep>.json` |
 | `--test-re-values / --test-scales / --test-grids` | — | Restrict the test set. Intersective, so a single (Re, grid) cell cannot be excluded |
 | `--plot` / `--plot-split` | — | *(`analyse_checkpoint.py`)* Field-level breakdown for one sample. `--plot-split test` draws from the test sweep rather than a random split |
@@ -1235,8 +1353,15 @@ Returning them by default would silently change the numbers in every diagnostic.
 
 ### GPU trainer — `machine_learning/archer2/correction_cv_gpu.slurm`
 
-`DATASET CV_FOLDS FOLD FOLD_START WIDTH DEPTH EPOCHS LR LOSS PADDING MIN_SIDE SNAPSHOTS
-TARGET LAPLACIAN R_SP PARAMS CONVERGENCE`, and `HELD_RE` on `correction_gpu.slurm`.
+`DATASET CV_FOLDS FOLD FOLD_START FOLD_LIST WIDTH DEPTH EPOCHS LR LOSS PADDING MIN_SIDE
+SNAPSHOTS TARGET LAPLACIAN R_SP PARAMS CONVERGENCE`, and `HELD_RE` on
+`correction_gpu.slurm`.
+
+**`FOLD_LIST` is colon-separated and overrides `FOLD_START`.** `FOLD_START` can only
+express a contiguous tail, which is the shape walltime truncation leaves. A fold that
+`FAILED` leaves a *hole* — fold 3 lost, 4–14 fine — and `FOLD_START=3` would retrain
+eleven folds to recover one. `FOLD_LIST=3` runs exactly that fold. Colons rather than
+commas or spaces because of the `--export` trap two paragraphs down.
 
 **`PARAMS` and `CONVERGENCE` are not independent.** The convergence planes ride inside the
 params vector, so `cfd_resnet.py` aborts on `--no-params` without
@@ -1248,6 +1373,13 @@ no-params against `14567818` (`--snapshots none`) if you want one variable.
 resumed job silently reverted to `dataset_spdpconv`, `WIDTH=64`, `DEPTH=6`,
 `SNAPSHOTS=none` — `--export=ALL` propagates the *submitting* shell, and a fresh login
 shell has none of these.
+
+**Or let `archer2/cv_chain.py` resubmit for you** — a login-node watcher that polls
+`squeue`, reads the finished job's log, and submits the next chunk with the same knobs
+until every fold has a `best.json`. It does **not** reuse the log's resume line: that line
+dropped every knob but `FOLD_START` on `14621620`, and even the fixed version omits
+`MIN_SIDE` (see `14655487`). The watcher issues the `sbatch` itself, so it owns the
+configuration and uses the log only for which folds landed. See `archer2/README.md` §8.
 
 > **`--export` is itself comma-delimited. Never put a comma in a value.**
 > `--export=ALL,SCALES=3,6,12,24` arrives as `ALL` / `SCALES=3` / `6` / `12` / `24`. Set
