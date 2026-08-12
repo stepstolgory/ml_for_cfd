@@ -55,8 +55,17 @@ import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SLURM_SCRIPT = "archer2/correction_cv_gpu.slurm"
-JOB_NAME = "cfd-cv-gpu"  # #SBATCH --job-name; the log is logs/<name>-<jobid>.out
+# #SBATCH --job-name per script; the log is logs/<name>-<jobid>.out. Keyed by script
+# because the exclusive-node variant names its jobs differently, and reading the wrong
+# log is indistinguishable from a job that produced no output.
+JOB_NAMES = {
+    "archer2/correction_cv_gpu.slurm": "cfd-cv-gpu",
+    "archer2/correction_cv_exc.slurm": "cfd-cv-exc",
+}
+DEFAULT_SLURM_SCRIPT = "archer2/correction_cv_gpu.slurm"
+# Rebound by main() from --slurm-script; submit() and log_path_for() read them.
+SLURM_SCRIPT = DEFAULT_SLURM_SCRIPT
+JOB_NAME = JOB_NAMES[SLURM_SCRIPT]
 
 # Slurm states meaning "still ours to wait for". Anything else is terminal.
 LIVE_STATES = {"PENDING", "RUNNING", "CONFIGURING", "COMPLETING", "SUSPENDED",
@@ -168,18 +177,172 @@ def parse_cv_log(text):
     }
 
 
-def folds_on_disk(runs_dir, cv_folds):
-    """{fold: jobid} for every fold with a best.json, whichever job produced it.
+# Banner key for each --export knob, and the value correction_cv_gpu.slurm defaults to
+# when the knob is absent. Two names for the params flag: the banner said `params=`
+# before 2026-08-06 and `use_params=` after, and both appear in machine_learning/logs/.
+BANNER_KEYS = {
+    "DATASET": (("dataset",), "dataset_spdpconv"),
+    "DATASETS": (("datasets",), "none"),
+    "WIDTH": (("width",), "64"),
+    "DEPTH": (("depth",), "6"),
+    "EPOCHS": (("epochs",), "60"),
+    "PADDING": (("padding",), "zeros"),
+    "LOSS": (("loss",), "mse"),
+    "SNAPSHOTS": (("snapshots",), "none"),
+    "TARGET": (("target",), "c"),
+    "LAPLACIAN": (("laplacian",), "0"),
+    "R_SP": (("r_sp",), "0"),
+    "PARAMS": (("use_params", "params"), "1"),
+    "CONVERGENCE": (("convergence",), "1"),
+    "MIN_SIDE": (("min_side",), "64"),
+    "GEOM_PLANE": (("geom_plane",), "0"),
+    "GEOM_PARAMS": (("geom_params",), "0"),
+}
 
-    The log is a claim; this is the result. Fold identity lives in the directory name
-    (`<jobid>_cv<K>f<N>`), the same convention collect_runs.py parses.
+
+def banner_of(submit_dir, job_id, _cache={}):
+    """What a job's log says it ran, from BOTH banners it prints.
+
+    `[cv]` comes from correction_cv_gpu.slurm and says what was asked for; `[config]`
+    comes from cfd_resnet itself and says what was built. Where they overlap the
+    trainer wins, because it is the one that cannot be out of date with the flags it
+    actually received -- and because the slurm banner has gained fields over time
+    while the trainer's has carried them from the start.
+
+    That difference is load-bearing. Job 14653101 ran --no-convergence-feature and
+    scored above 7.0 on every fold, but its `[cv]` line predates the `convergence=`
+    field, and 1 is the default -- so on the slurm banner alone its folds are
+    indistinguishable from the baseline's and a later chain would adopt them.
+    `[config] ... convergence=False` settles it.
+
+    Booleans are normalised to 0/1 so True/False and 1/0 compare equal.
     """
-    out = {}
+    if job_id in _cache:
+        return _cache[job_id]
+    kv, cfg = {}, {}
+    try:
+        with open(log_path_for(submit_dir, job_id), errors="replace") as fh:
+            for ln in fh:
+                if ln.startswith("[cv] dataset=") and not kv:
+                    for tok in ln[len("[cv] "):].split():
+                        if "=" in tok:
+                            k, _, v = tok.partition("=")
+                            kv[k] = v
+                elif ln.startswith("[config] precision=") and not cfg:
+                    for tok in ln[len("[config] "):].split():
+                        if "=" in tok:
+                            k, _, v = tok.partition("=")
+                            cfg[k] = v
+                if kv and cfg:
+                    break
+    except OSError:
+        pass
+    # `params` means two different things in the two banners: the PARAMETER COUNT in
+    # the trainer's, and the use-params flag in the slurm one before it was renamed to
+    # use_params on 2026-08-06. Merging them blindly turns "did this run use the
+    # conditioning planes" into "1800k". Rename the trainer's out of the way; HANDOFF
+    # flags this collision under the GPU trainer knobs.
+    if "params" in cfg:
+        cfg["n_params"] = cfg.pop("params")
+    kv.update(cfg)  # the trainer's view wins on everything it reports
+    for k, v in list(kv.items()):
+        if v in ("True", "False"):
+            kv[k] = "1" if v == "True" else "0"
+    _cache[job_id] = kv
+    return kv
+
+
+def min_side_from_best(best_json_path):
+    """The effective --min-side of a finished fold, read off its own result file.
+
+    best.json records `per_grid`, keyed by the grid sizes that were VALIDATED on, so
+    the smallest key is the smallest grid that survived the filter. That makes it an
+    authoritative answer where the log is not: banners written before 2026-08-11 have
+    no `min_side` field at all, and since 64 is the DEFAULT, an absent field cannot be
+    told apart from an explicit 64 by the banner alone.
+
+    This is not hypothetical. Job 14699919 ran at `--min-side 0` and its banner has no
+    min_side; without this check a later `MIN_SIDE=64` chain counts its folds as its
+    own and trains nothing, or -- worse -- reports a mixed sweep as one configuration.
+    That is the same class of failure that cost the --min-side 0 arm three folds.
+
+    Returns the smallest validated grid, or None if the file cannot be read.
+    """
+    try:
+        with open(best_json_path) as fh:
+            per_grid = json.load(fh).get("per_grid") or {}
+        grids = [int(g) for g in per_grid]
+        return min(grids) if grids else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def same_sweep(export_kv, banner, best_json_path=None):
+    """Does a finished job's banner describe the configuration we are running?
+
+    Returns (bool, reason). Without this the fold scan below counts ANY previous
+    sweep with the same fold count: on 2026-08-11 a fresh dataset_snap5 chain found
+    folds 0-14 already "done" across ten unrelated jobs -- width 64, spdpconv, snap8,
+    the padding arm -- reported the sweep complete and submitted nothing. Fold
+    identity lives in the directory name, which carries the job id and the fold index
+    and NOTHING about the configuration, so the configuration has to come from the
+    job's own log.
+    """
+    if not banner:
+        return False, "no [cv] banner in its log"
+    for knob, (keys, default) in BANNER_KEYS.items():
+        want = str(export_kv.get(knob, default)).strip()
+        got = next((banner[k] for k in keys if k in banner), None)
+        if got is None and knob == "MIN_SIDE" and best_json_path:
+            # Recoverable from the result file even when the banner has no such field.
+            smallest = min_side_from_best(best_json_path)
+            if smallest is not None:
+                # min_side filters to grids >= it, and 32 is the smallest grid any
+                # sweep has, so `0` and `32` both leave 32 as the smallest validated.
+                if smallest != max(int(want or 0), 32):
+                    return False, (f"MIN_SIDE: wants {want}, but its folds validated "
+                                   f"down to {smallest}")
+                continue
+        if got is None:
+            # The banner predates this field. Only a mismatch we cannot rule out is a
+            # problem, so treat an absent field as a mismatch when we are asking for a
+            # non-default value -- redoing a fold is cheap next to training the wrong
+            # configuration and reporting it as this sweep's.
+            if want != default:
+                return False, f"{knob}={want} but its log predates the field"
+            continue
+        if got != want:
+            return False, f"{knob}: log says {got}, this sweep wants {want}"
+    return True, ""
+
+
+def folds_on_disk(submit_dir, cv_folds, export_kv, log=None):
+    """{fold: jobid} for every fold with a best.json THAT THIS SWEEP PRODUCED.
+
+    The log is a claim and the best.json is the result -- but only once the two are
+    known to be about the same configuration. Fold identity lives in the directory
+    name (`<jobid>_cv<K>f<N>`), the same convention collect_runs.py parses; the
+    configuration comes from that job's `[cv]` banner via same_sweep().
+    """
+    out, skipped = {}, {}
     pat = re.compile(rf"^(\d+)_cv{cv_folds}f(\d+)$")
-    for path in glob.glob(os.path.join(runs_dir, f"*_cv{cv_folds}f*", "best.json")):
+    runs_dir = os.path.join(submit_dir, "runs")
+    for path in sorted(glob.glob(
+        os.path.join(runs_dir, f"*_cv{cv_folds}f*", "best.json")
+    )):
         m = pat.match(os.path.basename(os.path.dirname(path)))
-        if m:
-            out[int(m.group(2))] = m.group(1)
+        if not m:
+            continue
+        job_id, fold = m.group(1), int(m.group(2))
+        ok, why = same_sweep(export_kv, banner_of(submit_dir, job_id), path)
+        if ok:
+            out[fold] = job_id
+        else:
+            skipped.setdefault(why, []).append(job_id)
+    if log and skipped:
+        for why, jobs in sorted(skipped.items()):
+            log(f"[chain] ignoring folds from {len(set(jobs))} other sweep(s) "
+                f"({', '.join(sorted(set(jobs)))}): {why}")
     return out
 
 
@@ -310,7 +473,17 @@ def main(argv=None):
                         "parent of this script, i.e. machine_learning_gpu/.")
     p.add_argument("--dry-run", action="store_true",
                    help="Print the sbatch for the first chunk and exit.")
+    p.add_argument("--slurm-script", default=DEFAULT_SLURM_SCRIPT,
+                   choices=sorted(JOB_NAMES),
+                   help="Which job script to submit. The exclusive-node variant runs "
+                        "four folds at a time; folds it produces are interchangeable "
+                        "with the sequential script's, so a chain can be resumed with "
+                        "either.")
     cli = p.parse_args(argv)
+
+    global SLURM_SCRIPT, JOB_NAME
+    SLURM_SCRIPT = cli.slurm_script
+    JOB_NAME = JOB_NAMES[SLURM_SCRIPT]
 
     export_kv = {}
     for item in cli.export.split(","):
@@ -341,11 +514,11 @@ def main(argv=None):
     log(f"[chain] {cv_folds} folds, knobs: "
         f"{','.join(f'{k}={v}' for k, v in export_kv.items()) or '(defaults)'}")
 
-    on_disk = folds_on_disk(runs_dir, cv_folds)
+    on_disk = folds_on_disk(submit_dir, cv_folds, export_kv, log)
     missing = [f for f in range(cv_folds) if f not in on_disk]
     if on_disk:
-        log(f"[chain] already on disk: {sorted(on_disk)} (jobs "
-            f"{sorted(set(on_disk.values()))})")
+        log(f"[chain] already on disk FOR THIS CONFIGURATION: {sorted(on_disk)} "
+            f"(jobs {sorted(set(on_disk.values()))})")
     log(f"[chain] missing: {missing or 'nothing -- sweep is complete'}")
 
     if cli.dry_run:
@@ -435,7 +608,7 @@ def main(argv=None):
         # so a complete log is not mistaken for a truncated one.
         time.sleep(cli.settle)
         parsed = parse_cv_log(read_job_log(submit_dir, job_id, log))
-        on_disk = folds_on_disk(runs_dir, cv_folds)
+        on_disk = folds_on_disk(submit_dir, cv_folds, export_kv)
         report_chunk(job_id, parsed, on_disk, log)
 
         gained = [f for f in missing if f in on_disk]

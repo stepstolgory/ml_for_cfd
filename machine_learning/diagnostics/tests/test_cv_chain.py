@@ -137,26 +137,90 @@ def test_failed_hole() -> None:
     check(next_chunk([], 15) == (None, None), "nothing missing -> nothing to submit")
 
 
+def _fold_dir(tmp, job, fold, k=15, best=True):
+    d = os.path.join(tmp, "runs", f"{job}_cv{k}f{fold}")
+    os.makedirs(d, exist_ok=True)
+    if best:
+        with open(os.path.join(d, "best.json"), "w") as fh:
+            fh.write("{}")
+
+
+def _job_log(tmp, job, **kv):
+    os.makedirs(os.path.join(tmp, "logs"), exist_ok=True)
+    fields = " ".join(f"{k}={v}" for k, v in kv.items())
+    with open(os.path.join(tmp, "logs", f"cfd-cv-gpu-{job}.out"), "w") as fh:
+        fh.write(f"[cv] {fields}\n[cv] fold 0/14  elapsed 0s  -> /work/runs/x\n")
+
+
+OURS = {"DATASET": "dataset_snap5", "CV_FOLDS": "15", "WIDTH": "128",
+        "SNAPSHOTS": "train", "MIN_SIDE": "64"}
+
+
 def test_folds_on_disk() -> None:
     print("\nfold discovery from best.json, across job ids")
     with tempfile.TemporaryDirectory() as tmp:
         for jid, fold in (("14621620", 0), ("14621620", 1), ("14634553", 13)):
-            d = os.path.join(tmp, f"{jid}_cv15f{fold}")
-            os.makedirs(d)
-            with open(os.path.join(d, "best.json"), "w") as fh:
-                fh.write("{}")
+            _fold_dir(tmp, jid, fold)
+            _job_log(tmp, jid, dataset="dataset_snap5", folds=15, width=128,
+                     snapshots="train", min_side=64)
         # A fold from a DIFFERENT sweep width, and one with no best.json: neither counts.
-        os.makedirs(os.path.join(tmp, "14600000_cv5f2"))
-        with open(os.path.join(tmp, "14600000_cv5f2", "best.json"), "w") as fh:
-            fh.write("{}")
-        os.makedirs(os.path.join(tmp, "14634553_cv15f14"))
+        _fold_dir(tmp, "14600000", 2, k=5)
+        _fold_dir(tmp, "14634553", 14, best=False)
 
-        found = folds_on_disk(tmp, 15)
+        found = folds_on_disk(tmp, 15, OURS)
         check(sorted(found) == [0, 1, 13], "folds pooled across job ids", str(sorted(found)))
         check(found.get(13) == "14634553", "job id recorded per fold", str(found.get(13)))
         check(14 not in found, "a directory without best.json does not count")
         missing = [f for f in range(15) if f not in found]
         check(missing[:3] == [2, 3, 4], "missing set is the complement", str(missing[:3]))
+
+
+def test_other_sweeps_do_not_count() -> None:
+    print("\nfolds from a DIFFERENT sweep must not count as done")
+    # The 2026-08-11 failure, reproduced: a fresh dataset_snap5 chain found folds 0-14
+    # already present across ten unrelated 15-fold sweeps -- width 64, spdpconv, snap8,
+    # the padding arm -- declared the sweep complete and submitted nothing. The run
+    # directory name carries only the job id and the fold index, so the configuration
+    # has to come from each job's own [cv] banner.
+    with tempfile.TemporaryDirectory() as tmp:
+        _fold_dir(tmp, "14551869", 0)   # width 64
+        _job_log(tmp, "14551869", dataset="dataset_snap5", folds=15, width=64,
+                 snapshots="train", min_side=64)
+        _fold_dir(tmp, "14597201", 1)   # a different dataset
+        _job_log(tmp, "14597201", dataset="dataset_snap8", folds=15, width=128,
+                 snapshots="train", min_side=64)
+        _fold_dir(tmp, "14655487", 2)   # padding replicate
+        _job_log(tmp, "14655487", dataset="dataset_snap5", folds=15, width=128,
+                 snapshots="train", min_side=64, padding="replicate")
+        _fold_dir(tmp, "14709822", 3)   # right config, wrong min_side
+        _job_log(tmp, "14709822", dataset="dataset_snap5", folds=15, width=128,
+                 snapshots="train", min_side=0)
+        _fold_dir(tmp, "14999999", 4)   # ours
+        _job_log(tmp, "14999999", dataset="dataset_snap5", folds=15, width=128,
+                 snapshots="train", min_side=64)
+
+        found = folds_on_disk(tmp, 15, OURS)
+        check(sorted(found) == [4], "only the matching sweep's fold counts",
+              str(sorted(found)))
+        check(found.get(4) == "14999999", "and it is the right job", str(found.get(4)))
+
+        # An old log with no min_side field, while we are asking for a NON-default one:
+        # unverifiable, so it must not count. This is how the --min-side 0 arm lost
+        # three folds without anything looking wrong.
+        _fold_dir(tmp, "14888888", 5)
+        _job_log(tmp, "14888888", dataset="dataset_snap5", folds=15, width=128,
+                 snapshots="train")
+        found = folds_on_disk(tmp, 15, dict(OURS, MIN_SIDE="0"))
+        check(5 not in found,
+              "a banner predating min_side does not count when a non-default one is "
+              "asked for", str(sorted(found)))
+        # ... but the same log DOES count when we want the default it must have used.
+        found = folds_on_disk(tmp, 15, OURS)
+        check(5 in found, "and does count when the wanted value is the default",
+              str(sorted(found)))
+
+        check(folds_on_disk(tmp, 15, OURS, log=lambda m: None) is not None,
+              "the log callback is optional and does not change the result")
 
 
 def test_submit_command() -> None:
@@ -271,7 +335,10 @@ def test_chain_runs_to_completion() -> None:
         check(out.count("submitted job") == 3, "three chunks for 6 folds at 2 each",
               str(out.count("submitted job")))
         check("every fold has a best.json -- done" in out, "stops on completion")
-        folds = folds_on_disk(os.path.join(tmp, "runs"), 6)
+        folds = folds_on_disk(
+            tmp, 6, {"DATASET": "dataset_snap3", "CV_FOLDS": "6", "WIDTH": "128",
+                     "MIN_SIDE": "0"}
+        )
         check(sorted(folds) == list(range(6)), "all six folds on disk", str(sorted(folds)))
         check(len(set(folds.values())) == 3, "spread over three job ids",
               str(sorted(set(folds.values()))))
@@ -357,7 +424,7 @@ def main() -> int:
     print("=" * 70)
     for fn in (test_clean_finish, test_walltime_truncation, test_hard_kill,
                test_no_progress, test_pair_run, test_failed_hole,
-               test_folds_on_disk, test_submit_command,
+               test_folds_on_disk, test_other_sweeps_do_not_count, test_submit_command,
                test_chain_runs_to_completion, test_chain_stops_when_nothing_gained,
                test_chain_attach, test_chain_respects_max_jobs):
         fn()

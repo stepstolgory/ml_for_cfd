@@ -32,7 +32,14 @@ import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ML = os.path.dirname(HERE)
-GRIDS = ["64", "128", "256", "512", "1024"]
+# The grids the per-grid table walks. Kept as a DEFAULT rather than a constant since
+# 2026-08-11: it was hardcoded, so a sweep carrying any other grid had that grid
+# silently dropped from the table -- and the first comparison that mattered was
+# exactly one of those. `--min-side 0` adds 32^2, which is the whole point of the
+# ablation, and the table omitted it while still printing a `robust` headline that
+# included it. Same shape of bug as build_loader's hardcoded `caps` dict.
+# Now derived from what the two sweeps actually hold; see grids_in().
+DEFAULT_GRIDS = ["64", "128", "256", "512", "1024"]
 T95 = {4: 2.776, 9: 2.262, 14: 2.145, 19: 2.093}
 
 
@@ -97,11 +104,15 @@ def load(job: str, tag: str | None = None) -> dict[int, dict]:
         # One log per job id, so a resumed sweep needs every job's log read -- the
         # held-out Re for folds 12-14 lives in the RESUMING job's log, not the
         # original's, and without it the partition check below silently degrades.
-        for pat in (f"cfd-cv-gpu-{j}.out", f"cfd-capacity-gpu-{j}.out",
-                    f"cfd-correction-{j}.out"):
-            path = os.path.join(ML, "logs", pat)
-            if not os.path.exists(path):
-                continue
+        # Globbed, not a fixed list: correction_cv_exc.slurm writes cfd-cv-exc-<j>.out
+        # and the fixed list quietly missed it, which turns the partition CHECK below
+        # into a warning and lets two sweeps be compared without anyone verifying they
+        # hold out the same Re -- the one thing this script refuses to do.
+        for path in sorted(
+            glob.glob(os.path.join(ML, "logs", f"cfd-cv-*-{j}.out"))
+            + glob.glob(os.path.join(ML, "logs", f"cfd-capacity-gpu-{j}.out"))
+            + glob.glob(os.path.join(ML, "logs", f"cfd-correction-{j}.out"))
+        ):
             fold = None
             for ln in open(path, errors="replace"):
                 # Two banner formats, and missing the second is not harmless: without a
@@ -128,8 +139,11 @@ def load(job: str, tag: str | None = None) -> dict[int, dict]:
                 f"fold {f} appears in more than one of {jobs}. Two jobs claiming the "
                 f"same fold is ambiguous -- name only the jobs that make up one sweep.")
         best = json.load(open(os.path.join(d, "best.json")))
+        # Keyed by grid rather than positional, so two sweeps with different grid sets
+        # can still be compared on the grids they share -- and so the ones they do not
+        # share are visible instead of dropped.
         rec = dict(robust=best["improvement_robust"], dAmp=best["amp_log10"],
-                   per_grid=[best["per_grid"][g]["imp_med"] for g in GRIDS],
+                   per_grid={g: v["imp_med"] for g, v in best["per_grid"].items()},
                    re=held.get(f))
         sp = os.path.join(d, "shrink.json")
         if os.path.exists(sp):
@@ -220,16 +234,50 @@ def main(argv=None):
     if abs(mean(diffs)) < 2 * raw_sd:
         print(f"  NOTE this difference would NOT have resolved unpaired.")
 
-    print("\n  per grid (median improvement, candidate - baseline)")
+    # Grids ACTUALLY PRESENT, sorted numerically, not a hardcoded list.
+    b_grids = {g for f in folds for g in bf[f]["per_grid"]}
+    c_grids = {g for f in folds for g in cf[f]["per_grid"]}
+    shared = sorted(b_grids & c_grids, key=int)
+    only_b = sorted(b_grids - c_grids, key=int)
+    only_c = sorted(c_grids - b_grids, key=int)
+
+    print("\n  per grid, on the grids BOTH sweeps carry")
+    print("  (median column is the median over folds; diff is the mean of the paired")
+    print("   per-fold differences, so it is not the difference of the two medians)")
     print(f"    {'grid':>6} {'baseline':>9} {'candidate':>10} {'diff':>9} {'better in':>10}")
-    for i, g in enumerate(GRIDS):
-        b = [bf[f]["per_grid"][i] for f in folds]
-        c = [cf[f]["per_grid"][i] for f in folds]
+    for g in shared:
+        b = [bf[f]["per_grid"][g] for f in folds]
+        c = [cf[f]["per_grid"][g] for f in folds]
         pg = [y - x for x, y in zip(b, c)]
         bm = sorted(b)[len(b) // 2]
         cm = sorted(c)[len(c) // 2]
         print(f"    {g:>6} {bm:>9.3f} {cm:>10.3f} {mean(pg):>+9.4f} "
               f"{sum(1 for d in pg if d < 0):>7}/{n}")
+
+    if only_b or only_c:
+        # This is not a footnote. `robust` is a mean over per-grid medians, so a grid
+        # present in only one sweep enters that sweep's headline and not the other's:
+        # part of the reported difference is then definitional rather than a change in
+        # how well the shared grids are corrected. Say so, and show the grid.
+        print("\n  NOT SHARED -- these enter one sweep's `robust` and not the other's,")
+        print("  so part of the headline difference above is definitional:")
+        for g in only_b:
+            v = [bf[f]["per_grid"][g] for f in folds]
+            print(f"    {g:>6} baseline  only, median {sorted(v)[len(v) // 2]:.3f}")
+        for g in only_c:
+            v = [cf[f]["per_grid"][g] for f in folds]
+            print(f"    {g:>6} candidate only, median {sorted(v)[len(v) // 2]:.3f}")
+        # The apples-to-apples number: recompute each side's robust aggregate over the
+        # shared grids only, and pair that.
+        rb = [mean([bf[f]["per_grid"][g] for g in shared]) for f in folds]
+        rc = [mean([cf[f]["per_grid"][g] for g in shared]) for f in folds]
+        sd_ = sd([y - x for x, y in zip(rb, rc)])
+        print(f"\n  robust recomputed on the {len(shared)} SHARED grids only:")
+        print(f"    baseline {mean(rb):.4f}   candidate {mean(rc):.4f}   "
+              f"paired diff {mean(rc) - mean(rb):+.4f} +- {sd_:.4f}")
+        print("    Compare this with the headline `robust` line: if they disagree, the")
+        print("    difference is about which grids are IN the average, not about the")
+        print("    correction getting better or worse where both sweeps overlap.")
 
 
 if __name__ == "__main__":

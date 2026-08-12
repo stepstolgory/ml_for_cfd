@@ -79,6 +79,32 @@ from poisson import poisson_dirichlet
 DEFAULT_DILATIONS = (1, 2, 4, 8, 16, 32)
 
 
+def dilations_for(depth: int, spec: str | None = None) -> tuple[int, ...]:
+    """The per-block dilations. WRAPS by default; `spec` overrides explicitly.
+
+    The wrap is why depth 8 was a CAPACITY test and not a REACH test: blocks 7 and 8
+    take dilations 1 and 2 again, so the receptive field moved 257 -> 269 px and the
+    measured null (+0.0073) says nothing about reach. `--dilations 1:2:4:8:16:32:64:128`
+    at depth 8 gives RF = 1 + 2 + 4*255 + 2 = 1025, i.e. full coverage at 1024^2.
+
+    Kept as an override rather than a wider DEFAULT_DILATIONS on purpose. Dilation does
+    not change any parameter SHAPE, so a checkpoint trained under one schedule loads
+    silently under another and scores as though nothing happened -- widening the default
+    would retroactively re-interpret the existing depth-8 runs with no error anywhere.
+    """
+    if not spec:
+        return tuple(DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(depth))
+    vals = tuple(int(v) for v in str(spec).replace(":", ",").split(",") if v != "")
+    if len(vals) != depth:
+        raise SystemExit(
+            f"[config] --dilations lists {len(vals)} value(s) but --depth is {depth}. "
+            f"One dilation per block, in order."
+        )
+    if any(v < 1 for v in vals):
+        raise SystemExit(f"[config] --dilations must all be >= 1, got {vals}")
+    return vals
+
+
 class ResidualBlock(nn.Module):
     """Conv -> ReLU -> Conv -> (+input) -> ReLU, at a fixed dilation.
 
@@ -918,6 +944,16 @@ def parse_args():
     p.add_argument("--width", type=int, default=32)
     p.add_argument("--depth", type=int, default=6)
     p.add_argument(
+        "--dilations",
+        default=None,
+        help="Per-block dilations, one per --depth, colon- or comma-separated. The "
+        "default WRAPS (1,2,4,8,16,32), which is why depth 8 moved the receptive field "
+        "only 257 -> 269 px and measured as a capacity test rather than a reach test. "
+        "'1:2:4:8:16:32:64:128' at depth 8 gives RF 1025 -- full coverage at 1024^2. "
+        "Recorded in the checkpoint, because dilation changes no parameter shape and a "
+        "mis-rebuilt model would load and score with no error anywhere.",
+    )
+    p.add_argument(
         "--padding-mode",
         choices=["replicate", "zeros", "reflect", "circular"],
         default="replicate",
@@ -1491,9 +1527,7 @@ def main():
             "vector, so --no-params drops it silently. Pass "
             "--no-convergence-feature as well if that is what you want."
         )
-    dilations = tuple(
-        DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth)
-    )
+    dilations = dilations_for(args.depth, args.dilations)
     model = (
         CorrectionResNet(in_channels, args.width, dilations, args.padding_mode)
         .to(device)
@@ -1503,7 +1537,8 @@ def main():
     print(
         f"[config] precision={args.precision} width={args.width} depth={args.depth} "
         f"in_ch={in_channels} params={n_params / 1e3:.0f}k "
-        f"receptive_field={model.receptive_field} loss={args.loss} "
+        f"receptive_field={model.receptive_field} "
+        f"dilations={','.join(str(d) for d in dilations)} loss={args.loss} "
         f"padding={args.padding_mode} laplacian={args.use_laplacian} "
         f"r_sp={args.use_r_sp} target={args.target} "
         f"snapshots={args.snapshots} convergence={args.use_convergence} "

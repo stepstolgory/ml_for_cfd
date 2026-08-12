@@ -116,12 +116,16 @@ def analyse(model, loader, device, dtype, args, rp_stats, amp_mean, amp_std):
         # orders of magnitude larger, and without this column a reader cannot tell
         # which rows are which. Absent for checkpoints predating the flag.
         snap = batch.get("snapshot")
+        # Absent only for a batch built by something that predates the key; every
+        # dataset built here emits it.
+        gkey = batch.get("geom_key")
         for i, g in enumerate(batch["grid_nx"].tolist()):
             rows.append(
                 {
                     "grid": int(g),
                     "re": float(rp[i, 0]),
                     "snap": int(snap[i]) if snap is not None else 0,
+                    "geom": gkey[i] if gkey is not None else "",
                     "dAmp": d[i],
                     **{k: s[i] for k, s in scores.items()},
                 }
@@ -155,6 +159,26 @@ def report(rows, label):
         med = [float(np.median([r[k] for r in rows if r["grid"] == g])) for g in grids]
         agg[k] = float(np.mean(med))
         print(f"{k:<13}" + "".join(f"{v:>9.3f}" for v in med) + f"{agg[k]:>9.3f}")
+
+    # Per geometry, but only when there is more than one -- on a single-geometry split
+    # this would be the ROBUST line again under a different heading, and the table is
+    # byte-identical to every previous run's without it.
+    geoms = sorted({r.get("geom", "") for r in rows} - {""})
+    if len(geoms) > 1:
+        print(f"\n{'geometry':<26}{'n':>4}{'actual':>9}{'true amp':>10}{'true shape':>12}")
+        for gk in geoms:
+            sub = [r for r in rows if r.get("geom") == gk]
+            gg = sorted({r["grid"] for r in sub})
+            line = f"{gk:<26}{len(sub):>4}"
+            for k in keys:
+                med = [float(np.median([r[k] for r in sub if r["grid"] == g]))
+                       for g in gg]
+                line += f"{float(np.mean(med)):>9.3f}" if k == "actual" else \
+                        f"{float(np.mean(med)):>10.3f}" if k == "true amp" else \
+                        f"{float(np.mean(med)):>12.3f}"
+            print(line)
+        print("  (same robust aggregate, computed within each geometry. On a model "
+              "trained\n   on several, this is where a held-out geometry shows itself.)")
 
     print(
         f"\nmarginal value of fixing the AMPLITUDE head: "
@@ -306,6 +330,10 @@ def main(argv=None):
         "change between them.",
     )
     p.add_argument("--num-workers", type=int, default=0)
+    p.add_argument("--device", default="cpu", choices=["cpu", "cuda"],
+                   help="Where to run the forward passes. CPU is fine to 1024^2; "
+                        "2048^2 needs cuda -- a dilated convolution over 4.19 M pixels "
+                        "is what made a 12 h CPU job finish nothing.")
     p.add_argument(
         "--plot",
         nargs="?",
@@ -389,7 +417,7 @@ def main(argv=None):
 
     # Imported after set_dataset so the index path resolves from the final config.
     from cfd_resnet import (
-        DEFAULT_DILATIONS,
+        dilations_for,
         N_PARAMS_BASE,
         N_PARAMS_CONVERGENCE,
         N_PARAMS_GEOM,
@@ -413,13 +441,31 @@ def main(argv=None):
 
     args = SimpleNamespace(**a)
     args.num_workers = cli.num_workers
-    device = torch.device("cpu")
+    # CPU was hardcoded here until 2026-08-11, on the reasoning that scoring is one
+    # forward pass per pair and needs no GPU slot. That holds to 1024^2 and breaks at
+    # 2048^2: the trunk's dilations reach 32, and a dilated convolution over 4.19 M
+    # pixels falls off the CPU's fast path badly enough that a 12 h serial job scored
+    # the validation split and none of the nine test pairs. Same weights, same result
+    # -- the only difference is where the convolutions run.
+    if cli.device == "cuda" and not torch.cuda.is_available():
+        raise SystemExit(
+            "[device] --device cuda but torch.cuda.is_available() is False. On ARCHER2 "
+            "this needs a GPU allocation and the pytorch GPU module; on a login node it "
+            "will never be true."
+        )
+    device = torch.device(cli.device)
     dtype = torch.float64 if args.precision == "f64" else torch.float32
 
     # Snapshot policy has to be reproduced too, or the conditioning statistics are
     # rebuilt from the wrong training set. 'none' for anything predating the flag.
     args.snapshots = a.get("snapshots", "none")
     args.use_convergence = a.get("use_convergence", False)
+    # Defaulted HERE, not down at the in_channels block: rp_train below reads
+    # use_geom_params, and `args` is a SimpleNamespace rebuilt from the checkpoint, so
+    # a flag absent from an older run raises AttributeError rather than being False.
+    # Setting them late meant every pre-2026-08-11 checkpoint crashed on this path.
+    args.use_geom_plane = a.get("use_geom_plane", False)
+    args.use_geom_params = a.get("use_geom_params", False)
     # A checkpoint trained on POOLED sweeps has to be rebuilt from the same pool, or
     # rp_stats is fitted on a fraction of the training set and the split is a
     # different one. `datasets` is absent on every single-sweep checkpoint.
@@ -507,7 +553,12 @@ def main(argv=None):
         torch.tensor(rp_train.mean(0), device=device, dtype=dtype),
         torch.tensor(rp_train.std(0) + 1e-8, device=device, dtype=dtype),
     )
-    amp_mean, amp_std = (torch.tensor(x, dtype=torch.float64) for x in ck["amp_stats"])
+    # On `device`, not implicitly on CPU: correction_variants multiplies them into
+    # fields that now live wherever --device says, and a CPU scalar there is a silent
+    # per-sample transfer at best and a device mismatch at worst.
+    amp_mean, amp_std = (
+        torch.tensor(x, dtype=torch.float64, device=device) for x in ck["amp_stats"]
+    )
     print(f"  amp_stats: mean={amp_mean.item():.4f} std={amp_std.item():.4f}")
 
     # Every flag that changes the input stack or the architecture needs a default here,
@@ -522,12 +573,8 @@ def main(argv=None):
     # this off `args`.
     args.target = a.get("target", "c")
 
-    # Geometry channels, defaulted for every checkpoint written before they existed --
-    # same rule as the flags above: a flag absent from an old run raises on attribute
-    # access, it is not merely False.
-    args.use_geom_plane = a.get("use_geom_plane", False)
-    args.use_geom_params = a.get("use_geom_params", False)
-
+    # (use_geom_plane / use_geom_params are defaulted much earlier -- rp_train needs
+    # them before this point.)
     in_ch = 1 + (2 if args.use_velocity else 0) + (2 if args.use_coords else 0)
     if args.use_params:
         in_ch += N_PARAMS_BASE
@@ -537,19 +584,22 @@ def main(argv=None):
     in_ch += 1 if args.use_r_sp else 0
     in_ch += 1 if args.target == "dzeta" else 0  # zeta_sp; mirrors cfd_resnet.main()
     in_ch += 1 if args.use_geom_plane else 0
-    dil = tuple(
-        DEFAULT_DILATIONS[i % len(DEFAULT_DILATIONS)] for i in range(args.depth)
-    )
+    # From the checkpoint when it records them, else the legacy wrap. This one cannot
+    # be caught by load_state_dict: dilation changes no parameter shape, so rebuilding
+    # a 1:2:4:8:16:32:64:128 model as the wrapped 1,2,4,8,16,32,1,2 loads cleanly and
+    # scores a different receptive field with nothing in the log looking wrong.
+    dil = dilations_for(args.depth, a.get("dilations"))
     # Checkpoints written before --padding-mode existed were all trained with zero
     # padding, which is no longer the default. Without this fallback every run up to
     # 14519841 would be silently re-analysed under the wrong architecture.
     pad = a.get("padding_mode", "zeros")
-    model = CorrectionResNet(in_ch, args.width, dil, pad).to(dtype)
+    model = CorrectionResNet(in_ch, args.width, dil, pad).to(dtype).to(device)
     print(
         f"  rebuilt: in_ch={in_ch} width={args.width} depth={args.depth} "
         f"padding={pad} laplacian={args.use_laplacian} r_sp={args.use_r_sp} "
         f"target={args.target} convergence={args.use_convergence} "
-        f"geom_plane={args.use_geom_plane} geom_params={args.use_geom_params}"
+        f"geom_plane={args.use_geom_plane} geom_params={args.use_geom_params} "
+        f"dilations={','.join(str(d) for d in dil)} rf={model.receptive_field}"
     )
     model.load_state_dict(ck["model"])
     model.eval()

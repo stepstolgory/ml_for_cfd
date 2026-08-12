@@ -112,6 +112,7 @@ def run_chunk(cli, grid, re, tag):
         "--test-grids", str(grid),
         "--test-re-values", str(re),
         "--num-workers", str(cli.num_workers),
+        "--device", cli.device,
         "--out-tag", tag,
     ]
     if cli.test_scales:
@@ -192,6 +193,10 @@ def main(argv=None):
     p.add_argument("--num-workers", type=int, default=0,
                    help="Passed through. Keep at 0: a worker holds its own copy of the "
                         "batch, which is the thing being rationed here.")
+    p.add_argument("--device", default="cpu", choices=["cpu", "cuda"],
+                   help="Passed through to analyse_checkpoint. On cuda the memory "
+                        "pressure this script exists to manage largely goes away, but "
+                        "the per-chunk json still means a killed job keeps its work.")
     p.add_argument("--resume", action="store_true",
                    help="Skip chunks whose json already exists.")
     p.add_argument("--clean", action="store_true",

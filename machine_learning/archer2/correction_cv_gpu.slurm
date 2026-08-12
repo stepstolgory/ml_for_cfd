@@ -110,6 +110,13 @@ FOLD_START=${FOLD_START:-0} # resume point if a previous job ran out of time
 FOLD_LIST=${FOLD_LIST:-}
 WIDTH=${WIDTH:-64}
 DEPTH=${DEPTH:-6}
+
+# Per-block dilations, one per DEPTH, COLON-separated (--export splits on commas).
+# Empty = the wrapping default. DEPTH=8 with DILATIONS=1:2:4:8:16:32:64:128 is the
+# REACH test; the wrap made the earlier depth-8 arm a CAPACITY test (257 -> 269 px).
+DILATIONS=${DILATIONS:-}
+DIL_ARG=""
+if [ -n "${DILATIONS}" ]; then DIL_ARG="--dilations ${DILATIONS}"; fi
 EPOCHS=${EPOCHS:-60}
 LR=${LR:-1e-4}
 LOSS=${LOSS:-mse}
@@ -216,7 +223,8 @@ echo "[cv] dataset=${DATASET} folds=${CV_FOLDS} from=${FOLD_START} width=${WIDTH
   "laplacian=${LAPLACIAN} r_sp=${R_SP} snapshots=${SNAPSHOTS} target=${TARGET}" \
   "use_params=${PARAMS} convergence=${CONVERGENCE} min_side=${MIN_SIDE}" \
   "fold_list=${FOLD_LIST:-none} datasets=${DATASETS:-none}" \
-  "geom_plane=${GEOM_PLANE} geom_params=${GEOM_PARAMS}"
+  "geom_plane=${GEOM_PLANE} geom_params=${GEOM_PARAMS}" \
+  "dilations=${DILATIONS:-default}"
 echo "[cv] walltime budget ${WALL_SECONDS}s, reserving ${RESERVE}s"
 
 # --- sanity check: is a GPU actually visible? --------------------------------
@@ -272,6 +280,7 @@ for f in ${folds_to_run}; do
     --loss "${LOSS}" \
     --width "${WIDTH}" \
     --depth "${DEPTH}" \
+    ${DIL_ARG} \
     --padding-mode "${PADDING}" \
     ${LAP_ARG} \
     ${RSP_ARG} \
@@ -315,7 +324,7 @@ if [ -n "${remaining}" ]; then
   # The full knob set, not just FOLD_START. --export=ALL propagates the SUBMITTING
   # shell's environment, and a fresh login shell has none of these, so a resumed job
   # used to fall back to dataset_spdpconv/WIDTH=64/DEPTH=6/SNAPSHOTS=none silently.
-  echo "[cv] Resume with:  sbatch --export=ALL,DATASET=${DATASET},DATASETS=${DATASETS},CV_FOLDS=${CV_FOLDS},${resume_folds},WIDTH=${WIDTH},DEPTH=${DEPTH},EPOCHS=${EPOCHS},PADDING=${PADDING},LOSS=${LOSS},SNAPSHOTS=${SNAPSHOTS},TARGET=${TARGET},LAPLACIAN=${LAPLACIAN},R_SP=${R_SP},PARAMS=${PARAMS},CONVERGENCE=${CONVERGENCE},MIN_SIDE=${MIN_SIDE},GEOM_PLANE=${GEOM_PLANE},GEOM_PARAMS=${GEOM_PARAMS} archer2/correction_cv_gpu.slurm"
+  echo "[cv] Resume with:  sbatch --export=ALL,DATASET=${DATASET},DATASETS=${DATASETS},CV_FOLDS=${CV_FOLDS},${resume_folds},WIDTH=${WIDTH},DEPTH=${DEPTH},EPOCHS=${EPOCHS},PADDING=${PADDING},LOSS=${LOSS},SNAPSHOTS=${SNAPSHOTS},TARGET=${TARGET},LAPLACIAN=${LAPLACIAN},R_SP=${R_SP},PARAMS=${PARAMS},CONVERGENCE=${CONVERGENCE},MIN_SIDE=${MIN_SIDE},GEOM_PLANE=${GEOM_PLANE},GEOM_PARAMS=${GEOM_PARAMS},DILATIONS=${DILATIONS} archer2/correction_cv_gpu.slurm"
   echo "[cv] Or cut --epochs: job 14545701 plateaued by epoch ~50."
   echo "[cv] Or let archer2/cv_chain.py do it: it watches the queue and resubmits."
 fi

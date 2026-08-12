@@ -144,9 +144,16 @@ def load(job: str | None):
     global NTRAIN, NPARAMS
     trains, held, curves = {}, {}, {}
     for one_job in jobs:
-        log = os.path.join(ML, "logs", f"cfd-cv-gpu-{one_job}.out")
-        if not os.path.exists(log):
+        # Any cfd-cv-* job name, not just cfd-cv-gpu: correction_cv_exc.slurm writes
+        # cfd-cv-exc-<job>.out. The old hardcoded name skipped that log silently -- the
+        # `continue` below is a legitimate "this job's log was not kept", so a name it
+        # cannot match looks identical to one that is genuinely absent, and every
+        # log-derived column (train_robust, gamma, held-out Re, the epoch curve) came
+        # back None while the best.json columns filled in normally.
+        candidates = sorted(glob.glob(os.path.join(ML, "logs", f"cfd-cv-*-{one_job}.out")))
+        if not candidates:
             continue
+        log = candidates[0]
         fold = None
         for ln in open(log, errors="replace"):
             m = re.search(r"\[cv\] fold (\d+)/", ln)
@@ -240,14 +247,20 @@ def main(argv=None):
     print(f"  {'fold':>5} {'held-out Re':>22} {'epoch':>6} {'robust':>8} "
           f"{'gamma':>6} {'damped':>8} {'train':>7} {'val/train':>10} "
           f"{'plateau':>8} {'+-sd':>7}")
+    # dict.get's default only applies when the KEY IS ABSENT. Every log-derived field
+    # here is present-but-None whenever the log could not be read, so `get(k, nan)`
+    # returned None and the format spec raised. Substitute on the VALUE.
+    def num(rec, key):
+        v = rec.get(key)
+        return float("nan") if v is None else v
+
     for f in folds:
         gap = f["robust"] / f["train_robust"] if f.get("train_robust") else float("nan")
         print(f"  {f['fold']:>5} {str(f['re'] or '?'):>22} {f['epoch']:>6} "
-              f"{f['robust']:>8.4f} {f.get('gamma', float('nan')):>6.2f} "
-              f"{f.get('damped', float('nan')):>8.4f} "
-              f"{f.get('train_robust', float('nan')):>7.4f} {gap:>10.2f} "
-              f"{f['plateau'] if f.get('plateau') is not None else float('nan'):>8.4f} "
-              f"{f['plateau_sd'] if f.get('plateau_sd') is not None else float('nan'):>7.4f}")
+              f"{f['robust']:>8.4f} {num(f, 'gamma'):>6.2f} "
+              f"{num(f, 'damped'):>8.4f} "
+              f"{num(f, 'train_robust'):>7.4f} {gap:>10.2f} "
+              f"{num(f, 'plateau'):>8.4f} {num(f, 'plateau_sd'):>7.4f}")
 
     print(f"\n  undamped : {m:.4f} +- {s:.4f}   95% CI [{lo:.4f}, {hi:.4f}]")
     damped = [f["damped"] for f in folds if f.get("damped") is not None]
