@@ -1,0 +1,7 @@
+[2026-08-11 16:00:14] [chain] logging to /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/logs/cv_chain_snap5_20260811-160014.log
+[2026-08-11 16:00:14] [chain] state    /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/cv_chain_snap5_20260811-160014.json
+[2026-08-11 16:00:14] [chain] 15 folds, knobs: DATASET=dataset_snap5,CV_FOLDS=15,WIDTH=128,DEPTH=6,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64
+[2026-08-11 16:00:14] [chain] already on disk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] (jobs ['14551869', '14562431', '14570159', '14597201', '14610381', '14630530', '14634553', '14655487', '14655490', '14709822'])
+[2026-08-11 16:00:14] [chain] missing: nothing -- sweep is complete
+[2026-08-11 16:00:14] [chain] every fold has a best.json -- done
+[2026-08-11 16:00:14] [chain] chain: (no jobs)

@@ -47,6 +47,7 @@ from data import (
     boundary_plane,
     geometry_features,
     geometry_from_key,
+    geometry_key,
     load_field,
     pairs_from_index,
 )
@@ -157,6 +158,11 @@ class CFDCorrectionDataset(Dataset):
         out["geom"] = torch.from_numpy(
             geometry_features(p.key, p.grid_nx, p.scale)
         )
+        # The geometry LABEL alongside the features, so a per-pair result can say which
+        # geometry it came from. Without it transfer_<sweep>.json records grid and Re
+        # but not the hole placement, which is readable only while a test sweep is one
+        # geometry -- and pooled scoring is the whole point of --datasets.
+        out["geom_key"] = geometry_key(p.key)
         return out
 
     @property

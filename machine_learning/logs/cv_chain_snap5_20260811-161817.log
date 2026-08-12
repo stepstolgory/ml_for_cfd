@@ -1,0 +1,23 @@
+[2026-08-11 16:18:17] [chain] logging to /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/logs/cv_chain_snap5_20260811-161817.log
+[2026-08-11 16:18:17] [chain] state    /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/cv_chain_snap5_20260811-161817.json
+[2026-08-11 16:18:17] [chain] 15 folds, knobs: DATASET=dataset_snap5,CV_FOLDS=15,WIDTH=128,DEPTH=6,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64
+[2026-08-11 16:18:18] [chain] ignoring folds from 9 other sweep(s) (14621620, 14634553, 14640469, 14646356, 14653101, 14655487, 14663389, 14699919, 14709822): DATASET: log says dataset_snap3, this sweep wants dataset_snap5
+[2026-08-11 16:18:18] [chain] ignoring folds from 3 other sweep(s) (14597201, 14610381, 14630530): DATASET: log says dataset_snap8, this sweep wants dataset_snap5
+[2026-08-11 16:18:18] [chain] ignoring folds from 5 other sweep(s) (14551869, 14562431, 14567818, 14570159, 14655490): DATASET: log says dataset_spdpconv, this sweep wants dataset_snap5
+[2026-08-11 16:18:18] [chain] missing: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+[2026-08-11 16:18:18] [chain] submitted job 14714355  FOLD_START=0  (1/4)
+[2026-08-11 16:18:18] [chain] job 14714355: PENDING
+[2026-08-11 19:28:36] [chain] job 14714355: RUNNING
+[2026-08-12 06:46:08] [chain] job 14714355: COMPLETED
+[2026-08-12 06:46:14]   log: done=[0, 1, 2, 3, 4, 5, 6, 7] failed=[] cut=[] deferred=[8, 9, 10, 11, 12, 13, 14] clean_exit=True
+[2026-08-12 06:46:14] [chain] job 14714355 ended COMPLETED: gained [0, 1, 2, 3, 4, 5, 6, 7], missing [8, 9, 10, 11, 12, 13, 14]
+[2026-08-12 06:46:16] [chain] submitted job 14720205  FOLD_START=8  (2/4)
+[2026-08-12 06:46:16] [chain] job 14720205: PENDING
+[2026-08-12 06:51:16] [chain] job 14720205: RUNNING
+[2026-08-12 16:42:10] [chain] job 14720205: COMPLETED
+[2026-08-12 16:42:15]   log: done=[8, 9, 10, 11, 12, 13, 14] failed=[] cut=[] deferred=[] clean_exit=True
+[2026-08-12 16:42:15] [chain] job 14720205 ended COMPLETED: gained [8, 9, 10, 11, 12, 13, 14], missing nothing
+[2026-08-12 16:42:15] [chain] every fold has a best.json -- done
+[2026-08-12 16:42:15] [chain] chain: 14714355,14720205
+[2026-08-12 16:42:15] [chain] Aggregate:  python summarise_cv.py runs/{14714355,14720205}_cv15f*/best.json
+[2026-08-12 16:42:15] [chain] Readout:    python diagnostics/cv_readout.py --job 14714355,14720205

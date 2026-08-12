@@ -188,7 +188,8 @@ resolution sweep, one re-test, and the write-up.
 
 | | |
 |---|---|
-| **The current best** | **`14621620 + 14634553`** — `dataset_snap3`, `--snapshots train`, width 128, depth 6, padding `zeros`, `--min-side 64`, 15 leave-one-Re-out folds. Plateau **0.5928 ± 0.2426**, 95 % CI **[0.4585, 0.7272]**, best-epoch 0.5242 ± 0.1785, and **0 of 15 folds above 1.0**. **Best fold is `f13`** (held-out Re 0.75), robust **0.2676**, plateau **0.2859 ± 0.0034** — that is the checkpoint to use for figures, decompositions and transfer scoring, `runs/14634553_cv15f13/best.pt`. |
+| **The current best** | **`14722007`** — `dataset_snap8`, `--snapshots train`, width 128, depth 6, padding `zeros`, `--min-side 64`, 15 leave-one-Re-out folds **in one job** (2026-08-12, the first run on the 4-way parallel `correction_cv_exc.slurm`). Plateau **0.5530 ± 0.1938**, 95 % CI **[0.4457, 0.6604]**, best-epoch 0.4822 ± 0.1518, **0 of 15 folds above 1.0**. **Best fold is `f13`** again (held-out Re 0.75), robust **0.2707** — `runs/14722007_cv15f13/best.pt`. **It beats the snap3 sweep on the same folds**: paired **−0.0420, CI [−0.0816, −0.0024], 10/15 better**, partitions verified 15/15. |
+| **The previous best, still the reference for every transfer number** | `14621620 + 14634553` — `dataset_snap3`, same knobs. Plateau **0.5928 ± 0.2426**, CI [0.4585, 0.7272]. Every Level 2 and Level 3 transfer result in this file was scored from its `f13` checkpoint, `runs/14634553_cv15f13/best.pt`, and **none of them has been re-scored on `14722007`** — so quote the snap8 plateau for Level 1 and the snap3 checkpoint for transfer, or re-run the transfer set. |
 | **Level 1 — MET** | Every Reynolds number improves, 0/15 folds ≥ 1.0. **Quote the plateau, 0.5928, not a fold.** The old headline **0.6240** (job 14562431) is the *no-snapshot* run on `dataset_spdpconv` and is superseded — but the two are on different datasets and are **not** directly comparable. The honest statement of the snapshot gain is the paired **−0.0681, CI [−0.1310, −0.0052], 13/15 folds** against `14567818`. |
 | **Level 2 — half met** | **Unseen grid sizes transfer.** `midscale_fixed` (96/192/384/768, none trained on) scores **0.4336** zero-shot against f13's **0.2676** validation, 54/68 pairs improving. **2048² is the open half** — see §5; it needs the RECL fix that landed 2026-08-07. |
 | **Level 3 — ANSWERED, and it is a no** | **Geometry does not transfer.** Zero-shot from f13, no retraining: `geomfar` **1.0114** (40/85 pairs improving), `mbase24_fixed` **1.3318** (21/68), `geomwide` **1.5199** (30/85) — all at or above "predict nothing". Doubling the inflow speed fails too, `vinfill2` **1.2433** (23/50). **The control passes exactly**: `spdpconv` restricted to f13's own held-out Re = 0.75 returns **0.2676** against a 0.2676 validation, gap −0.0. **Reproduced on a second checkpoint** (f0): 1.0191 / 1.3242 / 1.4222 / 1.2430 — the conclusion does not depend on which fold you score from. Full table on the **Transfer sheet** of `docs/ml_run_log.xlsx`. |
@@ -196,6 +197,7 @@ resolution sweep, one re-test, and the write-up.
 | **The structural reason** | **The model is trained on exactly one geometry.** All 408 rows of `dataset_snap3` are `rw5_rl15_bw5_bl10`. Feeding hole widths/locations as conditioning features would therefore be a **constant column** — `rp_stats` standardises it to 0 everywhere and no gradient ever flows through it, so nothing is learned to extrapolate *from*. It is not an information problem either: ψ_sp already determines the geometry uniquely. The fix is multi-geometry **training**, not more inputs. See "What to do next". **The machinery for it landed 2026-08-11 and is unrun**: `--datasets a,b,c` pools sweeps into one training set (the geometry is in every pair key), `--geom-plane` adds the Dirichlet boundary as a spatial channel, `--geom-params` adds five box-normalised conditioning features. Both geometry flags **abort** on a single-geometry training set rather than standardising a constant column to zero — the failure this row describes is now loud. Only 4 conditions exist to pool (`snap3`/`geomfar`/`geomwide`/`vinfill2`), and using `geomfar` or `geomwide` for training spends the Level 3 test set, so new sweeps are the next step. |
 | **Capacity and architecture — all closed** | Width **128**, depth **6**, padding **`zeros`**. 64 → 128 is −0.2053, CI [−0.264, −0.147], 15/15 folds — the only capacity change that ever separated. 128 → 256 is −0.0768, not separated. Depth 6 → 8 is +0.0073, not separated. **Padding `zeros` → `replicate` is +0.0293, CI [−0.0169, +0.0754], 5/15 better — not separated** (`14655487 + 14663389`, 15/15 folds, completed 2026-08-07). Three nulls in a row on the architecture; the ladder ends here. |
 | **Snapshots** | **Use them** — `--snapshots train`, paired −0.0681 (above). Report it as a **scheme**, not as extra data: `--snapshots train` also switches on the two convergence planes, and those planes are a *precondition*, not a bundled extra. Dropping them scores **above 7.0** on all 4 folds run (job 14653101). Caveat to quote alongside: the *damped* metric does not separate (−0.0443, CI [−0.1045, +0.0158]). |
+| **How many rungs — and "three is enough" is now RETRACTED** | **Eight beats three.** `snap8` against `snap3` on identical folds: paired **−0.0420, CI [−0.0816, −0.0024], 10/15 better**, damped −0.0373, CI [−0.0738, −0.0007] (`14722007` vs `14621620 + 14634553`, partitions verified 15/15). `snap3` existed because `snap8` was too expensive to finish sequentially; the 4-way parallel job finished it in 8.1 h and the fuller ladder wins. The margin is small — ~2× the σ = 0.019 paired floor, and the interval only just excludes zero — so quote the interval, not the point. `NSNAP=4` and `NSNAP=5` (queued) would say whether the gain is monotone in rungs or saturates. |
 | **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 resolves.** Paired, the floor is **σ = 0.019** — GPU non-determinism, measured by re-running one configuration twice. Pair everything that shares folds. Within-fold plateau scatter is 0.013–0.019, an order of magnitude below the fold-to-fold spread, and is **not** an error bar on a configuration. |
 | **Closed lines** | `--laplacian`, `--r-sp`, the ζ retarget (`--target dzeta`), `--no-params`, `--no-convergence-feature`, width 256, depth 8, **padding `replicate`**, `single_error` as a feature, box-size sweeps, `-wbbase 0`, and any sweep needing `re_in > 3.7`. Each with its measurement under "Questions that are settled". **Do not re-open.** |
 | **What is still open** | Three things, and only the first needs a sweep. **1. 2048²** (§5) — the last Level 2 axis, and the RECL fix it needs landed 2026-08-07. **2. The physics-loss re-test**, which was never run on fixed terms (the old rejection masked to Re = −1 while validation drew from the interior, so it could not see the effect it tested for). **3. The dilation-reach change** — `DEFAULT_DILATIONS` to `(1,2,4,8,16,32,64,128)`, the one architecture variant that is genuinely untested, since depth 8 moved the receptive field only 257 → 269 px. Everything else is answered. |
@@ -261,7 +263,7 @@ tables, the amplification ladder and the windowsize-bug detector this doubled as
 | dataset | role |
 |---|---|
 | **`dataset_snap3`** | **THE TRAINING SET.** 102 pairs + 306 snapshot rows (3 rungs) + ζ at every Re. Its converged SP half is bit-identical to `spdpconv`. |
-| `dataset_snap8` | Same sweep, 8 rungs (816 snapshot rows), 5.4 GB. Only if you need the fuller ladder; `snap3` answered the question it was built for. |
+| **`dataset_snap8`** | **THE TRAINING SET as of 2026-08-12.** Same sweep, 8 rungs (816 snapshot rows), 5.4 GB. Beats `snap3` on identical folds by a paired −0.0420. The line above saying `snap3` "answered the question it was built for" was true only while `snap8` was unaffordable. |
 | `dataset_spdpconv` | The no-snapshot baseline every pre-2026-08-04 number is on. Still the right comparison for anything historical. |
 | `dataset_5e6`, `dataset_converged`, `dataset_dpconv`, `dataset_snap4`, `dataset_snap4ws` | Superseded or defective. `converged`'s DP never converged at ≥512²; `dpconv` and `snap4` carry the windowsize bug; `snap4ws` has the v1 ladder. Absolute numbers from them are void — see HISTORY. |
 | **Test sets, never trained on** | `midscale_fixed` (unseen grids, the one that transfers), `geomfar`, `geomwide`, `mbase24_fixed` (geometry), `vinfill2` (doubled inflow). Their transfer scores are the Transfer sheet of `ml_run_log.xlsx`. |
@@ -322,52 +324,115 @@ Ordered by what the measurements support. Anything with an expected effect under
 
 ### Queued and ready to launch — 2026-08-11
 
-Six runs whose commands are settled and whose machinery is tested but **none of which has
-been run**. Every one is a single command; none needs a code change. Ordered by what each
-buys, not by cost.
+Runs whose commands are settled and whose machinery is tested. Every one is a single
+command; none needs a code change. Ordered by what each buys, not by cost.
 
-**None of these has a number yet.** They are listed here so the next session launches
-rather than re-derives, and every one of them should arrive in `ml_run_log.xlsx` before
-being quoted.
+**Status, 2026-08-11:** (a) is **run** — `--min-side 0` loses, the 64 gate stays, and its
+numbers are still owed here. Everything below it is **unrun**. They are listed so the next
+session launches rather than re-derives, and every one should arrive in
+`ml_run_log.xlsx` before being quoted.
 
-**a. `--min-side 0`** — the small-grid ablation this file has owed since 2026-08-04, to
-quantify the noise floor for the write-up. 15 folds, chained, everything else at the
-current best:
+**a. `--min-side 0`** — ~~queued~~ **RUN 2026-08-11, and the answer is more specific than
+"it is worse". Keep `--min-side 64` — but not because small grids poison training.**
+
+Job **`14699919`**, 12 of 15 folds (see the warning below). Plateau **0.6471 ± 0.2542**,
+95 % CI **[0.5033, 0.7909]**, 1/12 folds above 1.0; best-epoch robust 0.5776 ± 0.2018.
+
+Paired against `14621620 + 14634553` on the 12 common folds:
+
+| | diff | 95 % CI | folds better | verdict |
+|---|---|---|---|---|
+| robust | **+0.0363 ± 0.0708** | [−0.0037, +0.0764] | 3/12 | **not separated** |
+| damped | **+0.0553 ± 0.0886** | [+0.0052, +0.1054] | 2/12 | candidate worse |
+| robust, **shared grids only** | **+0.0029 ± 0.0834** | — | — | **nothing there** |
+
+**Read the third row.** On 64²–1024² — every grid both sweeps carry — including the small
+grids in training costs **+0.0029**, i.e. nothing measurable. The whole of the headline
+penalty is the 32² row entering an equal-weight average of six grids instead of five, at
+median **0.679** against 0.356–0.595 for the others. So the cost of `--min-side 0` is
+**definitional, not a training effect**: it is not that 32² data harms the model, it is
+that 32² is harder to correct and the metric weights it equally. That distinction matters
+for the write-up, and it is the opposite of what "the small grids hurt" would imply.
+
+The practical recommendation is unchanged — **keep `--min-side 64`**, because the headline
+number should not be dragged by a grid the deployment case does not care about. But
+`diagnose_residuals.py`'s cutoff is now known to be about *what the metric rewards* rather
+than about learnability being destroyed below 64.
+
+> **The arm is 12 folds, not 15, and the reason is a knob that went missing.** The chain's
+> second chunk, `14709822` (folds 12–14), ran at **`min_side = 64`** — the resume dropped
+> `MIN_SIDE` and it fell back to the default. Read off the checkpoints, not the banner:
+> those logs predate the `min_side=` field, which is exactly why it was added. Those three
+> folds are therefore a **replicate of the baseline configuration**, and score as one:
+> −0.0177 ± 0.0349 against `14621620 + 14634553`, not separated — a free confirmation of
+> the σ ≈ 0.019 re-run floor, and proof that they are not the ablation.
+>
+> To finish the arm, re-run those three at the right `MIN_SIDE`; 12–14 is a contiguous
+> tail, so `FOLD_START` alone expresses it:
+>
+> ```bash
+> cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,DATASET=dataset_snap3,CV_FOLDS=15,FOLD_START=12,WIDTH=128,DEPTH=6,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=0 archer2/correction_cv_gpu.slurm
+> ```
+>
+> **Sync `machine_learning_gpu/` first** (HANDOFF's second rsync). The deployed copy is
+> pre-2026-08-11: it has no `min_side` in its banner and no `FOLD_LIST`, and
+> `cv_chain.py` — which would have carried `MIN_SIDE` forward and made this impossible —
+> is not there at all.
+
+**a′. Five-fold CV at the current best** — the one run that separates *fold structure*
+from *configuration*, and the reason it matters is recorded in "What the model is for":
+the 5-fold number this project still quotes, **1.0324**, was measured at width 64 on
+`spdpconv` with no snapshots, and §3.14 of `model_fixes_explained.md` shows the same data
+and architecture giving 1.0324 or 0.7962 **depending only on the fold structure**. Nobody
+has since re-measured 5-fold on the configuration that produced the 0.5928 plateau:
 
 ```bash
-cd /work/e609/e609/smikoyan/machine_learning_gpu && nohup python3 archer2/cv_chain.py --tag minside0 --export DATASET=dataset_snap3,CV_FOLDS=15,WIDTH=128,DEPTH=6,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=0 >/dev/null 2>&1 &
+cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,DATASET=dataset_snap3,CV_FOLDS=5,WIDTH=128,DEPTH=6,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64 archer2/correction_cv_gpu.slurm
 ```
 
-Read it **paired** against `14621620 + 14634553` (plateau 0.5928), not unpaired — the
-folds are the same partition, and unpaired nothing below ~0.4 resolves. Expect the 32²
-and 64²-only rows to be worse; the question is what including them costs the rest.
+Five folds over 15 interior Re means **3 held out per fold**, so a fold can lose three
+adjacent Re and leave a 0.5-wide hole — roughly 4× the gap leave-one-out creates and ~8×
+what deployment ever faces. **It is therefore expected to be worse than 0.5928, and that
+is not a regression**: it is the same model measured against a harder question. What it
+buys is the size of that penalty at the current configuration, which is the direct test of
+the gap hypothesis (`corr(widest gap, robust) = +0.87`) and the honest error bar for
+anyone who reads a 5-fold number in the literature and wants to compare.
 
-**b. `dataset_snap8` at `--snapshots train`, 15 folds** — does the fuller 8-rung ladder
-beat the 3-rung one? `snap3` exists because `snap8` was too expensive to finish; this
-finishes it. **~2.9 h/fold estimated** (9× the training rows), so ~44 h ≈ 4 chunks — this
-is the run `cv_chain.py` was written for:
+~5 h at the measured ~3600 s/fold, so **one 12 h slot, no chaining**. Aggregate with
+`summarise_cv.py runs/<jobid>_cv5f*/best.json` and note the fold count when quoting the
+spread. **Do not pair it against the 15-fold sweep** — different partitions, so
+`paired_cv.py` will refuse it, correctly.
+
+**b. `dataset_snap8` at `--snapshots train`, 15 folds** — ~~queued~~ **RUN 2026-08-12,
+job `14722007`, and it is the new best.** Plateau **0.5530 ± 0.1938**, CI
+[0.4457, 0.6604], 0/15 above 1.0; paired against `snap3` **−0.0420, CI [−0.0816,
+−0.0024], 10/15 better**, partitions verified 15/15. See "How many rungs" in the table
+above.
+
+**All 15 folds landed in ONE job, in 8.1 h**, on the 4-way parallel
+`correction_cv_exc.slurm` — `group done in 7287s (slowest fold 7286s)`, so the four GPUs
+ran genuinely concurrently rather than serialising. Against ~30 h and 3 chunks
+sequentially on `gpu-shd`. **The estimate this entry used to carry was wrong**: it said
+~2.9 h/fold and ~44 h, from scaling a 13.6 s/epoch measurement; the measured fold is
+~2 h. Scale from a measured fold time on the same dataset, not from an epoch rate on a
+different one.
+
+**c. The deployment model — `--no-val` on `snap8`, 50 epochs.** The "combination of all
+folds": one model trained on 15/15 of the data rather than 14/15. ~2 h, one slot:
 
 ```bash
-cd /work/e609/e609/smikoyan/machine_learning_gpu && nohup python3 archer2/cv_chain.py --tag snap8 --max-jobs 6 --export DATASET=dataset_snap8,CV_FOLDS=15,WIDTH=128,DEPTH=6,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64 >/dev/null 2>&1 &
-```
-
-Not directly comparable with the `snap3` plateau — different training-set size, the same
-caveat as `spdpconv` → `snap3`. Quote the paired comparison against `14567818` the way the
-snapshot gain itself was quoted, or state the datasets differ.
-
-**c. The deployment model — `--no-val`, 55 epochs.** The "combination of all folds": one
-model trained on 15/15 of the data rather than 14/15. Fits one 12 h slot, no chaining:
-
-```bash
-cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,NO_VAL=1,DATASET=dataset_snap3,WIDTH=128,DEPTH=6,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64 archer2/correction_gpu.slurm
+cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,NO_VAL=1,DATASET=dataset_snap8,WIDTH=128,DEPTH=6,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64,EPOCHS=50 archer2/correction_gpu.slurm
 ```
 
 `PADDING=zeros` is passed explicitly because `correction_gpu.slurm` defaults to
-`replicate` while every CV sweep used `zeros`. **55 epochs, not 60**, because with no
-validation there is no epoch selection: the last epoch is the model, so the count is fixed
-in advance from the 15 folds' observed best epochs (50–57) and 14545701's plateau by ~50.
-**Its expected performance is the CV plateau 0.5928, CI [0.4585, 0.7272]** — it has no
-number of its own, by construction.
+`replicate` while every CV sweep used `zeros`. **50 epochs, not the script's 55**: with no
+validation there is no epoch selection, so the count is a commitment made in advance, and
+`14722007`'s folds chose 26–60 with **median 47**. (The 55 default was calibrated on
+`snap3`, whose folds chose 50–57; `snap8` has 2.25× the rows, so each epoch is 2.25× the
+gradient steps and the plateau arrives sooner in epoch count.) **Its expected performance
+is the snap8 plateau 0.5530, CI [0.4457, 0.6604]** — it has no number of its own, by
+construction, and that figure is conservative because it trains on 15/15 of the Re rather
+than 14/15.
 
 **d and e. Two solver sweeps, `NSNAP=4` and `NSNAP=5`** — the rungs between `snap3` and
 `snap8`, built exactly as `snap3` was (job 14618802: all defaults, `snapratio 1.4`). CPU,
@@ -385,6 +450,51 @@ Expect ~3.4 GB and ~3.9 GB (estimated from `snap3`'s 2.9 GB and `snap8`'s 5.4 GB
 per rung), 102 runs each, and index rows of 510 and 612. `OUTROOT` is **not** optional —
 the script's default is `dataset_snap3` itself. Then verify → `dataset.py qc`/`index` →
 `sweep_acceptance.py`, per "Preparing a new sweep".
+
+**Index them on a compute node, not the login node** — `qc` parses every field file and
+takes a while. One line, and `HOME` has to be redirected because `/home` is not mounted on
+compute nodes and `dataset.py` reaches matplotlib through `plotter`:
+
+```bash
+sbatch --account=e609 --partition=serial --qos=serial --job-name=snap5-index --time=04:00:00 --ntasks=1 --cpus-per-task=1 --mem=16G --output=/work/e609/e609/smikoyan/snap5-index-%j.out --wrap="export HOME=/work/e609/e609/smikoyan; export MPLCONFIGDIR=\$HOME/.cache/matplotlib; cd /work/e609/e609/smikoyan && module -q load pytorch/2.9.1a0 && source pyenvs/cfd-ml/bin/activate && python -u scripts/dataset.py qc data/datasets/dataset_snap5/inputs.dat && python -u scripts/dataset.py index data/datasets/dataset_snap5/inputs.dat"
+```
+
+**e′. Train on `snap4` and `snap5` — the snapshot-ladder density question.** With `snap3`
+(0.5928) and `snap8` queued at (b), these two make the ladder a **four-point curve at 3,
+4, 5 and 8 rungs** rather than two isolated points. That is the difference between "8 was
+not better than 3" and knowing *where* the return on more rungs stops:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu && nohup python3 archer2/cv_chain.py --tag snap4 --max-jobs 4 --export DATASET=dataset_snap4,CV_FOLDS=15,WIDTH=128,DEPTH=6,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64 >/dev/null 2>&1 &
+```
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu && nohup python3 archer2/cv_chain.py --tag snap5 --max-jobs 4 --export DATASET=dataset_snap5,CV_FOLDS=15,WIDTH=128,DEPTH=6,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64 >/dev/null 2>&1 &
+```
+
+**Run them one at a time** — `MaxJobsPerUser = 1` on `gpu-shd`, so two chains would simply
+queue behind each other while both watchers poll, and `MaxSubmitJobsPerUser = 2` makes the
+second chain's `sbatch` fail (the watcher survives that and retries, but it is a slot the
+first chain wanted).
+
+**Cost, estimated from the measured ~3600 s/fold on `snap3`**, scaling by training rows at
+`--min-side 64` (85 converged + 85 per rung): `snap4` ≈ 425 rows, **~1.25×** → ~4500 s/fold
+→ ~19 h → **2 chunks**; `snap5` ≈ 510 rows, **~1.5×** → ~5400 s/fold → ~23 h → **2 chunks**.
+Estimated, not measured — the header's own snap8 figure was derived a different way and
+came out higher, so read the first fold's timing before trusting the chunk count.
+
+**These ARE pairable with each other and with `snap3`/`snap8`.** All four sweeps carry the
+same 17 Re, so `cv_folds_re` gives the identical partition and `paired_cv.py` will accept
+them — the folds hold out the same Reynolds numbers. What changes is the training-set
+size, which is precisely the variable under test:
+
+```bash
+cd ~/summer_internship/machine_learning && ../.venv/bin/python diagnostics/paired_cv.py --baseline 14621620,14634553 --candidate <snap4 job ids>
+```
+
+Quote the ladder as a curve of paired differences against `snap3`, not as four independent
+plateaus — the plateaus are on different training sets and comparing them directly is the
+same mistake as reading `snap3`'s 0.5928 against `spdpconv`'s 0.6240.
 
 **f. Multi-geometry training, first pass.** The machinery landed 2026-08-11 (`--datasets`,
 `--geom-plane`, `--geom-params`); this is the run that exercises it. Only **four**
@@ -429,6 +539,29 @@ correction's rms radius is **284 px** against a 257 px receptive field, and the 
 comes out **2.7 % broader** with the error on the blob's flank, not the border. The catch
 is that one set of weights serves 32²–1024², so a dilation of 128 lands entirely in
 padding at 32²; it would need `replicate` and probably `--min-side 128`.
+
+**The knob now exists** (`--dilations`, 2026-08-12; `DILATIONS=` colon-separated on both
+CV scripts), and the run is ready:
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,DATASET=dataset_snap8,CV_FOLDS=15,WIDTH=128,DEPTH=8,DILATIONS=1:2:4:8:16:32:64:128,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64 archer2/correction_cv_exc.slurm
+```
+
+**Read `receptive_field=` in the `[config]` banner** — 1025 means the reach test ran, 269
+means the knob did not take and you are repeating the capacity test. It is **two
+variables** against `14722007` (depth *and* schedule), which is acceptable only because
+depth 8 alone is already measured null (+0.0073, CI [−0.0346, +0.0493]); say it that way
+rather than calling it clean. Kept at `MIN_SIDE=64` and `PADDING=zeros` deliberately so it
+pairs exactly against `14722007`; if it wins, the follow-up is `MIN_SIDE=128` with
+`replicate`.
+
+> **`--dilations` is a flag and not a wider `DEFAULT_DILATIONS` for a reason.** Dilation
+> changes no parameter *shape*, so a checkpoint trained under one schedule loads cleanly
+> under another and scores a different receptive field with nothing erroring anywhere.
+> Widening the default would have retroactively re-interpreted the existing depth-8 runs
+> (14640469, 14646356). The schedule is recorded in the checkpoint and
+> `analyse_checkpoint.py` rebuilds from it, falling back to the legacy wrap for anything
+> older.
 
 ### After the freeze — the one direction the Level 3 result points at
 
@@ -509,9 +642,11 @@ but four orders below the σ = 0.019 paired floor. Peak memory at 2048² is stil
 if a chunk dies with exit 137 the answer is swap or a compute node, not smaller chunks.
 ### Also owed, none of them urgent, none of them before the freeze
 
-- **An ablation with the small grids included** (`--min-side 0`), to quantify the noise
-  floor for the write-up. A genuine finding, not just a bug fix. **The command is ready —
-  see "Queued and ready to launch", item (a).**
+- ~~**An ablation with the small grids included** (`--min-side 0`)~~ — **done 2026-08-11,
+  job 14699919.** Keep `--min-side 64`, but the finding is that the penalty is
+  definitional (+0.0029 on shared grids; 32² enters the average at 0.679), not that the
+  small grids harm training. Item (a) has the table. **12 of 15 folds** — the last three
+  ran at the wrong `MIN_SIDE` and need redoing.
 - **Denser Re spacing** — the gap hypothesis (`corr(widest gap, robust) = +0.87`) has made
   one correct out-of-sample prediction and this would be its next. Snapshots attacked the
   same problem (too little data) from a different direction and **worked**, so check
@@ -1123,6 +1258,8 @@ Every row is something that actually happened.
 | Test sweep evaluates suspiciously *well* | `_reroot` rebuilding paths under the training sweep's directory | Fixed 2026-08-04 by the scoped `data._dataset_dir`; `test_final.py` asserts it and is the canary |
 | Job dies at import with a numpy ABI `ValueError` | A pandas import reached the training path | `test_final.py` reproduces it; keep `cfd_resnet.py` free of pandas/scipy |
 | `[cv] 0 of N folds completed` in ~80 s | `FOLD_START` ≥ `CV_FOLDS`, so `seq` produced nothing | Job 14629554 did exactly this; check the resume index. `cv_chain.py` stops on it rather than resubmitting — a chunk that gains no fold would otherwise loop forever |
+| A tool reports `None`/`nan` columns, or "sweep is complete" when it is not | Something hardcoded `cfd-cv-gpu-<job>.out`, and `correction_cv_exc.slurm` writes `cfd-cv-exc-`. Fixed in `cv_readout.py`, `paired_cv.py` and `cv_chain.py` (2026-08-12) — **check any new tool that opens a job log by name** |
+| `cv_chain.py` says a fresh sweep is already complete | It counted fold directories from OTHER sweeps: `runs/*_cv15f*` carries the job id and fold index and nothing about the configuration | Fixed 2026-08-12: each fold is matched against its own job's `[cv]`/`[config]` banners, and `min_side` against its `best.json` grid keys. It now prints one `ignoring folds from N other sweep(s)` line per reason |
 | `cv_chain.py` stops saying "chunk gained no folds" | The chunk it submitted produced no new `best.json` — wrong resume index, or the job died early | Read `logs/cfd-cv-gpu-<jobid>.out`. This is the guard working; do not just raise `--max-jobs` |
 | Solver silently ignores a flag | The argument parser has **no `case default`** | Check `run_conditions.txt` and `strings` on the binary, never the log alone. The binary is per-job now: read `build_dir` off the `[sweep]` banner |
 | `[data] --target dzeta needs a vorticity dump` | Sweep has no ζ | Use `snap3`/`snap8`; `spdpconv` has none and is the slurm default |
@@ -1227,10 +1364,11 @@ command above is written for Machine B.
    folds above 1.0; the best fold is **f13**, `runs/14634553_cv15f13/best.pt`, which is the
    checkpoint to use for figures and transfer scoring. Unseen grid sizes transfer;
    geometry does not. Then **"What to do next"** — which now opens with **"Queued and
-   ready to launch"**, six settled commands (the `--min-side 0` ablation, `snap8` at 15
-   folds, the `--no-val` deployment model, the `NSNAP=4`/`NSNAP=5` sweeps, and the first
-   multi-geometry run). **Launch from there rather than re-deriving a command**; none has
-   been run and none needs a code change.
+   ready to launch"**, settled commands with the caveat that decides how to read each
+   (5-fold at the current best, `snap8` at 15 folds, the `--no-val` deployment model, the
+   `NSNAP=4`/`NSNAP=5` sweeps, and the first multi-geometry run). **Launch from there
+   rather than re-deriving a command**; none needs a code change. Item (a),
+   `--min-side 0`, is the only one run so far — it lost, and the 64 gate stays.
 2. `docs/model_fixes_explained.md` — why each change was made, with the transferable rule
    behind it. **§0 first**: it lists which of this project's conclusions were wrong. Then
    §3.13–3.15, the three lessons that cost the most time (noise floor, cross-validating the
@@ -1316,7 +1454,7 @@ Returning them by default would silently change the numbers in every diagnostic.
 |---|---|---|
 | `--width` / `--depth` | 64 / 6 | **Use width 128.** 64 → 128 is −0.2053, 15/15 folds; 128 → 256 does not separate |
 | `--padding-mode` | `replicate` | `zeros` reproduces runs up to 14519841, and is what the current best used |
-| `--min-side` / `--max-side` | — | Grid filter. `--min-side 64` is the learnability gate from `diagnose_residuals.py` |
+| `--min-side` / `--max-side` | — | Grid filter. **Keep `--min-side 64`.** The `--min-side 0` arm (job 14699919, 12 folds) is +0.0363, CI [−0.0037, +0.0764] — **not separated** — and on the shared grids +0.0029, i.e. nothing. The cost is that 32² joins the equal-weight grid average at median 0.679, not that small grids harm training. See "Queued and ready to launch" (a) |
 | `--cv-folds` / `--fold` | 0 / 0 | K disjoint exhaustive folds over interior Re; overrides `--held-out-re` |
 | `--held-out-re-values RE …` | `None` | Validate on these exact Re. **The only way to hold out an endpoint** — the other two draw from the interior by design, so neither can measure extrapolation past the sampled range |
 | `--amp-shrink` | `None` | Damping γ. `None` fits it on train after training; `1.0` disables |
@@ -1326,6 +1464,8 @@ Returning them by default would silently change the numbers in every diagnostic.
 | `--laplacian` | off | `lap(psi_sp)` as a plane. **No effect** (+0.0125), closed |
 | `--r-sp` | off | `lap(psi_sp) − zet_sp` as a plane. **A real small cost** (+0.0478), closed. Requires a ζ dump; aborts listing the Re that lack it |
 | `--target c\|dzeta` | `c` | `dzeta` retargets at `ζ_dp − ζ_sp`. **Refuted** (2.716 against 0.6240), closed |
+| `--dilations` | wraps `(1,2,4,8,16,32)` | Per-block dilations, one per `--depth`, colon- or comma-separated. **The default wrap is why depth 8 measured as a capacity test** — blocks 7–8 got dilations 1 and 2, RF 257 → 269. `1:2:4:8:16:32:64:128` gives **RF 1025**. Recorded in the checkpoint and rebuilt from it: dilation changes no parameter shape, so a mismatch loads silently |
+| `--device cpu\|cuda` | `cpu` | *(`analyse_checkpoint.py`)* Where the forward passes run. CPU is fine to 1024²; **2048² needs `cuda`** — a 12 h serial job scored the val split and none of the nine test pairs, because a dilated convolution over 4.19 M pixels falls off the CPU's fast path |
 | `--no-val` | off | **Train on every pair — the deployment model, no validation split.** There is then nothing to select an epoch on, so `--epochs` is fixed in advance and the LAST epoch is the model (written every epoch, so a killed job still leaves weights). The checkpoint carries `val: null` and `no_val: true`, and `analyse_checkpoint.py` **refuses `--split val`** on it. **Such a run has no score and cannot be given one** — quote the CV plateau. Added 2026-08-11, unrun |
 | `--datasets a,b,c` | — | **Pool several sweeps into one training set.** The hole geometry lives in each pair key, so this is what puts more than one geometry in training. Each sweep is read under its own path scope; a repeated key aborts. Overrides `--dataset` for the data. Added 2026-08-11, unrun |
 | `--geom-plane` | off | Hole geometry as an input **plane** — the Dirichlet ψ ring folded onto the border cells (`data.boundary_plane`), normalised to [0,1]. Aimed at the **shape** head, which the oracle blames for the geometry failure. Added 2026-08-11, unrun |
@@ -1353,9 +1493,21 @@ Returning them by default would silently change the numbers in every diagnostic.
 
 ### GPU trainer — `machine_learning/archer2/correction_cv_gpu.slurm`
 
-`DATASET CV_FOLDS FOLD FOLD_START FOLD_LIST WIDTH DEPTH EPOCHS LR LOSS PADDING MIN_SIDE
-SNAPSHOTS TARGET LAPLACIAN R_SP PARAMS CONVERGENCE`, and `HELD_RE` on
-`correction_gpu.slurm`.
+`DATASET DATASETS CV_FOLDS FOLD FOLD_START FOLD_LIST WIDTH DEPTH DILATIONS EPOCHS LR LOSS
+PADDING MIN_SIDE SNAPSHOTS TARGET LAPLACIAN R_SP PARAMS CONVERGENCE GEOM_PLANE
+GEOM_PARAMS`, plus `HELD_RE` and `NO_VAL` on `correction_gpu.slurm` and `PARALLEL` and
+`LAUNCHER` on `correction_cv_exc.slurm`.
+
+**`archer2/correction_cv_exc.slurm` runs FOUR FOLDS AT A TIME** on an exclusive GPU node,
+one per GPU, 8 cores each. Same trainer, same knobs, same artefacts — `cv_chain.py` drives
+it with `--slurm-script archer2/correction_cv_exc.slurm` and folds from either script are
+interchangeable. **Measured 2026-08-12 on `14722007`: 15 folds in 8.1 h**, `group done in
+7287s (slowest fold 7286s)`, against ~30 h and 3 chunks sequentially. Per fold-hour the
+cost is identical to `gpu-shd` — an exclusive node is 4× the charge for 4× the work — so
+the choice is wall-clock, not budget. Each fold writes its own `train.log` and the script
+replays them **in fold order** at group end, because `collect_runs.py` attributes epochs
+to folds by splitting on the `[cv] fold N/M` marks and interleaved output would
+mis-attribute every parsed metric.
 
 **`FOLD_LIST` is colon-separated and overrides `FOLD_START`.** `FOLD_START` can only
 express a contiguous tail, which is the shape walltime truncation leaves. A fold that

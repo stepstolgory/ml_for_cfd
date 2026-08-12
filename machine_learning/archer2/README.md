@@ -254,6 +254,46 @@ Behaviour is covered by `../diagnostics/tests/test_cv_chain.py`, which runs the 
 loop against stubbed `sbatch`/`squeue`/`sacct` and parses the real logs in
 `machine_learning/logs/`.
 
+## 8b. Four folds at a time, on an exclusive node
+
+`gpu-exc` allocates a whole node — 4 GPUs, 32 cores — and charges for all of it, so
+running one fold there costs 4× the node-hours of `gpu-shd` and finishes no sooner.
+`archer2/correction_cv_exc.slurm` runs folds in **groups of 4**, one per GPU, which is
+the same node-hours you are already being charged for ~4× the throughput.
+
+```bash
+cd /work/e609/e609/smikoyan/machine_learning_gpu
+sbatch --export=ALL,DATASET=dataset_snap8,CV_FOLDS=15,WIDTH=128,SNAPSHOTS=train archer2/correction_cv_exc.slurm
+```
+
+**Measured on job 14722007 (2026-08-12): 15 folds in 8.1 h**, `group done in 7287s
+(slowest fold 7286s)` — the four ran genuinely concurrently. Sequentially the same sweep
+is ~30 h and three 12 h chunks.
+
+Same trainer and same artefacts as the sequential script, so `cv_chain.py` drives it with
+`--slurm-script archer2/correction_cv_exc.slurm`, and folds from the two are
+interchangeable when resuming.
+
+**Watching it is different**, because each fold writes to its own
+`runs/<jobid>_cv<K>f<N>/train.log` and the job log only gains content at group
+boundaries — that ordering is what keeps `collect_runs.py` able to attribute epochs to
+folds. So:
+
+```bash
+tail -f /work/e609/e609/smikoyan/machine_learning_gpu/runs/<JOBID>_cv15f*/train.log
+```
+
+**Check concurrency in the first ten minutes.** All four `train.log` files should be
+growing; if only one is, the job steps serialised and you are paying for a node to run
+one fold. Confirm with `srun --jobid=<JOBID> --overlap rocm-smi --showuse`, and if so
+resubmit with `LAUNCHER=direct` in the `--export` list to bypass `srun` step allocation.
+`PARALLEL` controls the group size, and the startup check aborts in seconds if fewer GPUs
+are visible than `PARALLEL` asks for.
+
+`gpu-shd` gives one GPU, so parallel folds are `gpu-exc` only. Untested and worth a try:
+`--gpus=2 --export=ALL,PARALLEL=2` on `gpu-shd`, which would be half the charge for 2×
+throughput — the startup check makes it free to find out.
+
 ## 9. Retrieve results (run in WSL, on your machine)
 
 ```bash
