@@ -1,0 +1,12 @@
+[cv] dataset=dataset_spdpconv folds=15 from=0 width=128 depth=6 epochs=60 padding=zeros loss=mse laplacian=0 r_sp=0 snapshots=train target=c use_params=1 convergence=1 min_side=64 fold_list=none datasets=dataset_snap8:dataset_geomclose:dataset_geomasym geom_plane=1 geom_params=0 dilations=default
+[cv] EXCLUSIVE node: 4 folds at a time, 8 cores each, launcher=srun
+[cv] walltime budget 43200s, reserving 1200s
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+[gpu] torch 2.9.1+rocm6.3, 4 device(s): AMD Radeon Graphics, AMD Radeon Graphics, AMD Radeon Graphics, AMD Radeon Graphics
+
+================================================================
+[cv] GROUP 0 1 2 3  elapsed 44s
+================================================================
