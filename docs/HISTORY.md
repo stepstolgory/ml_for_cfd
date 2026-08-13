@@ -2025,3 +2025,138 @@ to stop a dead idea being re-proposed, which is worth more than the disk space).
 | `vinfill.py` | Confirmed `v_infill` had drifted between the repo and the ARCHER2 build. | A one-time config-drift check that produced no number. The drift class it belongs to is covered by "Six silent drifts" above and by the sync procedure in HANDOFF. |
 | `gridding.py` | Grid-scale artefact structure. | Subsumed by `border.py` (which localises the artefact to a power-of-two ladder from the edge, one per dilated layer) and `blocking.py` (which measures block structure directly). Neither its row nor its output was ever quoted. |
 | `decompose.py` | First version of the shape-vs-amplitude oracle split. | Superseded by `analyse_checkpoint.py` in the parent directory, which the README already recorded. Note it was also one of three callers handing `build_loader` an ad-hoc namespace — the contract that `getattr` protects and that commit `58a8463` broke twice. That coverage is **not** lost: `tests/test_final.py` builds exactly such a namespace (no `use_r_sp`, no `target`) and calls `build_loader` with it, which is why the comment in `cfd_resnet.build_loader` now names two callers rather than three. |
+
+## Completed work items — moved out of HANDOFF 2026-08-13
+
+The three-day arc that closed Level 2, retired the last architecture question, and turned
+the snapshot ladder from a two-point comparison into a shape. Nothing here is current;
+HANDOFF carries the verdicts and the commands.
+
+### Four folds at a time made `snap8` affordable, and that changed the headline
+
+`snap3` existed only because `snap8` was too expensive to finish: 15 folds sequentially on
+`gpu-shd` is ~30 h and three 12 h chunks, and two earlier attempts (14597201, 14610381)
+died part-way. `archer2/correction_cv_exc.slurm` runs four folds at once on an exclusive
+node, one per GPU, and job **14722007** finished all 15 in **8.1 h** — `group done in
+7287s (slowest fold 7286s)`, so the four ran genuinely concurrently.
+
+Per fold-hour an exclusive node costs the same as `gpu-shd` (4× the charge for 4× the
+work), so the choice is wall-clock and queue, not budget. The design constraint worth
+remembering: four concurrent trainers would interleave their per-epoch lines in one log,
+and `collect_runs.py` attributes epochs to folds by splitting on the `[cv] fold N/M`
+marks — so each fold writes its own `train.log` and the script replays them **in fold
+order** at group end. That is also why an in-progress exc job's log looks empty.
+
+With `snap8` affordable it beat `snap3` (paired −0.0420, CI [−0.0816, −0.0024], 10/15) and
+became the training set. **"Three rungs is enough", carried in HANDOFF since 2026-08-03,
+was retracted on that measurement.**
+
+### The rung-density curve: flat until eight
+
+`snap4` (14730726) and `snap5` (14714355 + 14720205) were built to find out whether the
+snapshot gain was monotone in ladder depth. All four sweeps, 15 folds, identical
+partitions verified 15/15 each:
+
+| rungs | plateau | paired vs 3 rungs |
+|---|---|---|
+| 3 | 0.5928 | — |
+| 4 | 0.5948 | +0.0226, CI [−0.0292, +0.0744] |
+| 5 | 0.5839 | +0.0036, CI [−0.0725, +0.0797] |
+| 8 | **0.5530** | **−0.0420, CI [−0.0816, −0.0024]** |
+
+Neither 4 nor 5 separates from 3, from each other, or convincingly from 8 (snap4 vs
+snap8: robust +0.0646, CI [−0.0074, +0.1366], *not* separated; damped +0.0618, CI
+[+0.0014, +0.1222], separated — a knife-edge, recorded as one). **The effect has a
+threshold, not a slope.** The two-point comparison would have supported "more rungs help",
+which the three intermediate sweeps show is wrong. Locating the threshold between 5 and 8
+would need a 6- or 7-rung sweep and was not attempted.
+
+### The dilation reach test — the last architecture question, and a null
+
+HANDOFF carried this from 2026-08-06 as the one architecture variant genuinely untested,
+and as the reason the width-256, depth-8 and padding nulls did not close the question they
+appeared to. The argument was specific: `DEFAULT_DILATIONS` wraps at index 6, so the
+earlier depth-8 arm gave blocks 7 and 8 dilations 1 and 2 and moved the receptive field
+only **257 → 269 px** — a capacity test wearing a reach test's clothes. Motivation,
+measured on a 1024² sample: the correction's rms radius is **284 px** against a 257 px
+receptive field, and the prediction came out **2.7 % broader**, with the error on the
+blob's flank rather than the border.
+
+Job **14725224** ran it properly: depth 8 with `1:2:4:8:16:32:64:128`, receptive field
+**1025**, confirmed in the `[config]` banner rather than assumed. Paired against 14722007
+on identical folds: **−0.0070, CI [−0.0477, +0.0337], 8/15 better. A null.** Reach was not
+the limitation, and the 284 px argument does not survive its own test. Four architecture
+nulls in a row; the ladder is closed.
+
+`--dilations` was added as a FLAG rather than a wider `DEFAULT_DILATIONS` because dilation
+changes no parameter *shape*: a checkpoint trained under one schedule loads cleanly under
+another and scores a different receptive field with nothing erroring. Widening the default
+would have retroactively re-interpreted 14640469 and 14646356.
+
+### `--min-side 0`: the cost is definitional, not a training effect
+
+Job 14699919, 12 of 15 folds — the resume dropped `MIN_SIDE` and folds 12–14 ran at 64,
+which incidentally re-confirmed the σ ≈ 0.019 re-run floor at −0.0177 ± 0.0349. Paired
+against the snap3 best: robust **+0.0363, CI [−0.0037, +0.0764] — not separated**; damped
++0.0553, CI [+0.0052, +0.1054]. **But on the five grids both sweeps carry, +0.0029.**
+
+The whole headline penalty is 32² joining an equal-weight average of six grids at median
+**0.679** against 0.356–0.595 for the others. So including the small grids does not harm
+training; the metric simply weights a harder grid equally. `--min-side 64` stays, but for
+that reason rather than the one `diagnose_residuals.py` originally gave.
+
+This was only visible because `paired_cv.py`'s grid list had been hardcoded `64…1024`, so
+32² — the grid the ablation exists to add — was absent from the per-grid table while still
+counting toward the robust headline. Fixed the same day.
+
+### Scoring 2048² needed different hardware, not more patience
+
+`analyse_checkpoint.py` hardcoded `torch.device("cpu")`, on the reasoning that scoring is
+one forward pass per pair and needs no GPU slot. That holds to 1024² and breaks at 2048²:
+a 12 h serial job with 32 GB scored the validation split and **none of the nine test
+pairs**. The trunk's dilations reach 32, and a dilated convolution over 4.19 M pixels
+falls off the CPU's fast path — it does not scale with pixel count, it degrades. A local
+probe at 2048² was still inside a single forward pass after 13 minutes at 9.1 GB RSS.
+
+Two changes: `--device cuda`, on which the same nine pairs take minutes; and
+`transfer_chunked.py`, which runs one subprocess per (grid, Re) group so a wall-clock kill
+keeps what finished. Chunking is not an approximation —
+`diagnostics/chunked_equivalence.py` measures 0.8149890618 chunked against 0.8149890243
+whole on 34 pairs, largest per-pair relative difference 5.1e-07, four orders below the
+paired noise floor.
+
+### Five tools that read the wrong file (2026-08-11 → 13)
+
+One class of bug, five instances, all found by using the tools rather than by reading
+them. Recorded because the shape recurs: **a name or a path hardcoded in a reader, and a
+new writer that does not match it.**
+
+1. `correction_cv_exc.slurm` writes `logs/cfd-cv-exc-<job>.out`; `cv_readout.py` and
+   `paired_cv.py` opened `cfd-cv-gpu-<job>.out` by exact name. `cv_readout` skipped the
+   log, so every log-derived column came back `None` — then crashed, because
+   `dict.get(key, default)` returns `None` when the key is PRESENT with value `None`.
+   `paired_cv` lost the held-out Re, which downgraded its partition **check** to a warning
+   and let two sweeps be compared without verifying they held out the same folds.
+2. `cv_chain.py` counted `runs/*_cv15f*/best.json` from **any** sweep, so a fresh
+   `dataset_snap5` chain found folds 0–14 already present across ten unrelated jobs and
+   declared the sweep complete without submitting anything. The fold directory name
+   carries the job id and fold index and nothing about the configuration, so the
+   configuration has to come from each job's own banners — and that needed three layers:
+   the `[cv]` banner; the trainer's `[config]` banner where they overlap (14653101 ran
+   `--no-convergence-feature` and scored above 7.0, but its `[cv]` line predates the
+   `convergence=` field and 1 is the default); and `best.json`'s `per_grid` keys for
+   `min_side`, since banners before 2026-08-11 have no such field and 64 is the default.
+   Note the collision the second layer walks into: `params` is the PARAMETER COUNT in the
+   trainer's banner and the use-params flag in the slurm one.
+3. `collect_runs.py` globbed `logs/*.out` with no filter, so utility jobs rsynced from the
+   work root — indexing, acceptance, cache warming, transfer scoring — each became a run
+   with `(not recorded)` for its dataset.
+4. Its Transfer sheet counted `transfer_<sweep>__g<grid>_re<re>.json`, the per-chunk
+   intermediates `transfer_chunked.py` merges, as nine extra single-pair rows per
+   checkpoint beside the merged one.
+5. **Folds still training were pooled with finished ones.** `best.json` is rewritten at
+   every improvement, so a fold at epoch 16 has a complete, parseable file holding its
+   best-so-far and is indistinguishable by content from a finished fold. `shrink.json` is
+   the marker that works — written once, after the final epoch and the shrink calibration.
+   Before the fix, three unfinished folds turned a difference that does not separate into
+   one that appeared to.

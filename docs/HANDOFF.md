@@ -584,46 +584,46 @@ was ~270× too large. **Before re-running: remove the mask, scale `--physics-wei
 around 1/270 of the current value and tune from the logged epoch-1 losses, and validate on
 a split that contains the affected cases.**
 
-**3. The dilation reach** — ~~the one architecture variant that is genuinely untested~~
-**ANSWERED 2026-08-13, job `14725224`, and it is a NULL.** Depth 8 with
-`DILATIONS=1:2:4:8:16:32:64:128`, receptive field **1025** (confirmed in the `[config]`
-banner, not assumed), paired against `14722007` on identical folds: **−0.0070, CI
-[−0.0477, +0.0337], 8/15 better**. Reach was not the limitation, the 284 px rms-radius
-argument below does not survive the test, and the architecture question is closed with
-four nulls. Kept for the reasoning and the measurement it rests on:
+**3. The dilation reach** — **ANSWERED 2026-08-13, job `14725224`, and it is a NULL.**
+Depth 8 with `DILATIONS=1:2:4:8:16:32:64:128`, receptive field **1025** (read off the
+`[config]` banner, not assumed), paired against `14722007` on identical folds:
+**-0.0070, CI [-0.0477, +0.0337], 8/15 better**. Reach was not the limitation, the 284 px
+rms-radius argument that motivated it does not survive its own test, and the architecture
+question is closed with four nulls. **Do not re-open.** Full reasoning, the wrap bug it
+rested on, and why `--dilations` is a flag rather than a wider default:
+`docs/HISTORY.md`, "Completed work items - moved out of HANDOFF 2026-08-13".
 
-Depth 8 was a
-*capacity* test, not a reach test —
-`DEFAULT_DILATIONS` wraps at index 6, so it moved the receptive field only 257 → 269 px.
-The reach question is a one-line change: `(1,2,4,8,16,32,64,128)` at depth 8 gives
-`RF = 1025`, full coverage at 1024². Motivation, measured on a 1024² sample: the
-correction's rms radius is **284 px** against a 257 px receptive field, and the prediction
-comes out **2.7 % broader** with the error on the blob's flank, not the border. The catch
-is that one set of weights serves 32²–1024², so a dilation of 128 lands entirely in
-padding at 32²; it would need `replicate` and probably `--min-side 128`.
+### What the correction costs — the time half of the claim, measured 2026-08-11
 
-**The knob now exists** (`--dilations`, 2026-08-12; `DILATIONS=` colon-separated on both
-CV scripts), and the run is ready:
+The project rests on "a cheap SP solve plus a learned correction beats an expensive DP
+solve". That is a claim about **time**, and only the accuracy half had ever been measured.
+`diagnostics/cost_model.py` measures the other half from the solver timings in the sweep
+index (`n_ranks` is identical between precisions at every grid, so wall time is also
+core-hours) and a forward pass of the real checkpoint.
 
-```bash
-cd /work/e609/e609/smikoyan/machine_learning_gpu && sbatch --export=ALL,DATASET=dataset_snap8,CV_FOLDS=15,WIDTH=128,DEPTH=8,DILATIONS=1:2:4:8:16:32:64:128,EPOCHS=60,PADDING=zeros,SNAPSHOTS=train,MIN_SIDE=64 archer2/correction_cv_exc.slurm
-```
+| grid | SP | DP | inference | SP+inf | speedup |
+|---|---|---|---|---|---|
+| 32² | 0.62 | 0.07 | 0.02 | 0.64 | 0.10× |
+| 128² | 1.37 | 1.06 | 0.32 | 1.69 | 0.63× |
+| 256² | 3.38 | 5.66 | 1.26 | 4.64 | **1.22×** |
+| 1024² | 107.70 | 280.60 | 25.11 | 132.81 | **2.11×** |
 
-**Read `receptive_field=` in the `[config]` banner** — 1025 means the reach test ran, 269
-means the knob did not take and you are repeating the capacity test. It is **two
-variables** against `14722007` (depth *and* schedule), which is acceptable only because
-depth 8 alone is already measured null (+0.0073, CI [−0.0346, +0.0493]); say it that way
-rather than calling it clean. Kept at `MIN_SIDE=64` and `PADDING=zeros` deliberately so it
-pairs exactly against `14722007`; if it wins, the follow-up is `MIN_SIDE=128` with
-`replicate`.
+**The method only pays above 256², and the reason is the stopping rules, not the model.**
+`convmodes: point window` is index-matched to `precisions: double single`, so DP stops on
+a point test at 1e-11 and SP on a windowed test at 1e-8 whose granularity **overshoots** at
+small grids — 30 000 iterations against DP's 2 761 at 32². At the top end SP genuinely wins
+on iterations too (1.12 M against 1.92 M at 1024²).
 
-> **`--dilations` is a flag and not a wider `DEFAULT_DILATIONS` for a reason.** Dilation
-> changes no parameter *shape*, so a checkpoint trained under one schedule loads cleanly
-> under another and scores a different receptive field with nothing erroring anywhere.
-> Widening the default would have retroactively re-interpreted the existing depth-8 runs
-> (14640469, 14646356). The schedule is recorded in the checkpoint and
-> `analyse_checkpoint.py` rebuilds from it, falling back to the legacy wrap for anything
-> older.
+At 1024² the ceiling is **2.61×** with inference free, and inference currently eats 17 % of
+that headroom. Amortising ~15 GPU-h of training at 144 s saved per run is ~370 runs to
+break even.
+
+> **Never quote a speedup without the accuracy line beside it.** The corrected field is
+> **not** a DP field: at the plateau it retains ~0.55 of the SP error. The comparison is
+> *"cheaper and closer"*, never *"the same answer, faster"*. And the table above mixes
+> ARCHER2 solver times with inference timed in WSL — **re-run `cost_model.py` on ARCHER2
+> before the ratio goes in the write-up**; with more cores the 1024² figure moves toward
+> the ceiling.
 
 ### After the freeze — the one direction the Level 3 result points at
 
