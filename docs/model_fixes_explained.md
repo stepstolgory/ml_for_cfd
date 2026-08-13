@@ -728,6 +728,44 @@ for zero extra compute.
 > scores, and effects several times smaller than the unpaired noise floor become visible.
 > Running four configurations on four different splits throws that away for nothing.
 
+### 3.16 Pairing fixes the split — it does not fix the choice of statistic
+
+Found 2026-08-13, drawing the snapshot-ladder figure, and it is the companion to §3.14.
+That section showed the same data and architecture giving 1.0324 or 0.7962 depending only
+on the **fold structure**. This is the same failure one level down: the same data, the
+same architecture *and the same folds*, giving separated or not-separated depending only
+on **which per-fold number you pair**.
+
+The 8-rung ladder against the 3-rung, 15 identical leave-one-Re-out folds:
+
+| paired on | difference | 95 % CI | folds better | verdict |
+|---|---|---|---|---|
+| `best_robust` (selected epoch) | **−0.0420** | [−0.0816, −0.0024] | 10/15 | separated |
+| **plateau** (last 10 epochs) | **−0.0398** | [−0.0959, +0.0163] | 11/15 | **not separated** |
+
+The point estimates agree to 0.002 and the sign never changes. What changes is the spread
+of the *differences*: sd 0.0715 on the selected epoch against 0.1013 on the plateau, ~40 %
+wider, which is enough to carry the interval across zero.
+
+Two things make this worth a subsection rather than a footnote. First, the direction is
+the opposite of the obvious guess: the plateau is the more *honest* statistic — the
+selected epoch is chosen on validation and reported on the same split, worth −0.05 to
+−0.07 — so one expects it to be the more conservative and better-behaved one. It is more
+honest and **noisier**, because averaging the last ten epochs of a fold that never settled
+averages ten bad epochs rather than picking the one that looked good. Second, this repo
+tells you to quote the plateau in one place and quotes a `best_robust` interval as the
+rung result in another, and until now nobody had noticed those were different statistics.
+
+`diagnostics/paired_cv.py` pairs `best_robust` and `damped` only; it has never pooled the
+plateau, which is why the discrepancy survived. `scripts/plot_snapshot_ladder.py` computes
+both and writes both to `results/figs/snapshot_ladder.csv`.
+
+> **Rule:** Deciding to pair is not the end of the protocol decision — you also choose
+> *which* statistic to pair, and that choice can move a result across the significance
+> line on its own. Fix it in advance, state it beside the number, and if two defensible
+> statistics disagree, report the disagreement instead of the one that agrees with you.
+> A result that depends on a choice you made after seeing the data is not a result.
+
 ---
 
 ## 4. Why the small grids are unlearnable — the numerical argument
