@@ -163,6 +163,10 @@ def main(argv=None):
     p.add_argument("--train-hours", type=float, default=15.0,
                    help="GPU-hours spent training the deployed model, for the "
                         "amortisation line. Default 15: 15 folds at ~1 h each.")
+    p.add_argument("--json", default=None,
+                   help="Also write the table to this path as JSON, with the hardware "
+                        "provenance attached. scripts/plot_cost_model.py reads it, and "
+                        "refuses a file whose inference was not timed on the GPU.")
     cli = p.parse_args(argv)
 
     print("=" * 78)
@@ -188,6 +192,7 @@ def main(argv=None):
           f"{'SP+inf':>9}{'speedup':>9}")
     crossover = None
     savings = {}
+    table = []
     for g in grids:
         s = solver[g]
         if len(s["ranks"]) != 1:
@@ -200,6 +205,9 @@ def main(argv=None):
             crossover = g
         print(f"  {g:>6}{s['n']:>4}{s['ranks'][0]:>7}{s['sp']:>9.2f}{s['dp']:>9.2f}"
               f"{infer[g]:>9.3f}{total:>9.2f}{speedup:>8.2f}x")
+        table.append(dict(grid=g, n=s["n"], ranks=s["ranks"][0], sp=s["sp"], dp=s["dp"],
+                          infer=infer[g], sp_plus_infer=total, speedup=speedup,
+                          sp_iters=s["sp_iters"], dp_iters=s["dp_iters"]))
 
     print(f"\n  {'grid':>6}{'SP iters':>11}{'DP iters':>11}   stopping rule")
     for g in grids:
@@ -242,6 +250,36 @@ def main(argv=None):
     print("  never 'the same answer, faster'.")
     print("  Inference excludes field IO, which the DP path pays too, and excludes")
     print("  model load, which is once per session rather than once per field.")
+
+    if cli.json:
+        import json
+        import platform
+        import socket
+
+        import torch
+
+        # Provenance travels with the numbers. The solver columns are ARCHER2 wall
+        # times out of the sweep index whatever machine this runs on; only `infer`
+        # is measured here, and the whole point of recording the host and device is
+        # that a consumer can tell whether the speedup column is quotable.
+        meta = dict(
+            dataset=cli.dataset, checkpoint=os.path.abspath(cli.checkpoint),
+            device=cli.device, repeats=cli.repeats,
+            host=socket.gethostname(), platform=platform.platform(),
+            torch=torch.__version__,
+            improvement=cli.improvement, train_hours=cli.train_hours,
+            crossover_grid=crossover,
+            solver_times_from="sweep index (ARCHER2 wall times)",
+        )
+        if cli.device == "cpu":
+            meta["threads"] = torch.get_num_threads()
+        elif torch.cuda.is_available():
+            meta["gpu"] = torch.cuda.get_device_name(0)
+        path = os.path.abspath(cli.json)
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as fh:
+            json.dump(dict(meta=meta, table=table), fh, indent=2)
+        print(f"\n[out] {path}")
     return 0
 
 

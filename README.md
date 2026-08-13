@@ -248,6 +248,22 @@ difference- and velocity-field helpers it builds on.
 | `scripts/plot_precision.py`     | Runtime, iterations, time/iteration and reduced/double ratios vs. scale, per Reynolds number and precision, from an `inputs.dat`. |
 | `scripts/plot_error_scaling.py` | Error statistics (median/range, error-vs-scale, error-vs-Re) over a `diffs/` directory. |
 
+### Report figures
+
+Three figures written for the write-up, styled through `scripts/figstyle.py`
+(atlasify tick/font style, badge suppressed) and written to `results/figs/` as
+**both PDF and PNG**. Images are git-ignored, so the script is the artefact — and
+each one also writes a **sidecar CSV** of the numbers it plotted, so a quoted
+figure can be checked without re-running it.
+
+| Script | Figure |
+|--------|--------|
+| `scripts/plot_snapshot_ladder.py`      | Paired difference in plateau improvement against the 3-rung sweep, for ladders of 3/4/5/8 snapshot rungs over 15 CV folds. Refuses to plot unless all four sweeps are complete and share a fold partition. |
+| `scripts/plot_convergence_residual.py` | Jacobi convergence residual vs iteration at 1024², single against double, all 17 Reynolds numbers. Cross-checks every parsed iteration count against the sweep index. |
+| `scripts/plot_cost_model.py`           | Stacked SP + inference against DP, per grid, with the crossover marked. Reads `cost_model.py --json`; **refuses a CPU-timed file** unless `--provisional`. |
+
+`scripts/figstyle.py` needs `atlasify` (`.venv/bin/python -m pip install atlasify`).
+
 ```bash
 python scripts/plot_fields.py data/datasets/mpi_scale_results/diffs/diff_16.dat \
     --outdir results/figs --name diff_scale16
@@ -301,10 +317,10 @@ normalised shape and cannot express this.
 defect that invalidates the absolute numbers of anything trained on them — three a
 convergence bug, two a snapshot-dump bug. The Datasets sheet of `docs/ml_run_log.xlsx`
 records which and why, and `docs/HANDOFF.md`, "Dataset lineage", is the short version.
-**Train on `dataset_snap3` with `--snapshots train`** for the current best configuration,
-or on **`dataset_spdpconv`** for anything that has to be comparable with older runs;
-`dataset_snap8` is the same sweep with a fuller snapshot ladder. The converged half of all
-three is bit-identical, so they are comparable by construction.
+**Train on `dataset_snap8` with `--snapshots train`** for the current best configuration
+(the 8-rung ladder; it beat the 3-rung `dataset_snap3` on identical folds), or on
+**`dataset_spdpconv`** for anything that has to be comparable with older runs. The
+converged half of all three is bit-identical, so they are comparable by construction.
 
 Check any new sweep with `machine_learning/diagnostics/sweep_acceptance.py` before
 training on it. Both of the snapshot-dump defects above would have been caught on the day.
