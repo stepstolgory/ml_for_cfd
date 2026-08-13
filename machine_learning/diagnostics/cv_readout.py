@@ -196,6 +196,16 @@ def load(job: str | None):
         if not os.path.exists(bp) or os.path.getsize(bp) == 0:
             incomplete.append(f)
             continue
+        # STILL TRAINING is not the same as finished, and best.json cannot tell them
+        # apart: it is rewritten at every improvement, so a fold at epoch 16 has a
+        # complete, parseable file holding its best-so-far. shrink.json is written once,
+        # after the last epoch and the shrink calibration, which makes it the completion
+        # marker. Without this check, snap4's folds 12-14 (epochs 16-18) were pooled
+        # with twelve finished ones on 2026-08-13 and moved the sweep mean by +0.11 --
+        # a difference large enough to have been read as a result.
+        if not os.path.exists(os.path.join(d, "shrink.json")):
+            incomplete.append(f)
+            continue
         best = json.load(open(bp))
         curve = curves.get(f, [])
         rec = dict(fold=f, epoch=best["epoch"], robust=best["improvement_robust"],

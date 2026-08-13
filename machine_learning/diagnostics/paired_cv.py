@@ -131,24 +131,36 @@ def load(job: str, tag: str | None = None) -> dict[int, dict]:
                     config = m.group(1).strip()
             break
 
-    out = {}
+    out, incomplete = {}, []
     for d in dirs:
         f = int(re.search(r"f(\d+)$", os.path.basename(d)).group(1))
         if f in out:
             raise SystemExit(
                 f"fold {f} appears in more than one of {jobs}. Two jobs claiming the "
                 f"same fold is ambiguous -- name only the jobs that make up one sweep.")
+        sp = os.path.join(d, "shrink.json")
+        # A fold STILL TRAINING has a complete best.json holding its best-so-far --
+        # the file is rewritten at every improvement -- so it is indistinguishable from
+        # a finished fold by content. shrink.json is written once, after the final epoch
+        # and the shrink calibration, so its absence means "not finished". Pairing
+        # against a mid-training fold compares a 50-epoch model with a 16-epoch one and
+        # calls the difference a result: on 2026-08-13 that put snap4 at +0.1134 against
+        # snap8, "separated", on the strength of three unfinished folds.
+        if not os.path.exists(sp):
+            incomplete.append(f)
+            continue
         best = json.load(open(os.path.join(d, "best.json")))
         # Keyed by grid rather than positional, so two sweeps with different grid sets
         # can still be compared on the grids they share -- and so the ones they do not
         # share are visible instead of dropped.
         rec = dict(robust=best["improvement_robust"], dAmp=best["amp_log10"],
                    per_grid={g: v["imp_med"] for g, v in best["per_grid"].items()},
-                   re=held.get(f))
-        sp = os.path.join(d, "shrink.json")
-        if os.path.exists(sp):
-            rec["damped"] = json.load(open(sp))["val_damped"]["improvement_robust"]
+                   re=held.get(f),
+                   damped=json.load(open(sp))["val_damped"]["improvement_robust"])
         out[f] = rec
+    if incomplete:
+        print(f"  NOTE {len(incomplete)} fold(s) still training, excluded: "
+              f"{sorted(incomplete)}")
     return {"folds": out, "config": config}
 
 
