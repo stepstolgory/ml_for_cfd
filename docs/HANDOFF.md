@@ -355,6 +355,25 @@ command; none needs a code change. Ordered by what each buys, not by cost.
 
 1. **`tgeom`** — the multi-geometry model on the two held-out geometries, once `14730758`
    lands. That is the Level 3 test and the only reason the geometry sweeps exist.
+   Substitute the job id and run it from `machine_learning_gpu`; `f13` for consistency
+   with every other transfer number in this file:
+
+   ```bash
+   sbatch --account=e609 --partition=gpu --qos=gpu-shd --gpus=1 --time=01:00:00 --job-name=tgeom --output=/work/e609/e609/smikoyan/tgeom-%j.out --wrap="module -q load load-epcc-module epcc-setup-env; module -q load pytorch/2.9.1-gpu; export HOME=/work/e609/e609/smikoyan; export TORCH_HOME=\$HOME/.cache/torch; export MPLCONFIGDIR=\$HOME/.cache/matplotlib; cd /work/e609/e609/smikoyan/machine_learning_gpu && for s in dataset_geomfar dataset_geomwide dataset_midscale_fixed dataset_vinfill2 dataset_remid; do echo \"======== \$s\"; srun --ntasks=1 python -u analyse_checkpoint.py runs/14730758_cv15f13/best.pt --split none --test-dataset \$s --device cuda; done"
+   ```
+
+   **`geomfar` and `geomwide` are the result** — they are the two geometries the pool
+   held out. Read them against **1.0114** and **1.5199** from the single-geometry snap3
+   model, and **0.9592** / **1.4795** from snap8; anything at or above 1.0 means geometry
+   still does not transfer. `midscale_fixed`, `vinfill2` and `remid` are controls: they
+   say whether adding the geometry channel cost anything on the axes that already worked.
+
+   **Two caveats that decide how it can be read.** `geomasym` is truncated at Re ≤ 2.5,
+   so above that the pool holds two geometries rather than three — and Re ≥ 0 is exactly
+   where geometry transfer failed, so a result that improves at low Re and not at high Re
+   has that explanation before it has a scientific one. And with two of the four
+   conditions in training and one held-out sweep per geometry, this is a single sample:
+   it says whether the direction is worth new hole sweeps, not whether Level 3 is met.
 2. **The `GEOM_PARAMS=1` arm**, after the plane arm reads out. Two variables at once will
    not separate against this noise floor.
 3. **Fold-level error bars on the transfer numbers** — every transfer row is one
