@@ -1,0 +1,267 @@
+[chunk] 9 pair(s) in dataset_2048 -> 9 chunk(s)  grids=[2048]
+
+[chunk] grid=2048 re=-1.0
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/best.pt  (epoch 50)
+  dataset=dataset_snap8 min_side=64 held_out_re=4 cv_folds=0 fold=0 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: NONE -- trained with --no-val on every pair. There is no held-out score for this checkpoint; quote the cross-validation plateau.
+  --no-val checkpoint: 765 pair(s), ALL of them trained on (snapshots=train)
+  amp_stats: mean=-2.8992 std=1.3500
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False dilations=1,2,4,8,16,32 rf=257
+
+  test sweep dataset_2048: 1 pair(s)  Re=[-1.0]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048  -1.00   -0.28     0.514     0.254       0.480
+
+                  2048   ROBUST
+actual           0.514    0.514
+true amp         0.254    0.254
+true shape       0.480    0.480
+
+marginal value of fixing the AMPLITUDE head: +0.260
+marginal value of fixing the SHAPE     head: +0.034
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_2048__g2048_rem1p0.json
+
+[chunk] grid=2048 re=0.0
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/best.pt  (epoch 50)
+  dataset=dataset_snap8 min_side=64 held_out_re=4 cv_folds=0 fold=0 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: NONE -- trained with --no-val on every pair. There is no held-out score for this checkpoint; quote the cross-validation plateau.
+  --no-val checkpoint: 765 pair(s), ALL of them trained on (snapshots=train)
+  amp_stats: mean=-2.8992 std=1.3500
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False dilations=1,2,4,8,16,32 rf=257
+
+  test sweep dataset_2048: 1 pair(s)  Re=[0.0]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   0.00   -0.36     0.686     0.586       0.568
+
+                  2048   ROBUST
+actual           0.686    0.686
+true amp         0.586    0.586
+true shape       0.568    0.568
+
+marginal value of fixing the AMPLITUDE head: +0.101
+marginal value of fixing the SHAPE     head: +0.118
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_2048__g2048_re0p0.json
+
+[chunk] grid=2048 re=0.5
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/best.pt  (epoch 50)
+  dataset=dataset_snap8 min_side=64 held_out_re=4 cv_folds=0 fold=0 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: NONE -- trained with --no-val on every pair. There is no held-out score for this checkpoint; quote the cross-validation plateau.
+  --no-val checkpoint: 765 pair(s), ALL of them trained on (snapshots=train)
+  amp_stats: mean=-2.8992 std=1.3500
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False dilations=1,2,4,8,16,32 rf=257
+
+  test sweep dataset_2048: 1 pair(s)  Re=[0.5]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   0.50   -0.47     0.777     0.699       0.662
+
+                  2048   ROBUST
+actual           0.777    0.777
+true amp         0.699    0.699
+true shape       0.662    0.662
+
+marginal value of fixing the AMPLITUDE head: +0.078
+marginal value of fixing the SHAPE     head: +0.115
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_2048__g2048_re0p5.json
+
+[chunk] grid=2048 re=1.0
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/best.pt  (epoch 50)
+  dataset=dataset_snap8 min_side=64 held_out_re=4 cv_folds=0 fold=0 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: NONE -- trained with --no-val on every pair. There is no held-out score for this checkpoint; quote the cross-validation plateau.
+  --no-val checkpoint: 765 pair(s), ALL of them trained on (snapshots=train)
+  amp_stats: mean=-2.8992 std=1.3500
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False dilations=1,2,4,8,16,32 rf=257
+
+  test sweep dataset_2048: 1 pair(s)  Re=[1.0]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   1.00   -0.43     0.753     0.679       0.630
+
+                  2048   ROBUST
+actual           0.753    0.753
+true amp         0.679    0.679
+true shape       0.630    0.630
+
+marginal value of fixing the AMPLITUDE head: +0.074
+marginal value of fixing the SHAPE     head: +0.123
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_2048__g2048_re1p0.json
+
+[chunk] grid=2048 re=1.5
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/best.pt  (epoch 50)
+  dataset=dataset_snap8 min_side=64 held_out_re=4 cv_folds=0 fold=0 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: NONE -- trained with --no-val on every pair. There is no held-out score for this checkpoint; quote the cross-validation plateau.
+  --no-val checkpoint: 765 pair(s), ALL of them trained on (snapshots=train)
+  amp_stats: mean=-2.8992 std=1.3500
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False dilations=1,2,4,8,16,32 rf=257
+
+  test sweep dataset_2048: 1 pair(s)  Re=[1.5]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   1.50   -0.34     0.764     0.798       0.539
+
+                  2048   ROBUST
+actual           0.764    0.764
+true amp         0.798    0.798
+true shape       0.539    0.539
+
+marginal value of fixing the AMPLITUDE head: -0.034
+marginal value of fixing the SHAPE     head: +0.225
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_2048__g2048_re1p5.json
+
+[chunk] grid=2048 re=2.0
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/best.pt  (epoch 50)
+  dataset=dataset_snap8 min_side=64 held_out_re=4 cv_folds=0 fold=0 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: NONE -- trained with --no-val on every pair. There is no held-out score for this checkpoint; quote the cross-validation plateau.
+  --no-val checkpoint: 765 pair(s), ALL of them trained on (snapshots=train)
+  amp_stats: mean=-2.8992 std=1.3500
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False dilations=1,2,4,8,16,32 rf=257
+
+  test sweep dataset_2048: 1 pair(s)  Re=[2.0]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   2.00   -0.19     0.759     0.835       0.351
+
+                  2048   ROBUST
+actual           0.759    0.759
+true amp         0.835    0.835
+true shape       0.351    0.351
+
+marginal value of fixing the AMPLITUDE head: -0.076
+marginal value of fixing the SHAPE     head: +0.408
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_2048__g2048_re2p0.json
+
+[chunk] grid=2048 re=2.5
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/best.pt  (epoch 50)
+  dataset=dataset_snap8 min_side=64 held_out_re=4 cv_folds=0 fold=0 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: NONE -- trained with --no-val on every pair. There is no held-out score for this checkpoint; quote the cross-validation plateau.
+  --no-val checkpoint: 765 pair(s), ALL of them trained on (snapshots=train)
+  amp_stats: mean=-2.8992 std=1.3500
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False dilations=1,2,4,8,16,32 rf=257
+
+  test sweep dataset_2048: 1 pair(s)  Re=[2.5]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   2.50   -0.27     0.736     0.779       0.468
+
+                  2048   ROBUST
+actual           0.736    0.736
+true amp         0.779    0.779
+true shape       0.468    0.468
+
+marginal value of fixing the AMPLITUDE head: -0.043
+marginal value of fixing the SHAPE     head: +0.268
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_2048__g2048_re2p5.json
+
+[chunk] grid=2048 re=3.0
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/best.pt  (epoch 50)
+  dataset=dataset_snap8 min_side=64 held_out_re=4 cv_folds=0 fold=0 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: NONE -- trained with --no-val on every pair. There is no held-out score for this checkpoint; quote the cross-validation plateau.
+  --no-val checkpoint: 765 pair(s), ALL of them trained on (snapshots=train)
+  amp_stats: mean=-2.8992 std=1.3500
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False dilations=1,2,4,8,16,32 rf=257
+
+  test sweep dataset_2048: 1 pair(s)  Re=[3.0]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   3.00   -0.26     0.760     0.826       0.448
+
+                  2048   ROBUST
+actual           0.760    0.760
+true amp         0.826    0.826
+true shape       0.448    0.448
+
+marginal value of fixing the AMPLITUDE head: -0.066
+marginal value of fixing the SHAPE     head: +0.312
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_2048__g2048_re3p0.json
+
+[chunk] grid=2048 re=3.7
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/best.pt  (epoch 50)
+  dataset=dataset_snap8 min_side=64 held_out_re=4 cv_folds=0 fold=0 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: NONE -- trained with --no-val on every pair. There is no held-out score for this checkpoint; quote the cross-validation plateau.
+  --no-val checkpoint: 765 pair(s), ALL of them trained on (snapshots=train)
+  amp_stats: mean=-2.8992 std=1.3500
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False dilations=1,2,4,8,16,32 rf=257
+
+  test sweep dataset_2048: 1 pair(s)  Re=[3.7]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   3.70   -0.20     0.699     0.749       0.364
+
+                  2048   ROBUST
+actual           0.699    0.699
+true amp         0.749    0.749
+true shape       0.364    0.364
+
+marginal value of fixing the AMPLITUDE head: -0.050
+marginal value of fixing the SHAPE     head: +0.336
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_2048__g2048_re3p7.json
+
+=== test:dataset_2048 (merged from 9 chunk(s)) (9 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048  -1.00   -0.28     0.514     0.254       0.480
+  2048   0.00   -0.36     0.686     0.586       0.568
+  2048   0.50   -0.47     0.777     0.699       0.662
+  2048   1.00   -0.43     0.753     0.679       0.630
+  2048   1.50   -0.34     0.764     0.798       0.539
+  2048   2.00   -0.19     0.759     0.835       0.351
+  2048   2.50   -0.27     0.736     0.779       0.468
+  2048   3.00   -0.26     0.760     0.826       0.448
+  2048   3.70   -0.20     0.699     0.749       0.364
+
+                  2048   ROBUST
+actual           0.753    0.753
+true amp         0.749    0.749
+true shape       0.480    0.480
+
+marginal value of fixing the AMPLITUDE head: +0.004
+marginal value of fixing the SHAPE     head: +0.273
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[chunk] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_2048.json  (9 pair(s), 9 chunk(s))

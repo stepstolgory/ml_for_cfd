@@ -1,0 +1,171 @@
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+[config] dataset=dataset_snap4 dir=/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_snap4
+[data] 85 runs + 340 snapshot(s) (min_side=64 max_side=None) grids=[64, 128, 256, 512, 1024]
+[data] 1 distinct geometry/geometries: rw5_rl15_bw5_bl10
+[data] CV fold 1 of 15: holding out Re=[2.75]
+[data] all folds: [[2.25], [2.75], [0.0], [3.25], [1.25], [2.0], [0.5], [0.25], [3.5], [1.0], [1.75], [2.5], [3.0], [0.75], [1.5]]
+[data] split -> 400 train (320 snapshot) / 5 val (0 snapshot)
+[data] log10(rms_res/rms_sp): mean=-3.284 std=1.343
+[data]   converged only: mean=-4.311 std=0.912 | snapshots: mean=-3.027 std=1.310
+[config] precision=f32norm width=128 depth=6 in_ch=10 params=1800k receptive_field=257 dilations=1,2,4,8,16,32 loss=mse padding=zeros laplacian=False r_sp=False target=c snapshots=train convergence=True use_params=True geom_plane=False geom_params=False
+[metrics] val_improvement = mean over samples of ||(psi_sp+correction)-psi_dp|| / ||psi_sp-psi_dp||; <1 helps, >=1 hurts.
+[metrics] robust          = per-grid median, then equal weight per grid. This is what best.pt is selected on.
+[metrics] dAmp            = |predicted - true| log10 amplitude error. A perfect SHAPE still scores >=1 unless dAmp < log10(2) = 0.30, so read this first when improvement will not fall.
+[metrics] per-grid imp shown as mean/median.
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x150019600000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x150019600000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff98a00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff98a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14fe83200000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14fe83200000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14fe42e00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14fe42e00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14fe02a00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14fe02a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14fe02a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14fe02a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14fe02a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14fe02a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14fdc2600000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14fdc2600000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14fe02a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14fe02a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14fe02a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14fe02a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14fe42e00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14fe42e00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14fe42e00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14fe42e00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14fe83200000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14fe83200000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14ff98a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14ff98a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x150019600000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x150019600000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14fe43200000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14fe43200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14fdc2e00000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14fdc2e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14fd42a00000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14fd42a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14fcc2600000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14fcc2600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14fc42200000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14fc42200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14fc42200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14fc42200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14fc42200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14fc42200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14fb41800000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14fb41800000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14fc42200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14fc42200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14fcc2600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14fcc2600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14fd42a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14fd42a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14fc42200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14fc42200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14fd42a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14fd42a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14fdc2e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14fdc2e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14fe43200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14fe43200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14fec5010200 size: 4784128
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14fec5010200 size: 4784128
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14fec5010200 size: 4784128
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<64, 32, 64, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14fec5010200 size: 4784128
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14fec5010200 size: 4784128
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, Default, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14fec5010200 size: 4784128
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14fec5010200 size: 4784128
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14fec5010200 size: 4784128
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14fec5010200 size: 4784128
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14fec5010200 size: 4784128
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14fec6010200 size: 17367040
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, Default, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14fec6010200 size: 17367040
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14fec6010200 size: 17367040
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14fec6010200 size: 17367040
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14fec6010200 size: 17367040
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14fec6010200 size: 17367040
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14fec6010200 size: 17367040
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14fec6010200 size: 17367040
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14fec6010200 size: 17367040
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14fec6010200 size: 17367040
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14fecb010200 size: 67698688
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14fecb010200 size: 67698688
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14fecb010200 size: 67698688
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14fecb010200 size: 67698688
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14fecb010200 size: 67698688
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14fecb010200 size: 67698688
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14fecb010200 size: 67698688
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14fecb010200 size: 67698688
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14fecb010200 size: 67698688
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14fecb010200 size: 67698688
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff21e00000 size: 269025280
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff21e00000 size: 269025280
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff21e00000 size: 269025280
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, Default, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff21e00000 size: 269025280
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff21e00000 size: 269025280
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff21e00000 size: 269025280
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff21e00000 size: 269025280
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<128, 128, 32, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff21e00000 size: 269025280
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff21e00000 size: 269025280
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14ff21e00000 size: 269025280
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x150039800000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x150039800000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14ff98a00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14ff98a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14ff98a00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14ff98a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14ff98a00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14ff98a00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14ff98a00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14ff98a00000 size: 1074331648
+[epoch   1/60] train_loss=1.421166e+00 val_loss=1.156729e+00 val_relL2=0.9381 val_improvement=4.5639 robust=4.5639 dAmp=0.525 lr=9.99e-05 400.2s
+            per-grid 64:rel=1.226 imp=10.62/10.62 dAmp=1.01  128:rel=1.128 imp=8.10/8.10 dAmp=0.91  256:rel=0.676 imp=0.64/0.64 dAmp=0.10  512:rel=0.716 imp=1.04/1.04 dAmp=0.17  1024:rel=0.945 imp=2.42/2.42 dAmp=0.44
+[epoch   2/60] train_loss=9.679438e-01 val_loss=1.005697e+00 val_relL2=0.9444 val_improvement=2.4219 robust=2.4219 dAmp=0.346 lr=9.97e-05 64.1s
+            per-grid 64:rel=1.020 imp=4.35/4.35 dAmp=0.62  128:rel=0.962 imp=4.58/4.58 dAmp=0.69  256:rel=1.060 imp=1.35/1.35 dAmp=0.26  512:rel=0.834 imp=0.74/0.74 dAmp=0.04  1024:rel=0.847 imp=1.10/1.10 dAmp=0.11
+[epoch   3/60] train_loss=8.374087e-01 val_loss=9.364120e-01 val_relL2=0.9080 val_improvement=1.8575 robust=1.8575 dAmp=0.372 lr=9.94e-05 64.0s
+            per-grid 64:rel=1.166 imp=2.98/2.98 dAmp=0.42  128:rel=0.956 imp=2.85/2.85 dAmp=0.47  256:rel=0.954 imp=0.84/0.84 dAmp=0.46  512:rel=0.701 imp=0.76/0.76 dAmp=0.14  1024:rel=0.764 imp=1.85/1.85 dAmp=0.37
+[epoch   4/60] train_loss=7.560490e-01 val_loss=8.468005e-01 val_relL2=0.8592 val_improvement=1.7630 robust=1.7630 dAmp=0.342 lr=9.89e-05 64.0s
+            per-grid 64:rel=1.149 imp=2.52/2.52 dAmp=0.35  128:rel=0.973 imp=3.18/3.18 dAmp=0.52  256:rel=0.782 imp=0.59/0.59 dAmp=0.32  512:rel=0.564 imp=0.89/0.89 dAmp=0.22  1024:rel=0.829 imp=1.63/1.63 dAmp=0.29
+[epoch   5/60] train_loss=6.720371e-01 val_loss=9.539496e-01 val_relL2=0.8862 val_improvement=2.8244 robust=2.8244 dAmp=0.435 lr=9.83e-05 64.0s
+            per-grid 64:rel=1.123 imp=5.42/5.42 dAmp=0.72  128:rel=0.917 imp=5.13/5.13 dAmp=0.74  256:rel=1.002 imp=1.18/1.18 dAmp=0.16  512:rel=0.622 imp=0.93/0.93 dAmp=0.26  1024:rel=0.767 imp=1.46/1.46 dAmp=0.30
+[epoch   6/60] train_loss=6.024543e-01 val_loss=1.371983e+00 val_relL2=1.0771 val_improvement=1.1963 robust=1.1963 dAmp=0.167 lr=9.76e-05 63.9s
+            per-grid 64:rel=0.806 imp=0.82/0.82 dAmp=0.07  128:rel=1.053 imp=2.16/2.16 dAmp=0.33  256:rel=1.912 imp=1.36/1.36 dAmp=0.37  512:rel=0.823 imp=0.75/0.75 dAmp=0.05  1024:rel=0.792 imp=0.90/0.90 dAmp=0.01

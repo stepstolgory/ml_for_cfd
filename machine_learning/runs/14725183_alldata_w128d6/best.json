@@ -1,0 +1,7 @@
+{
+  "epoch": 50,
+  "no_val": true,
+  "train_loss": 0.04580775615272228,
+  "n_train": 765,
+  "note": "trained on every pair; no held-out score exists for this run -- quote the cross-validation plateau"
+}

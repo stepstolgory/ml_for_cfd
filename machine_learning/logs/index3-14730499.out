@@ -1,0 +1,9 @@
+======== dataset_geomasym
+  NOTE 29 of 102 run(s) took fewer than 3 snapshots: 13 run(s) x 1, 16 run(s) x 2, 73 run(s) x 3
+       Expected when single precision stops on a rolling average before the instantaneous error reaches the last rung. The rungs lost are the most converged ones.
+  102 run(s) with snapshots, 264 indexed snapshot(s), 438 zet field(s).
+
+72 matched pair(s), 144 run(s) checked, 0 problem(s) found.
+  216 convergence snapshot row(s) added
+
+72 matched pair(s) + 216 snapshot row(s); wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_geomasym/dataset_index.csv

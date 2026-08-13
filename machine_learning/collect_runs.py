@@ -509,6 +509,15 @@ def parse_log(path: str) -> list[dict]:
         for k, (start, bid) in enumerate(marks):
             end = marks[k + 1][0] if k + 1 < len(marks) else len(all_lines)
             blocks.append((bid, all_lines[start:end]))
+    elif name.startswith("cfd-cv"):
+        # A CV log with NO fold marks has not finished a fold yet. Falling through to
+        # the whole-log block below would emit a job-level row, and attach_best_json
+        # would then glob runs/<job>_*/best.json and staple the FIRST fold's
+        # in-progress robust onto it -- a number with no fold, no dataset and no
+        # meaning, sitting in the run log looking quotable. correction_cv_exc.slurm
+        # makes this routine rather than rare: it replays each fold's output at GROUP
+        # end, so a job in its first group has a banner and nothing else.
+        return []
     else:
         blocks = [(job_id, all_lines)]
 
@@ -877,15 +886,33 @@ def build_notes(rec: dict) -> str:
     return " ".join(out)
 
 
+# Job-name prefixes that are TRAINING runs. logs/ also accumulates utility jobs --
+# indexing, acceptance, cache warming, transfer scoring -- and solver sweeps
+# (cfd_dataset_*, underscore, so the hyphen here excludes them). Those have no epochs
+# and no best.json, and before 2026-08-13 they became rows reading
+# "(not recorded) robust=-", padding the run log with jobs that never trained
+# anything. The filter is on the job NAME because that is what the #SBATCH --job-name
+# of each script sets and the only thing distinguishing them.
+TRAINING_LOG_PREFIXES = ("cfd-correction", "cfd-cv", "cfd-capacity", "cnn-cfd")
+
+
 def collect() -> list[dict]:
-    recs = []
+    recs, skipped = [], []
     for path in sorted(glob.glob(os.path.join(LOGS, "*.out"))):
+        if not os.path.basename(path).startswith(TRAINING_LOG_PREFIXES):
+            skipped.append(os.path.basename(path))
+            continue
         for rec in parse_log(path):  # a CV job yields one record per fold
             rec = attach_best_json(rec)
             meta = DATASETS.get(rec.get("dataset"), UNKNOWN_DATASET)
             rec["trust"] = meta["trust"]
             rec["notes"] = build_notes(rec)
             recs.append(rec)
+    if skipped:
+        # Said out loud, not silent: a training log that stops matching the prefixes
+        # would vanish from the run log, and a silent skip is how that goes unnoticed.
+        print(f"[collect] skipped {len(skipped)} non-training log(s): "
+              f"{', '.join(skipped[:6])}{' ...' if len(skipped) > 6 else ''}")
     return sorted(recs, key=lambda r: natural_key(r["job_id"]))
 
 
@@ -1147,6 +1174,14 @@ def write_xlsx(recs: list[dict], out: str) -> None:
 
     tr_rows = []
     for p in sorted(glob.glob(os.path.join(RUNS, "*", "transfer_*.json"))):
+        # transfer_chunked.py writes one file per (grid, Re) chunk --
+        # transfer_<sweep>__g2048_re0p5.json -- and merges them into
+        # transfer_<sweep>.json. The chunks are intermediates: each is a complete,
+        # parseable payload for ONE pair, so without this they arrive as nine extra
+        # single-pair rows per checkpoint alongside the merged one, and the 2048^2
+        # result reads as ten conflicting entries instead of one.
+        if "__g" in os.path.basename(p):
+            continue
         try:
             with open(p) as fh:
                 d = json.load(fh)

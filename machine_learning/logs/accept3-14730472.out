@@ -1,0 +1,156 @@
+[diagnostic] dataset=dataset_snap4 dir=/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_snap4
+sweep      : /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_snap4
+job        : 14713197  2026-08-12T20:09:22Z
+nsnap      : 4   snapratio: 1.4
+windowsize : 10000 at N<=512, x(N/512)^2 above
+
+102 converged pair(s), 408 snapshot row(s)
+  [PASS] every run has snapshots: 102 of 102 runs
+
+Snapshot ladder (want 4 per run, spaced by >= 1.4x)
+  [PASS] ladder length: 102 runs, all 4 of 4
+  [PASS] error decreases along the ladder: 0 violation(s)
+  [PASS] snapshots precede the converged state: 0 run(s) with out-of-order or post-final iterations
+  [PASS] spacing >= snapratio: 306 gaps, min 1.400, median 1.402, max 5.385; 0 below 1.4
+  [PASS] span retained: first/last error: median 2.8x, min 2.7x (floor 2.7x = 1.4^3)
+
+Ladder spacing by grid (v2 should be flat -- v1 was not)
+    grid  runs   gaps   median      min      max
+      32    17     51    1.435    1.402    2.180
+      64    17     51    1.410    1.400    5.385
+     128    17     51    1.403    1.400    2.098
+     256    17     51    1.402    1.400    1.732
+     512    17     51    1.400    1.400    2.223
+    1024    17     51    1.400    1.400    1.909
+
+Last rung vs the run's final error (fraction of runs recording below it)
+    grid  runs   median      min      max   below  iter frac
+      32    16     0.78     0.31     1.28  13/16       0.058
+      64    16     0.51     0.13     1.01  15/16       0.190
+     128    16     0.34     0.03     1.27  13/16       0.381
+     256    16     0.36     0.03     0.78  16/16       0.512
+     512    16     0.23     0.03     0.88  16/16       0.541
+    1024    16     0.06     0.01     0.19  16/16       0.201
+
+Windowsize acceptance at 1024^2 (no run in 250,000-430,000)
+  [PASS] early-stop band empty: 17 runs, 920,000 to 1,480,000 iterations
+      Re        iters          error   (* = one of the five old early stoppers)
+    -1.0    1,480,000     0.0000e+00
+     0.0    1,280,000     3.3900e-05
+    0.25    1,280,000     2.0370e-04
+     0.5    1,280,000     1.2130e-04 *
+    0.75    1,280,000     2.3610e-04
+     1.0    1,280,000     5.7180e-05 *
+    1.25    1,200,000     2.5930e-05
+     1.5    1,120,000     1.7400e-04 *
+    1.75      920,000     3.9320e-05
+     2.0    1,120,000     1.6350e-05
+    2.25    1,080,000     4.1670e-05
+     2.5    1,040,000     1.7870e-05 *
+    2.75    1,040,000     4.8850e-05
+     3.0    1,000,000     3.6780e-05
+    3.25    1,040,000     2.7190e-05
+     3.5    1,080,000     5.4600e-05
+     3.7    1,120,000     1.9060e-04 *
+
+Converged SP metadata vs dataset_spdpconv
+  102 runs matched, 0 unmatched
+  iteration ratio (this/dataset_spdpconv): median 1.000, min 1.000, max 1.000
+  at 1024^2:
+      Re       iters   ref iters         error     ref error
+    -1.0   1,480,000   1,480,000    0.0000e+00    0.0000e+00
+     0.0   1,280,000   1,280,000    3.3900e-05    3.3900e-05
+    0.25   1,280,000   1,280,000    2.0370e-04    2.0370e-04
+     0.5   1,280,000   1,280,000    1.2130e-04    1.2130e-04
+    0.75   1,280,000   1,280,000    2.3610e-04    2.3610e-04
+     1.0   1,280,000   1,280,000    5.7180e-05    5.7180e-05
+    1.25   1,200,000   1,200,000    2.5930e-05    2.5930e-05
+     1.5   1,120,000   1,120,000    1.7400e-04    1.7400e-04
+    1.75     920,000     920,000    3.9320e-05    3.9320e-05
+     2.0   1,120,000   1,120,000    1.6350e-05    1.6350e-05
+    2.25   1,080,000   1,080,000    4.1670e-05    4.1670e-05
+     2.5   1,040,000   1,040,000    1.7870e-05    1.7870e-05
+    2.75   1,040,000   1,040,000    4.8850e-05    4.8850e-05
+     3.0   1,000,000   1,000,000    3.6780e-05    3.6780e-05
+    3.25   1,040,000   1,040,000    2.7190e-05    2.7190e-05
+     3.5   1,080,000   1,080,000    5.4600e-05    5.4600e-05
+     3.7   1,120,000   1,120,000    1.9060e-04    1.9060e-04
+
+Field agreement with dataset_spdpconv at 1024^2
+  [PASS] fields agree: 17 runs, relative ||d||: median 0.00e+00, max 0.00e+00
+   Re   -1.0   0.000e+00
+   Re    0.0   0.000e+00
+   Re   0.25   0.000e+00
+   Re    0.5   0.000e+00 *
+   Re   0.75   0.000e+00
+   Re    1.0   0.000e+00 *
+   Re   1.25   0.000e+00
+   Re    1.5   0.000e+00 *
+   Re   1.75   0.000e+00
+   Re    2.0   0.000e+00
+   Re   2.25   0.000e+00
+   Re    2.5   0.000e+00 *
+   Re   2.75   0.000e+00
+   Re    3.0   0.000e+00
+   Re   3.25   0.000e+00
+   Re    3.5   0.000e+00
+   Re    3.7   0.000e+00 *
+
+0 check(s) failed, 0 skipped.
+======== dataset_geomclose
+[diagnostic] dataset=dataset_geomclose dir=/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_geomclose
+sweep      : /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_geomclose
+job        : 14715413  2026-08-12T20:09:13Z
+nsnap      : 3   snapratio: 1.4
+windowsize : 10000 at N<=512, x(N/512)^2 above
+
+102 converged pair(s), 306 snapshot row(s)
+  [PASS] every run has snapshots: 102 of 102 runs
+
+Snapshot ladder (want 3 per run, spaced by >= 1.4x)
+  [PASS] ladder length: 102 runs, all 3 of 3
+  [PASS] error decreases along the ladder: 0 violation(s)
+  [PASS] snapshots precede the converged state: 0 run(s) with out-of-order or post-final iterations
+  [PASS] spacing >= snapratio: 204 gaps, min 1.400, median 1.402, max 1.951; 0 below 1.4
+  [PASS] span retained: first/last error: median 2.0x, min 2.0x (floor 2.0x = 1.4^2)
+
+Ladder spacing by grid (v2 should be flat -- v1 was not)
+    grid  runs   gaps   median      min      max
+      32    17     34    1.432    1.400    1.775
+      64    17     34    1.410    1.400    1.934
+     128    17     34    1.404    1.400    1.431
+     256    17     34    1.401    1.400    1.951
+     512    17     34    1.400    1.400    1.408
+    1024    17     34    1.400    1.400    1.782
+
+Last rung vs the run's final error (fraction of runs recording below it)
+    grid  runs   median      min      max   below  iter frac
+      32    16     0.61     0.26     1.31  12/16       0.076
+      64    16     0.57     0.11     1.18  12/16       0.256
+     128    16     0.47     0.13     1.22  12/16       0.438
+     256    16     0.23     0.06     0.85  16/16       0.540
+     512    17     0.20     0.02     1.30  15/17       0.490
+    1024    16     0.21     0.05     1.03  15/16       0.302
+
+Windowsize acceptance at 1024^2 (no run in 250,000-430,000)
+  [PASS] early-stop band empty: 17 runs, 880,000 to 1,480,000 iterations
+      Re        iters          error   (* = one of the five old early stoppers)
+    -1.0    1,480,000     0.0000e+00
+     0.0    1,400,000     1.3940e-05
+    0.25    1,240,000     4.2120e-06
+     0.5      880,000     1.0400e-05 *
+    0.75    1,200,000     1.6660e-05
+     1.0    1,160,000     1.0540e-05 *
+    1.25    1,360,000     9.6500e-06
+     1.5    1,080,000     7.3240e-06 *
+    1.75    1,360,000     1.9640e-05
+     2.0    1,400,000     1.4950e-05
+    2.25    1,360,000     7.1650e-06
+     2.5    1,360,000     5.7290e-05 *
+    2.75    1,360,000     7.7120e-05
+     3.0    1,320,000     9.2060e-05
+    3.25    1,320,000     3.2160e-05
+     3.5    1,320,000     8.1100e-06
+     3.7    1,280,000     2.2760e-06 *
+
+0 check(s) failed, 0 skipped.
