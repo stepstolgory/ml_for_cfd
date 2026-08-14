@@ -407,14 +407,28 @@ command; none needs a code change. Ordered by what each buys, not by cost.
    with every other transfer number in this file:
 
    ```bash
-   sbatch --account=e609 --partition=gpu --qos=gpu-shd --gpus=1 --time=01:00:00 --job-name=tgeom --output=/work/e609/e609/smikoyan/tgeom-%j.out --wrap="module -q load load-epcc-module epcc-setup-env; module -q load pytorch/2.9.1-gpu; export HOME=/work/e609/e609/smikoyan; export TORCH_HOME=\$HOME/.cache/torch; export MPLCONFIGDIR=\$HOME/.cache/matplotlib; cd /work/e609/e609/smikoyan/machine_learning_gpu && for s in dataset_geomfar dataset_geomwide dataset_midscale_fixed dataset_vinfill2 dataset_remid; do echo \"======== \$s\"; srun --ntasks=1 python -u analyse_checkpoint.py runs/14730758_cv15f13/best.pt --split none --test-dataset \$s --device cuda; done"
+   sbatch --account=e609 --partition=gpu --qos=gpu-shd --gpus=1 --time=04:00:00 --job-name=tgeom --output=/work/e609/e609/smikoyan/tgeom-%j.out --wrap="module -q load load-epcc-module epcc-setup-env; module -q load pytorch/2.9.1-gpu; export HOME=/work/e609/e609/smikoyan; export TORCH_HOME=\$HOME/.cache/torch; export MPLCONFIGDIR=\$HOME/.cache/matplotlib; cd /work/e609/e609/smikoyan/machine_learning_gpu && for s in dataset_geomfar dataset_geomwide dataset_midscale_fixed dataset_vinfill2 dataset_remid; do echo \"======== \$s\"; srun --ntasks=1 python -u analyse_checkpoint.py runs/14730758_cv15f13/best.pt --split none --test-dataset \$s --device cuda; done; echo \"======== dataset_2048 chunked\"; python -u transfer_chunked.py runs/14730758_cv15f13/best.pt --test-dataset dataset_2048 --device cuda"
    ```
+
+   **`dataset_2048` is in the loop as of 2026-08-14, and it goes through
+   `transfer_chunked.py`, not `analyse_checkpoint.py`** — one width-128 activation at
+   2048² is 2.1 GB per sample (§5). `transfer_chunked` spawns plain `sys.executable`
+   subprocesses (`subprocess.call(cmd, cwd=HERE)`), **not** nested `srun`, so it is called
+   directly rather than under a step. Walltime is **04:00:00**, not the 01:00:00 this
+   command carried before, to cover the 9 chunks. `transfer_chunked.py` is in the second
+   rsync include-list; job `14730782` is the precedent that this runs on ARCHER2 GPUs.
+
+   **Note `--qos=gpu-shd`.** `--qos=gpu` is **rejected** for account `e609` with
+   `Invalid qos specification`, despite the QoS table further down this file listing it —
+   see the correction on that table.
 
    **`geomfar` and `geomwide` are the result** — they are the two geometries the pool
    held out. Read them against **1.0114** and **1.5199** from the single-geometry snap3
    model, and **0.9592** / **1.4795** from snap8; anything at or above 1.0 means geometry
-   still does not transfer. `midscale_fixed`, `vinfill2` and `remid` are controls: they
-   say whether adding the geometry channel cost anything on the axes that already worked.
+   still does not transfer. `midscale_fixed`, `vinfill2`, `remid` and `dataset_2048` are
+   controls: they say whether adding the geometry channel cost anything on the axes that
+   already worked. Read 2048² against **0.6980** (snap3 f13), **0.7749** (snap8 f13) and
+   **0.7532** (deployment model).
 
    **Two caveats that decide how it can be read.** `geomasym` is truncated at Re ≤ 2.5,
    so above that the pool holds two geometries rather than three — and Re ≥ 0 is exactly
@@ -422,7 +436,7 @@ command; none needs a code change. Ordered by what each buys, not by cost.
    has that explanation before it has a scientific one. And with two of the four
    conditions in training and one held-out sweep per geometry, this is a single sample:
    it says whether the direction is worth new hole sweeps, not whether Level 3 is met.
-2. **The GPU inference timing for the cost figure** — 20 minutes on `gpu` QoS, and the
+2. **The GPU inference timing for the cost figure** — 20 minutes on `gpu-shd`, and the
    figure cannot be published without it. `cost_model.py` is in **neither** rsync
    include-list, so sync it first or the job runs the old copy with no `--json`:
 
@@ -431,7 +445,7 @@ command; none needs a code change. Ordered by what each buys, not by cost.
    ```
 
    ```bash
-   sbatch --account=e609 --partition=gpu --qos=gpu --gpus=1 --time=00:20:00 --job-name=costgpu --output=/work/e609/e609/smikoyan/costgpu-%j.out --wrap="module -q load load-epcc-module epcc-setup-env; module -q load pytorch/2.9.1-gpu; export HOME=/work/e609/e609/smikoyan; cd /work/e609/e609/smikoyan/machine_learning/diagnostics && srun --ntasks=1 python -u cost_model.py --device cuda --json /work/e609/e609/smikoyan/cost_model_gpu.json"
+   sbatch --account=e609 --partition=gpu --qos=gpu-shd --gpus=1 --time=00:20:00 --job-name=costgpu --output=/work/e609/e609/smikoyan/costgpu-%j.out --wrap="module -q load load-epcc-module epcc-setup-env; module -q load pytorch/2.9.1-gpu; export HOME=/work/e609/e609/smikoyan; cd /work/e609/e609/smikoyan/machine_learning/diagnostics && srun --ntasks=1 python -u cost_model.py --device cuda --json /work/e609/e609/smikoyan/cost_model_gpu.json"
    ```
 
    Copy the JSON to `results/figs/cost_model_gpu.json`, then `python
@@ -1307,9 +1321,19 @@ cd /work/e609/e609/smikoyan/machine_learning && CFD_DATASET=<SWEEP> python data.
 
 | QoS | MaxSubmitJobsPerUser | MaxJobsPerUser | MaxWall |
 |---|---|---|---|
-| `gpu` | 4 | 1 | 01:00:00 |
+| ~~`gpu`~~ | ~~4~~ | ~~1~~ | ~~01:00:00~~ |
 | `gpu-shd` | 2 | 1 | 12:00:00 |
 | `gpu-exc` | 2 | 1 | 12:00:00 |
+
+> **`--qos=gpu` is NOT usable on this account.** Corrected 2026-08-14: `sbatch --qos=gpu`
+> fails immediately with `Invalid qos specification`. The row above was in this file and
+> cost a submission. **Use `gpu-shd` for anything short and `gpu-exc` for the 4-way
+> parallel CV script**, which sets its own QoS in its header. To see what is actually
+> granted rather than trusting this table:
+>
+> ```bash
+> sacctmgr -n show assoc user=smikoyan format=account%12,qos%60
+> ```
 
 **`MaxJobsPerUser = 1`** is the binding one: only one GPU job runs at a time, so multi-job
 sweeps buy no wall-clock time — they only add queue waits. And `MaxSubmitJobsPerUser = 2`
