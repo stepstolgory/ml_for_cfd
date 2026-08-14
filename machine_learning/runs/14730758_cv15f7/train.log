@@ -1,0 +1,288 @@
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+[config] dataset=dataset_spdpconv dir=/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_spdpconv
+[data] pooled 3 sweep(s): dataset_snap8, dataset_geomclose, dataset_geomasym
+[data] 230 runs + 1115 snapshot(s) (min_side=64 max_side=None) grids=[64, 128, 256, 512, 1024]
+[data] 3 distinct geometry/geometries: rw5_rl15_bw5_bl10, rw5_rl5_bw5_bl20, rw7_rl20_bw3_bl6
+[data] CV fold 7 of 15: holding out Re=[0.25]
+[data] all folds: [[2.25], [2.75], [0.0], [3.25], [1.25], [2.0], [0.5], [0.25], [3.5], [1.0], [1.75], [2.5], [3.0], [0.75], [1.5]]
+[data] split -> 1260 train (1045 snapshot) / 15 val (0 snapshot)
+[data] log10(rms_res/rms_sp): mean=-3.139 std=1.396
+[data]   converged only: mean=-4.341 std=0.940 | snapshots: mean=-2.892 std=1.345
+[config] precision=f32norm width=128 depth=6 in_ch=11 params=1802k receptive_field=257 dilations=1,2,4,8,16,32 loss=mse padding=zeros laplacian=False r_sp=False target=c snapshots=train convergence=True use_params=True geom_plane=True geom_params=False
+[metrics] val_improvement = mean over samples of ||(psi_sp+correction)-psi_dp|| / ||psi_sp-psi_dp||; <1 helps, >=1 hurts.
+[metrics] robust          = per-grid median, then equal weight per grid. This is what best.pt is selected on.
+[metrics] dAmp            = |predicted - true| log10 amplitude error. A perfect SHAPE still scores >=1 unless dAmp < log10(2) = 0.30, so read this first when improvement will not fall.
+[metrics] per-grid imp shown as mean/median.
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14d113600000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14d113600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14d093200000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14d093200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14d012e00000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14d012e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14cf92a00000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14cf92a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14cf12600000 size: 2148073472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14cf12600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14cdd1a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14cdd1a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14ce11e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14ce11e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14ce11e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14ce11e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14cf92a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14cf92a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14cf92a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14cf92a00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14d012e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14d012e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14d012e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14d012e00000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14d093200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14d093200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14d093200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 4831838208, provided ptr: 0x14d093200000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14d113600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 4831838208, provided ptr: 0x14d113600000 size: 2148073472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14d213c00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14d213c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14d1d3800000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14d1d3800000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14d193400000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14d193400000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14d153000000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14d153000000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14d112c00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14d112c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14d112c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14d112c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14d112c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14d112c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14d0b2400000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14d0b2400000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14d112c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14d112c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14d112c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14d112c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14d153000000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14d153000000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14d153000000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14d153000000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14d193400000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14d193400000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14d193400000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmBwdRest>, workspace required: 1207959552, provided ptr: 0x14d193400000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14d1d3800000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmWrwUniversal>, workspace required: 1207959552, provided ptr: 0x14d1d3800000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14d2a1e00000 size: 13172736
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, Default, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14d2a1e00000 size: 13172736
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14d2a1e00000 size: 13172736
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<64, 32, 64, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14d2a1e00000 size: 13172736
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14d2a1e00000 size: 13172736
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, Default, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14d2a1e00000 size: 13172736
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14d2a1e00000 size: 13172736
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14d2a1e00000 size: 13172736
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14d2a1e00000 size: 13172736
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 18874368, provided ptr: 0x14d2a1e00000 size: 13172736
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14d2a5a00000 size: 50921472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, Default, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14d2a5a00000 size: 50921472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14d2a5a00000 size: 50921472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14d2a5a00000 size: 50921472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14d2a5a00000 size: 50921472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14d2a5a00000 size: 50921472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14d2a5a00000 size: 50921472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14d2a5a00000 size: 50921472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14d2a5a00000 size: 50921472
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 75497472, provided ptr: 0x14d2a5a00000 size: 50921472
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14d19f200000 size: 201916416
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14d19f200000 size: 201916416
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14d19f200000 size: 201916416
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14d19f200000 size: 201916416
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14d19f200000 size: 201916416
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14d19f200000 size: 201916416
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14d19f200000 size: 201916416
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14d19f200000 size: 201916416
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14d19f200000 size: 201916416
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 301989888, provided ptr: 0x14d19f200000 size: 201916416
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14cf34600000 size: 805896192
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14cf34600000 size: 805896192
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14cf34600000 size: 805896192
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14cf34600000 size: 805896192
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14cf34600000 size: 805896192
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14cf34600000 size: 805896192
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14cf34600000 size: 805896192
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14cf34600000 size: 805896192
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14cf34600000 size: 805896192
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x14cf34600000 size: 805896192
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14d213c00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14d213c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14d213c00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14d213c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14cf3c600000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14cf3c600000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14cf1c600000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14cf1c600000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14cf1c600000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x14cf1c600000 size: 1074331648
+[epoch   1/60] train_loss=1.169368e+00 val_loss=1.344610e+00 val_relL2=1.0147 val_improvement=5.4640 robust=5.0009 dAmp=0.708 lr=9.99e-05 545.4s
+            per-grid 64:rel=0.961 imp=7.19/6.66 dAmp=0.87  128:rel=0.969 imp=3.55/4.36 dAmp=0.50  256:rel=1.035 imp=11.14/10.38 dAmp=1.01  512:rel=1.026 imp=1.57/0.98 dAmp=0.68  1024:rel=1.082 imp=3.86/2.61 dAmp=0.48
+[epoch   2/60] train_loss=9.093042e-01 val_loss=1.237788e+00 val_relL2=1.0180 val_improvement=2.2303 robust=2.0410 dAmp=0.465 lr=9.97e-05 201.1s
+            per-grid 64:rel=0.982 imp=2.28/2.22 dAmp=0.35  128:rel=1.042 imp=1.59/1.79 dAmp=0.26  256:rel=1.037 imp=3.13/3.18 dAmp=0.40  512:rel=1.036 imp=1.17/1.02 dAmp=0.94  1024:rel=0.993 imp=2.98/2.00 dAmp=0.38
+[epoch   3/60] train_loss=7.731108e-01 val_loss=1.185357e+00 val_relL2=0.9905 val_improvement=3.0916 robust=2.6441 dAmp=0.543 lr=9.94e-05 200.8s
+            per-grid 64:rel=0.932 imp=5.01/4.91 dAmp=0.73  128:rel=0.902 imp=1.55/1.87 dAmp=0.29  256:rel=1.008 imp=4.38/3.72 dAmp=0.60  512:rel=1.068 imp=1.44/1.06 dAmp=0.69  1024:rel=1.041 imp=3.08/1.67 dAmp=0.41
+[epoch   4/60] train_loss=7.157061e-01 val_loss=1.124882e+00 val_relL2=1.0060 val_improvement=1.8678 robust=1.5289 dAmp=0.344 lr=9.89e-05 200.6s
+            per-grid 64:rel=0.990 imp=1.49/1.14 dAmp=0.17  128:rel=0.963 imp=1.28/1.48 dAmp=0.19  256:rel=1.000 imp=3.15/2.46 dAmp=0.46  512:rel=1.069 imp=1.23/1.13 dAmp=0.65  1024:rel=1.009 imp=2.19/1.44 dAmp=0.26
+[epoch   5/60] train_loss=6.677409e-01 val_loss=1.304293e+00 val_relL2=1.0134 val_improvement=1.4925 robust=1.1885 dAmp=0.438 lr=9.83e-05 200.4s
+            per-grid 64:rel=0.901 imp=0.87/0.70 dAmp=0.29  128:rel=0.686 imp=0.75/0.70 dAmp=0.46  256:rel=1.113 imp=2.05/1.89 dAmp=0.19  512:rel=1.120 imp=1.20/1.01 dAmp=0.91  1024:rel=1.247 imp=2.59/1.65 dAmp=0.34
+[epoch   6/60] train_loss=6.398433e-01 val_loss=1.298409e+00 val_relL2=1.0712 val_improvement=2.2048 robust=1.9606 dAmp=0.376 lr=9.76e-05 200.2s
+            per-grid 64:rel=1.024 imp=2.34/2.30 dAmp=0.26  128:rel=1.178 imp=1.90/2.02 dAmp=0.10  256:rel=0.944 imp=2.63/2.46 dAmp=0.40  512:rel=1.186 imp=1.00/1.04 dAmp=0.70  1024:rel=1.024 imp=3.16/1.98 dAmp=0.42
+[epoch   7/60] train_loss=6.117867e-01 val_loss=1.195318e+00 val_relL2=1.0173 val_improvement=1.5502 robust=1.2336 dAmp=0.291 lr=9.67e-05 200.2s
+            per-grid 64:rel=0.937 imp=1.04/0.66 dAmp=0.06  128:rel=0.924 imp=1.00/1.14 dAmp=0.17  256:rel=0.908 imp=1.79/1.28 dAmp=0.24  512:rel=1.279 imp=0.92/1.06 dAmp=0.61  1024:rel=1.038 imp=2.99/2.03 dAmp=0.38
+[epoch   8/60] train_loss=5.517662e-01 val_loss=1.180063e+00 val_relL2=0.9548 val_improvement=2.3613 robust=2.0092 dAmp=0.467 lr=9.57e-05 200.0s
+            per-grid 64:rel=0.944 imp=2.78/2.60 dAmp=0.47  128:rel=0.581 imp=1.13/1.28 dAmp=0.23  256:rel=1.083 imp=4.04/3.40 dAmp=0.56  512:rel=1.057 imp=1.27/0.98 dAmp=0.75  1024:rel=1.109 imp=2.59/1.79 dAmp=0.32
+[epoch   9/60] train_loss=5.738837e-01 val_loss=1.288675e+00 val_relL2=1.0209 val_improvement=1.4129 robust=1.2132 dAmp=0.323 lr=9.46e-05 199.9s
+            per-grid 64:rel=0.890 imp=1.00/0.69 dAmp=0.06  128:rel=0.911 imp=1.11/1.14 dAmp=0.22  256:rel=0.921 imp=1.74/1.80 dAmp=0.21  512:rel=1.325 imp=0.85/1.03 dAmp=0.84  1024:rel=1.057 imp=2.36/1.40 dAmp=0.29
+[epoch  10/60] train_loss=5.279686e-01 val_loss=1.142448e+00 val_relL2=0.9515 val_improvement=1.5895 robust=1.2885 dAmp=0.347 lr=9.33e-05 200.0s
+            per-grid 64:rel=0.856 imp=1.02/0.60 dAmp=0.07  128:rel=0.591 imp=0.47/0.43 dAmp=0.14  256:rel=0.895 imp=1.61/1.35 dAmp=0.25  512:rel=1.379 imp=1.27/1.10 dAmp=0.79  1024:rel=1.036 imp=3.58/2.96 dAmp=0.48
+[epoch  11/60] train_loss=5.114644e-01 val_loss=1.411289e+00 val_relL2=1.0491 val_improvement=2.3817 robust=2.0339 dAmp=0.450 lr=9.19e-05 199.8s
+            per-grid 64:rel=0.996 imp=3.17/3.07 dAmp=0.52  128:rel=0.875 imp=1.68/1.70 dAmp=0.23  256:rel=0.900 imp=3.01/2.17 dAmp=0.48  512:rel=1.509 imp=1.09/1.08 dAmp=0.60  1024:rel=0.965 imp=2.96/2.15 dAmp=0.43
+[epoch  12/60] train_loss=4.738476e-01 val_loss=1.169209e+00 val_relL2=0.9406 val_improvement=1.2563 robust=0.9862 dAmp=0.299 lr=9.05e-05 199.8s
+            per-grid 64:rel=0.939 imp=1.52/1.20 dAmp=0.18  128:rel=0.642 imp=0.42/0.39 dAmp=0.07  256:rel=0.745 imp=1.43/0.99 dAmp=0.26  512:rel=1.326 imp=0.83/1.05 dAmp=0.73  1024:rel=1.052 imp=2.08/1.29 dAmp=0.26
+[epoch  13/60] train_loss=4.390197e-01 val_loss=1.233607e+00 val_relL2=0.8625 val_improvement=1.2718 robust=0.9837 dAmp=0.310 lr=8.89e-05 199.7s
+            per-grid 64:rel=0.907 imp=1.43/1.11 dAmp=0.19  128:rel=0.362 imp=0.32/0.32 dAmp=0.06  256:rel=0.528 imp=1.13/0.91 dAmp=0.22  512:rel=1.542 imp=0.85/1.05 dAmp=0.68  1024:rel=0.974 imp=2.62/1.53 dAmp=0.39
+[epoch  14/60] train_loss=4.309402e-01 val_loss=1.105125e+00 val_relL2=0.8670 val_improvement=1.6255 robust=1.3271 dAmp=0.392 lr=8.72e-05 199.7s
+            per-grid 64:rel=0.875 imp=1.91/1.79 dAmp=0.32  128:rel=0.409 imp=0.50/0.41 dAmp=0.14  256:rel=0.673 imp=2.01/1.44 dAmp=0.40  512:rel=1.377 imp=0.87/1.06 dAmp=0.66  1024:rel=1.001 imp=2.83/1.94 dAmp=0.43
+[epoch  15/60] train_loss=3.974580e-01 val_loss=1.264434e+00 val_relL2=0.9168 val_improvement=1.0000 robust=0.8289 dAmp=0.307 lr=8.54e-05 199.6s
+            per-grid 64:rel=0.836 imp=0.98/0.60 dAmp=0.06  128:rel=0.310 imp=0.44/0.46 dAmp=0.22  256:rel=0.635 imp=0.81/0.89 dAmp=0.12  512:rel=1.602 imp=1.16/1.09 dAmp=0.90  1024:rel=1.202 imp=1.62/1.10 dAmp=0.23
+[epoch  16/60] train_loss=3.900751e-01 val_loss=9.335643e-01 val_relL2=0.7997 val_improvement=1.4463 robust=1.1921 dAmp=0.355 lr=8.35e-05 199.6s
+            per-grid 64:rel=0.800 imp=2.29/1.91 dAmp=0.40  128:rel=0.432 imp=0.37/0.42 dAmp=0.07  256:rel=0.601 imp=1.03/0.81 dAmp=0.19  512:rel=1.248 imp=0.85/1.05 dAmp=0.69  1024:rel=0.917 imp=2.70/1.76 dAmp=0.42
+[epoch  17/60] train_loss=3.612388e-01 val_loss=9.807396e-01 val_relL2=0.8371 val_improvement=1.8130 robust=1.4695 dAmp=0.377 lr=8.15e-05 199.6s
+            per-grid 64:rel=0.844 imp=1.62/1.56 dAmp=0.27  128:rel=0.340 imp=0.49/0.34 dAmp=0.12  256:rel=0.760 imp=2.45/1.82 dAmp=0.43  512:rel=1.193 imp=1.17/1.11 dAmp=0.53  1024:rel=1.049 imp=3.34/2.52 dAmp=0.53
+[epoch  18/60] train_loss=3.636419e-01 val_loss=1.054770e+00 val_relL2=0.8370 val_improvement=1.3181 robust=1.0916 dAmp=0.338 lr=7.94e-05 202.5s
+            per-grid 64:rel=0.756 imp=1.66/1.40 dAmp=0.29  128:rel=0.509 imp=0.37/0.37 dAmp=0.06  256:rel=0.658 imp=1.02/0.75 dAmp=0.18  512:rel=1.302 imp=0.84/1.05 dAmp=0.74  1024:rel=0.961 imp=2.70/1.89 dAmp=0.42
+[epoch  19/60] train_loss=3.381813e-01 val_loss=1.098477e+00 val_relL2=0.8155 val_improvement=1.1588 robust=0.9418 dAmp=0.324 lr=7.72e-05 199.5s
+            per-grid 64:rel=0.823 imp=0.87/0.51 dAmp=0.08  128:rel=0.332 imp=0.41/0.35 dAmp=0.15  256:rel=0.594 imp=1.01/0.94 dAmp=0.16  512:rel=1.392 imp=0.89/1.04 dAmp=0.81  1024:rel=0.937 imp=2.61/1.88 dAmp=0.42
+[epoch  20/60] train_loss=3.142300e-01 val_loss=1.094358e+00 val_relL2=0.8391 val_improvement=1.3097 robust=1.2151 dAmp=0.394 lr=7.50e-05 199.6s
+            per-grid 64:rel=0.742 imp=2.11/2.15 dAmp=0.40  128:rel=0.479 imp=0.40/0.42 dAmp=0.08  256:rel=0.620 imp=0.84/0.68 dAmp=0.15  512:rel=1.430 imp=0.92/1.03 dAmp=0.98  1024:rel=0.925 imp=2.28/1.80 dAmp=0.37
+[epoch  21/60] train_loss=3.043893e-01 val_loss=9.868015e-01 val_relL2=0.7748 val_improvement=1.2106 robust=1.0946 dAmp=0.337 lr=7.27e-05 199.5s
+            per-grid 64:rel=0.715 imp=1.12/0.84 dAmp=0.15  128:rel=0.286 imp=0.30/0.31 dAmp=0.07  256:rel=0.723 imp=1.10/1.22 dAmp=0.17  512:rel=1.300 imp=0.89/1.04 dAmp=0.83  1024:rel=0.850 imp=2.64/2.06 dAmp=0.47
+[epoch  22/60] train_loss=3.059627e-01 val_loss=1.008163e+00 val_relL2=0.7275 val_improvement=1.3367 robust=1.2438 dAmp=0.435 lr=7.03e-05 199.6s
+            per-grid 64:rel=0.642 imp=0.65/0.59 dAmp=0.21  128:rel=0.352 imp=0.58/0.62 dAmp=0.34  256:rel=0.469 imp=0.57/0.58 dAmp=0.13  512:rel=1.412 imp=0.86/1.03 dAmp=0.89  1024:rel=0.763 imp=4.02/3.40 dAmp=0.61
+[epoch  23/60] train_loss=2.844202e-01 val_loss=1.111085e+00 val_relL2=0.7721 val_improvement=1.3195 robust=1.1674 dAmp=0.377 lr=6.79e-05 199.5s
+            per-grid 64:rel=0.698 imp=1.62/1.48 dAmp=0.30  128:rel=0.368 imp=0.31/0.25 dAmp=0.02  256:rel=0.485 imp=0.87/0.59 dAmp=0.19  512:rel=1.466 imp=0.86/1.03 dAmp=0.88  1024:rel=0.844 imp=2.95/2.49 dAmp=0.49
+[epoch  24/60] train_loss=2.783924e-01 val_loss=8.888807e-01 val_relL2=0.7182 val_improvement=0.9988 robust=0.7383 dAmp=0.325 lr=6.55e-05 199.5s
+            per-grid 64:rel=0.631 imp=0.74/0.46 dAmp=0.08  128:rel=0.253 imp=0.42/0.42 dAmp=0.21  256:rel=0.492 imp=0.66/0.50 dAmp=0.10  512:rel=1.322 imp=0.91/1.03 dAmp=0.86  1024:rel=0.893 imp=2.26/1.28 dAmp=0.38
+[epoch  25/60] train_loss=2.714535e-01 val_loss=9.132612e-01 val_relL2=0.6864 val_improvement=0.9881 robust=0.8421 dAmp=0.332 lr=6.29e-05 199.7s
+            per-grid 64:rel=0.623 imp=0.86/0.94 dAmp=0.11  128:rel=0.249 imp=0.30/0.28 dAmp=0.10  256:rel=0.520 imp=0.81/0.62 dAmp=0.15  512:rel=1.442 imp=0.87/1.03 dAmp=0.89  1024:rel=0.599 imp=2.09/1.35 dAmp=0.42
+[epoch  26/60] train_loss=2.720547e-01 val_loss=1.047271e+00 val_relL2=0.7311 val_improvement=0.8551 robust=0.7134 dAmp=0.309 lr=6.04e-05 199.4s
+            per-grid 64:rel=0.588 imp=0.85/0.76 dAmp=0.10  128:rel=0.234 imp=0.33/0.33 dAmp=0.12  256:rel=0.475 imp=0.70/0.61 dAmp=0.10  512:rel=1.575 imp=0.90/1.02 dAmp=0.98  1024:rel=0.784 imp=1.50/0.84 dAmp=0.24
+[epoch  27/60] train_loss=2.519198e-01 val_loss=1.094693e+00 val_relL2=0.7887 val_improvement=1.2596 robust=1.0639 dAmp=0.326 lr=5.78e-05 199.6s
+            per-grid 64:rel=0.574 imp=0.79/0.80 dAmp=0.10  128:rel=0.389 imp=0.44/0.42 dAmp=0.15  256:rel=0.554 imp=0.80/0.46 dAmp=0.14  512:rel=1.592 imp=0.86/1.06 dAmp=0.68  1024:rel=0.835 imp=3.41/2.58 dAmp=0.57
+[epoch  28/60] train_loss=2.413580e-01 val_loss=1.002984e+00 val_relL2=0.7471 val_improvement=1.2047 robust=0.8680 dAmp=0.330 lr=5.52e-05 199.5s
+            per-grid 64:rel=0.681 imp=1.02/0.84 dAmp=0.17  128:rel=0.368 imp=0.35/0.35 dAmp=0.05  256:rel=0.459 imp=0.82/0.65 dAmp=0.15  512:rel=1.408 imp=0.87/1.03 dAmp=0.81  1024:rel=0.819 imp=2.95/1.46 dAmp=0.47
+[epoch  29/60] train_loss=2.368961e-01 val_loss=8.167275e-01 val_relL2=0.6574 val_improvement=1.1113 robust=0.9737 dAmp=0.301 lr=5.26e-05 199.5s
+            per-grid 64:rel=0.586 imp=0.88/0.93 dAmp=0.11  128:rel=0.224 imp=0.22/0.22 dAmp=0.04  256:rel=0.456 imp=1.14/0.80 dAmp=0.25  512:rel=1.301 imp=0.85/1.05 dAmp=0.64  1024:rel=0.720 imp=2.47/1.87 dAmp=0.46
+[epoch  30/60] train_loss=2.342918e-01 val_loss=8.173284e-01 val_relL2=0.6404 val_improvement=0.8186 robust=0.7416 dAmp=0.290 lr=5.00e-05 199.5s
+            per-grid 64:rel=0.504 imp=0.58/0.56 dAmp=0.09  128:rel=0.259 imp=0.31/0.33 dAmp=0.10  256:rel=0.422 imp=0.76/0.60 dAmp=0.15  512:rel=1.383 imp=0.87/1.04 dAmp=0.80  1024:rel=0.635 imp=1.58/1.17 dAmp=0.31
+[epoch  31/60] train_loss=2.196394e-01 val_loss=9.963143e-01 val_relL2=0.7123 val_improvement=1.0642 robust=0.8373 dAmp=0.334 lr=4.74e-05 199.4s
+            per-grid 64:rel=0.506 imp=0.54/0.54 dAmp=0.10  128:rel=0.292 imp=0.40/0.41 dAmp=0.17  256:rel=0.471 imp=0.72/0.48 dAmp=0.12  512:rel=1.515 imp=0.88/1.04 dAmp=0.82  1024:rel=0.777 imp=2.77/1.72 dAmp=0.47
+[epoch  32/60] train_loss=2.095110e-01 val_loss=1.098714e+00 val_relL2=0.7629 val_improvement=1.2614 robust=0.9692 dAmp=0.312 lr=4.48e-05 199.4s
+            per-grid 64:rel=0.457 imp=0.63/0.71 dAmp=0.09  128:rel=0.300 imp=0.30/0.26 dAmp=0.06  256:rel=0.588 imp=1.23/0.82 dAmp=0.25  512:rel=1.633 imp=0.86/1.06 dAmp=0.62  1024:rel=0.837 imp=3.28/1.99 dAmp=0.54
+[epoch  33/60] train_loss=2.073240e-01 val_loss=8.293581e-01 val_relL2=0.6550 val_improvement=1.1578 robust=0.9192 dAmp=0.312 lr=4.22e-05 199.4s
+            per-grid 64:rel=0.457 imp=0.66/0.72 dAmp=0.12  128:rel=0.291 imp=0.28/0.31 dAmp=0.03  256:rel=0.447 imp=0.97/0.61 dAmp=0.22  512:rel=1.364 imp=0.87/1.05 dAmp=0.68  1024:rel=0.715 imp=3.01/1.90 dAmp=0.52
+[epoch  34/60] train_loss=1.935481e-01 val_loss=9.406429e-01 val_relL2=0.6816 val_improvement=1.0532 robust=0.8235 dAmp=0.346 lr=3.96e-05 199.5s
+            per-grid 64:rel=0.478 imp=0.52/0.39 dAmp=0.11  128:rel=0.276 imp=0.32/0.33 dAmp=0.13  256:rel=0.409 imp=0.60/0.44 dAmp=0.12  512:rel=1.400 imp=0.90/1.03 dAmp=0.90  1024:rel=0.844 imp=2.93/1.94 dAmp=0.48
+[epoch  35/60] train_loss=1.962491e-01 val_loss=8.763500e-01 val_relL2=0.6626 val_improvement=1.1533 robust=0.9281 dAmp=0.319 lr=3.71e-05 199.3s
+            per-grid 64:rel=0.446 imp=0.54/0.61 dAmp=0.10  128:rel=0.235 imp=0.26/0.27 dAmp=0.07  256:rel=0.452 imp=1.04/0.65 dAmp=0.23  512:rel=1.406 imp=0.89/1.05 dAmp=0.69  1024:rel=0.775 imp=3.03/2.06 dAmp=0.51
+[epoch  36/60] train_loss=1.825704e-01 val_loss=8.655897e-01 val_relL2=0.6521 val_improvement=1.4452 robust=1.1278 dAmp=0.377 lr=3.45e-05 199.6s
+            per-grid 64:rel=0.420 imp=0.98/0.92 dAmp=0.24  128:rel=0.275 imp=0.39/0.36 dAmp=0.10  256:rel=0.449 imp=1.14/0.72 dAmp=0.27  512:rel=1.337 imp=0.87/1.05 dAmp=0.66  1024:rel=0.781 imp=3.84/2.59 dAmp=0.61
+[epoch  37/60] train_loss=1.736450e-01 val_loss=9.202792e-01 val_relL2=0.6536 val_improvement=1.1319 robust=0.8395 dAmp=0.313 lr=3.21e-05 199.5s
+            per-grid 64:rel=0.410 imp=0.53/0.61 dAmp=0.07  128:rel=0.235 imp=0.24/0.23 dAmp=0.04  256:rel=0.376 imp=0.71/0.47 dAmp=0.16  512:rel=1.481 imp=0.89/1.04 dAmp=0.75  1024:rel=0.766 imp=3.30/1.85 dAmp=0.54
+[epoch  38/60] train_loss=1.696208e-01 val_loss=9.140041e-01 val_relL2=0.6827 val_improvement=1.1183 robust=0.9598 dAmp=0.323 lr=2.97e-05 201.6s
+            per-grid 64:rel=0.417 imp=0.59/0.60 dAmp=0.10  128:rel=0.317 imp=0.33/0.32 dAmp=0.08  256:rel=0.582 imp=1.10/0.61 dAmp=0.19  512:rel=1.472 imp=0.87/1.05 dAmp=0.74  1024:rel=0.625 imp=2.70/2.22 dAmp=0.50
+[epoch  39/60] train_loss=1.613563e-01 val_loss=8.157159e-01 val_relL2=0.6163 val_improvement=0.9979 robust=0.8073 dAmp=0.314 lr=2.73e-05 199.6s
+            per-grid 64:rel=0.382 imp=0.52/0.52 dAmp=0.08  128:rel=0.240 imp=0.27/0.26 dAmp=0.09  256:rel=0.435 imp=0.75/0.48 dAmp=0.15  512:rel=1.353 imp=0.89/1.03 dAmp=0.80  1024:rel=0.671 imp=2.55/1.75 dAmp=0.46
+[epoch  40/60] train_loss=1.625202e-01 val_loss=8.938841e-01 val_relL2=0.6477 val_improvement=0.9919 robust=0.8019 dAmp=0.334 lr=2.50e-05 200.7s
+            per-grid 64:rel=0.414 imp=0.79/0.76 dAmp=0.19  128:rel=0.241 imp=0.28/0.31 dAmp=0.06  256:rel=0.415 imp=0.77/0.49 dAmp=0.16  512:rel=1.401 imp=0.89/1.03 dAmp=0.85  1024:rel=0.768 imp=2.23/1.41 dAmp=0.40
+[epoch  41/60] train_loss=1.626230e-01 val_loss=8.718063e-01 val_relL2=0.6200 val_improvement=1.1713 robust=0.8775 dAmp=0.353 lr=2.28e-05 199.6s
+            per-grid 64:rel=0.388 imp=0.90/0.73 dAmp=0.23  128:rel=0.208 imp=0.23/0.26 dAmp=0.04  256:rel=0.362 imp=0.71/0.53 dAmp=0.17  512:rel=1.368 imp=0.89/1.04 dAmp=0.81  1024:rel=0.774 imp=3.12/1.83 dAmp=0.52
+[epoch  42/60] train_loss=1.508657e-01 val_loss=7.718272e-01 val_relL2=0.5774 val_improvement=0.9373 robust=0.8091 dAmp=0.317 lr=2.06e-05 199.7s
+            per-grid 64:rel=0.360 imp=0.62/0.58 dAmp=0.14  128:rel=0.212 imp=0.24/0.23 dAmp=0.06  256:rel=0.375 imp=0.56/0.39 dAmp=0.11  512:rel=1.368 imp=0.90/1.04 dAmp=0.82  1024:rel=0.573 imp=2.36/1.81 dAmp=0.46
+[epoch  43/60] train_loss=1.460334e-01 val_loss=7.587773e-01 val_relL2=0.5836 val_improvement=1.1675 robust=1.0336 dAmp=0.344 lr=1.85e-05 199.6s
+            per-grid 64:rel=0.357 imp=0.90/0.72 dAmp=0.24  128:rel=0.209 imp=0.27/0.29 dAmp=0.06  256:rel=0.378 imp=0.77/0.59 dAmp=0.19  512:rel=1.306 imp=0.89/1.05 dAmp=0.70  1024:rel=0.668 imp=3.01/2.53 dAmp=0.54
+[epoch  44/60] train_loss=1.391499e-01 val_loss=7.690503e-01 val_relL2=0.5930 val_improvement=0.9771 robust=0.9248 dAmp=0.305 lr=1.65e-05 199.6s
+            per-grid 64:rel=0.353 imp=0.64/0.57 dAmp=0.15  128:rel=0.213 imp=0.22/0.24 dAmp=0.03  256:rel=0.419 imp=0.76/0.48 dAmp=0.17  512:rel=1.358 imp=0.87/1.04 dAmp=0.71  1024:rel=0.622 imp=2.40/2.29 dAmp=0.46
+[epoch  45/60] train_loss=1.374129e-01 val_loss=7.491984e-01 val_relL2=0.5701 val_improvement=0.9744 robust=0.8509 dAmp=0.308 lr=1.46e-05 199.5s
+            per-grid 64:rel=0.340 imp=0.55/0.42 dAmp=0.12  128:rel=0.233 imp=0.20/0.22 dAmp=0.03  256:rel=0.363 imp=0.75/0.53 dAmp=0.17  512:rel=1.342 imp=0.87/1.04 dAmp=0.74  1024:rel=0.572 imp=2.50/2.05 dAmp=0.48
+[epoch  46/60] train_loss=1.337545e-01 val_loss=8.329778e-01 val_relL2=0.6159 val_improvement=1.0408 robust=0.7958 dAmp=0.321 lr=1.28e-05 199.7s
+            per-grid 64:rel=0.337 imp=0.62/0.51 dAmp=0.15  128:rel=0.231 imp=0.23/0.25 dAmp=0.03  256:rel=0.442 imp=0.77/0.44 dAmp=0.15  512:rel=1.408 imp=0.88/1.04 dAmp=0.77  1024:rel=0.661 imp=2.70/1.74 dAmp=0.49
+[epoch  47/60] train_loss=1.308799e-01 val_loss=8.332510e-01 val_relL2=0.6034 val_improvement=0.9267 robust=0.7446 dAmp=0.306 lr=1.11e-05 199.6s
+            per-grid 64:rel=0.339 imp=0.46/0.40 dAmp=0.07  128:rel=0.222 imp=0.24/0.24 dAmp=0.07  256:rel=0.347 imp=0.65/0.43 dAmp=0.14  512:rel=1.419 imp=0.88/1.03 dAmp=0.80  1024:rel=0.691 imp=2.41/1.62 dAmp=0.45
+[epoch  48/60] train_loss=1.280686e-01 val_loss=8.085101e-01 val_relL2=0.5938 val_improvement=0.9214 robust=0.7066 dAmp=0.320 lr=9.55e-06 199.7s
+            per-grid 64:rel=0.349 imp=0.61/0.50 dAmp=0.15  128:rel=0.216 imp=0.23/0.22 dAmp=0.05  256:rel=0.376 imp=0.63/0.37 dAmp=0.12  512:rel=1.390 imp=0.89/1.03 dAmp=0.85  1024:rel=0.637 imp=2.24/1.41 dAmp=0.43
+[epoch  49/60] train_loss=1.259820e-01 val_loss=8.230098e-01 val_relL2=0.6057 val_improvement=0.9597 robust=0.7540 dAmp=0.316 lr=8.07e-06 199.6s
+            per-grid 64:rel=0.344 imp=0.54/0.39 dAmp=0.11  128:rel=0.226 imp=0.25/0.26 dAmp=0.07  256:rel=0.397 imp=0.69/0.41 dAmp=0.14  512:rel=1.402 imp=0.89/1.03 dAmp=0.81  1024:rel=0.660 imp=2.43/1.68 dAmp=0.46
+[epoch  50/60] train_loss=1.221914e-01 val_loss=7.927141e-01 val_relL2=0.5861 val_improvement=0.9700 robust=0.7441 dAmp=0.318 lr=6.70e-06 199.8s
+            per-grid 64:rel=0.326 imp=0.51/0.39 dAmp=0.11  128:rel=0.214 imp=0.24/0.24 dAmp=0.06  256:rel=0.375 imp=0.65/0.41 dAmp=0.13  512:rel=1.349 imp=0.89/1.03 dAmp=0.81  1024:rel=0.667 imp=2.57/1.66 dAmp=0.48
+[epoch  51/60] train_loss=1.195150e-01 val_loss=8.195244e-01 val_relL2=0.5942 val_improvement=0.9222 robust=0.7169 dAmp=0.315 lr=5.45e-06 199.8s
+            per-grid 64:rel=0.320 imp=0.43/0.36 dAmp=0.07  128:rel=0.217 imp=0.27/0.27 dAmp=0.10  256:rel=0.374 imp=0.57/0.38 dAmp=0.11  512:rel=1.395 imp=0.89/1.03 dAmp=0.83  1024:rel=0.664 imp=2.45/1.54 dAmp=0.46
+[epoch  52/60] train_loss=1.176909e-01 val_loss=8.324405e-01 val_relL2=0.5964 val_improvement=0.9172 robust=0.7101 dAmp=0.314 lr=4.32e-06 199.7s
+            per-grid 64:rel=0.327 imp=0.55/0.43 dAmp=0.13  128:rel=0.215 imp=0.21/0.20 dAmp=0.04  256:rel=0.361 imp=0.58/0.38 dAmp=0.12  512:rel=1.431 imp=0.89/1.03 dAmp=0.83  1024:rel=0.647 imp=2.36/1.51 dAmp=0.45
+[epoch  53/60] train_loss=1.149071e-01 val_loss=8.062851e-01 val_relL2=0.5866 val_improvement=0.9597 robust=0.7323 dAmp=0.318 lr=3.32e-06 199.8s
+            per-grid 64:rel=0.320 imp=0.54/0.40 dAmp=0.13  128:rel=0.209 imp=0.21/0.22 dAmp=0.04  256:rel=0.365 imp=0.64/0.41 dAmp=0.13  512:rel=1.373 imp=0.89/1.03 dAmp=0.82  1024:rel=0.666 imp=2.52/1.60 dAmp=0.47
+[epoch  54/60] train_loss=1.135566e-01 val_loss=8.245088e-01 val_relL2=0.5987 val_improvement=0.9599 robust=0.7447 dAmp=0.319 lr=2.45e-06 199.7s
+            per-grid 64:rel=0.323 imp=0.56/0.41 dAmp=0.13  128:rel=0.218 imp=0.24/0.24 dAmp=0.06  256:rel=0.411 imp=0.69/0.40 dAmp=0.13  512:rel=1.428 imp=0.88/1.03 dAmp=0.80  1024:rel=0.613 imp=2.43/1.65 dAmp=0.47
+[epoch  55/60] train_loss=1.136709e-01 val_loss=8.008874e-01 val_relL2=0.5854 val_improvement=0.9361 robust=0.7276 dAmp=0.315 lr=1.70e-06 199.7s
+            per-grid 64:rel=0.320 imp=0.53/0.39 dAmp=0.12  128:rel=0.207 imp=0.22/0.22 dAmp=0.05  256:rel=0.383 imp=0.65/0.40 dAmp=0.13  512:rel=1.387 imp=0.88/1.03 dAmp=0.81  1024:rel=0.629 imp=2.40/1.60 dAmp=0.46
+[epoch  56/60] train_loss=1.116602e-01 val_loss=8.037336e-01 val_relL2=0.5882 val_improvement=0.9564 robust=0.7348 dAmp=0.318 lr=1.09e-06 199.8s
+            per-grid 64:rel=0.318 imp=0.54/0.40 dAmp=0.13  128:rel=0.209 imp=0.22/0.22 dAmp=0.05  256:rel=0.396 imp=0.67/0.40 dAmp=0.13  512:rel=1.392 imp=0.88/1.03 dAmp=0.81  1024:rel=0.626 imp=2.47/1.63 dAmp=0.47
+[epoch  57/60] train_loss=1.104115e-01 val_loss=8.092449e-01 val_relL2=0.5907 val_improvement=0.9508 robust=0.7266 dAmp=0.318 lr=6.16e-07 200.0s
+            per-grid 64:rel=0.319 imp=0.54/0.40 dAmp=0.13  128:rel=0.209 imp=0.22/0.22 dAmp=0.05  256:rel=0.398 imp=0.67/0.40 dAmp=0.13  512:rel=1.396 imp=0.88/1.03 dAmp=0.81  1024:rel=0.631 imp=2.43/1.59 dAmp=0.46
+[epoch  58/60] train_loss=1.097846e-01 val_loss=8.113925e-01 val_relL2=0.5930 val_improvement=0.9584 robust=0.7295 dAmp=0.318 lr=2.74e-07 200.7s
+            per-grid 64:rel=0.319 imp=0.56/0.41 dAmp=0.13  128:rel=0.210 imp=0.22/0.21 dAmp=0.05  256:rel=0.404 imp=0.69/0.40 dAmp=0.14  512:rel=1.394 imp=0.88/1.03 dAmp=0.81  1024:rel=0.637 imp=2.44/1.59 dAmp=0.46
+[epoch  59/60] train_loss=1.094383e-01 val_loss=8.118142e-01 val_relL2=0.5930 val_improvement=0.9537 robust=0.7269 dAmp=0.318 lr=6.85e-08 199.9s
+            per-grid 64:rel=0.319 imp=0.55/0.40 dAmp=0.13  128:rel=0.211 imp=0.22/0.22 dAmp=0.05  256:rel=0.403 imp=0.68/0.40 dAmp=0.13  512:rel=1.395 imp=0.88/1.03 dAmp=0.81  1024:rel=0.636 imp=2.43/1.58 dAmp=0.46
+[epoch  60/60] train_loss=1.091486e-01 val_loss=8.119694e-01 val_relL2=0.5928 val_improvement=0.9521 robust=0.7263 dAmp=0.318 lr=0.00e+00 202.1s
+            per-grid 64:rel=0.319 imp=0.55/0.40 dAmp=0.13  128:rel=0.211 imp=0.22/0.22 dAmp=0.05  256:rel=0.402 imp=0.68/0.40 dAmp=0.13  512:rel=1.395 imp=0.88/1.03 dAmp=0.81  1024:rel=0.637 imp=2.43/1.58 dAmp=0.46
+
+[done] best robust val improvement ratio = 0.7066 (<1.0 means the correction helps; see best.json for the plain mean and the per-grid breakdown)
+
+[shrink] fitted on train: gamma=1.00 (train robust 0.2325)
+[shrink] train curve 0.00:1.000  0.25:0.761  0.50:0.535  0.75:0.341  1.00:0.233  1.25:0.325  1.50:0.525
+[shrink] val robust  0.7066 (gamma=1) -> 0.7066 (gamma=1.00)
+[shrink] val mean    0.9214 (gamma=1) -> 0.9214 (gamma=1.00)
+[shrink] per-grid 64:0.50->0.50  128:0.22->0.22  256:0.37->0.37  512:1.03->1.03  1024:1.41->1.41

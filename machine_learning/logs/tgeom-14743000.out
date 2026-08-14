@@ -1,0 +1,121 @@
+======== dataset_geomfar
+Traceback (most recent call last):
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/analyse_checkpoint.py", line 714, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/analyse_checkpoint.py", line 387, in main
+    ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 1484, in load
+    with _open_file_like(f, "rb") as opened_file:
+         ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 759, in _open_file_like
+    return _open_file(name_or_buffer, mode)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 740, in __init__
+    super().__init__(open(name, mode))
+                     ^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'runs/14730758_cv15f13/best.pt'
+srun: error: nid200001: task 0: Exited with exit code 1
+srun: launch/slurm: _step_signal: Terminating StepId=14743000.0
+======== dataset_geomwide
+Traceback (most recent call last):
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/analyse_checkpoint.py", line 714, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/analyse_checkpoint.py", line 387, in main
+    ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 1484, in load
+    with _open_file_like(f, "rb") as opened_file:
+         ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 759, in _open_file_like
+    return _open_file(name_or_buffer, mode)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 740, in __init__
+    super().__init__(open(name, mode))
+                     ^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'runs/14730758_cv15f13/best.pt'
+srun: error: nid200001: task 0: Exited with exit code 1
+srun: launch/slurm: _step_signal: Terminating StepId=14743000.1
+======== dataset_midscale_fixed
+Traceback (most recent call last):
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/analyse_checkpoint.py", line 714, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/analyse_checkpoint.py", line 387, in main
+    ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 1484, in load
+    with _open_file_like(f, "rb") as opened_file:
+         ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 759, in _open_file_like
+    return _open_file(name_or_buffer, mode)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 740, in __init__
+    super().__init__(open(name, mode))
+                     ^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'runs/14730758_cv15f13/best.pt'
+srun: error: nid200001: task 0: Exited with exit code 1
+srun: launch/slurm: _step_signal: Terminating StepId=14743000.2
+======== dataset_vinfill2
+Traceback (most recent call last):
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/analyse_checkpoint.py", line 714, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/analyse_checkpoint.py", line 387, in main
+    ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 1484, in load
+    with _open_file_like(f, "rb") as opened_file:
+         ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 759, in _open_file_like
+    return _open_file(name_or_buffer, mode)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 740, in __init__
+    super().__init__(open(name, mode))
+                     ^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'runs/14730758_cv15f13/best.pt'
+srun: error: nid200001: task 0: Exited with exit code 1
+srun: launch/slurm: _step_signal: Terminating StepId=14743000.3
+======== dataset_remid
+Traceback (most recent call last):
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/analyse_checkpoint.py", line 714, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/analyse_checkpoint.py", line 387, in main
+    ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 1484, in load
+    with _open_file_like(f, "rb") as opened_file:
+         ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 759, in _open_file_like
+    return _open_file(name_or_buffer, mode)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 740, in __init__
+    super().__init__(open(name, mode))
+                     ^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'runs/14730758_cv15f13/best.pt'
+srun: error: nid200001: task 0: Exited with exit code 1
+srun: launch/slurm: _step_signal: Terminating StepId=14743000.4
+======== dataset_2048 chunked
+Traceback (most recent call last):
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/transfer_chunked.py", line 243, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/transfer_chunked.py", line 207, in main
+    groups = enumerate_chunks(cli)
+             ^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/transfer_chunked.py", line 77, in enumerate_chunks
+    ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 1484, in load
+    with _open_file_like(f, "rb") as opened_file:
+         ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 759, in _open_file_like
+    return _open_file(name_or_buffer, mode)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/lustre/a2fs-work4/work/y07/shared/python/core/pytorch/2.9.1-gpu/python/3.11.7/lib/python3.11/site-packages/torch/serialization.py", line 740, in __init__
+    super().__init__(open(name, mode))
+                     ^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'runs/14730758_cv15f13/best.pt'
