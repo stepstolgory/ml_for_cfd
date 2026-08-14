@@ -99,10 +99,16 @@ def main(argv=None):
 
     ax.bar(x - width / 2, [r["sp"] for r in table], width,
            color=figstyle.SIGNAL_RED, label="single-precision solve")
+    # On a GPU the inference segment is a fraction of a percent of the SP solve, so
+    # it is sub-pixel and the legend would otherwise point at a blank swatch. Say the
+    # magnitude in the label: "too small to see" is the finding, not a drawing bug.
+    share = max(r["infer"] / r["sp"] for r in table)
+    infer_label = ("model inference" if share > 0.02
+                   else f"model inference ($\\leq${share:.1%} of SP, not visible)")
     ax.bar(x - width / 2, [r["infer"] for r in table], width,
            bottom=[r["sp"] for r in table],
            color=figstyle.SIGNAL_RED, alpha=0.35, hatch="///",
-           edgecolor=figstyle.SIGNAL_RED, label="model inference")
+           edgecolor=figstyle.SIGNAL_RED, label=infer_label)
     ax.bar(x + width / 2, [r["dp"] for r in table], width,
            color=figstyle.ROOT_BLUE, label="double-precision solve")
 
@@ -135,7 +141,14 @@ def main(argv=None):
 
     best = max(table, key=lambda r: r["dp"] - r["sp_plus_infer"])
     saving = best["dp"] - best["sp_plus_infer"]
-    note = (f"at ${best['grid']}^2$: saves {saving:.0f} s/run\n"
+    # The ceiling is the DP/SP solve ratio, i.e. the speedup with inference free.
+    # How much of that headroom inference eats is the number that says whether
+    # optimising it is worth any effort.
+    ceiling = best["dp"] / best["sp"]
+    eaten = best["infer"] / (best["dp"] - best["sp"])
+    note = (f"at ${best['grid']}^2$: saves {saving:.0f} s/run, "
+            f"{best['speedup']:.2f}$\\times$ against a {ceiling:.2f}$\\times$ ceiling\n"
+            f"inference uses {eaten:.1%} of the available headroom\n"
             f"{meta['train_hours']:.0f} GPU-h training "
             f"$\\approx$ {meta['train_hours'] * 3600 / saving:,.0f} runs to break even")
     # Under the legend, not at the bottom: on a log axis every bar runs to the

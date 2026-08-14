@@ -378,7 +378,8 @@ command; none needs a code change. Ordered by what each buys, not by cost.
 | `14731820` | Re = 3.7 held out, on `snap8` | **done — robust 0.3878** (epoch 45), against the snap3-era 0.4353 |
 | `14732346` | deployment model on `dataset_remid` | **done — robust 0.4065**, 40 pairs, 8 unseen Re. See "Level 1" below |
 | `14730726` | `snap4` 15-fold | **done, 15/15** — plateau **0.5948 ± 0.2792**, CI [0.4402, 0.7495]. Completes the rung curve |
-| `14730758` | multi-geometry, `GEOM_PLANE=1` | **STILL RUNNING as of 2026-08-13 21:30** — the last outstanding job. The user is finishing it on the **morning of 2026-08-14**. Score it with `tgeom` on `geomfar`/`geomwide` the moment it lands. **Read the fold-budget warning below before substituting the job id into `tgeom`** |
+| `14730758` | multi-geometry, `GEOM_PLANE=1` | **STOPPED AT 12 OF 15 FOLDS** — the walltime guard worked exactly as the warning below predicted. Groups took 12741 / 12496 / 12613 s against the ~10 200 s the fourth group needed, so folds 12-14 never started and **`f13` does not exist**. Resumed 2026-08-14 with `FOLD_START=12`; score with `tgeom` once that lands |
+| `costgpu` | ARCHER2 GPU inference timing | **done 2026-08-14** — inference is 0.2-0.4 % of the SP solve, 1024² is **2.71×** against a 2.72× ceiling. Cost figure final |
 
 > **`tgeom` names `f13`, and `f13` may never be written.** `correction_cv_exc.slurm` runs folds
 > in groups of four — `[0-3] [4-7] [8-11] [12-14]` — and refuses to start a group that will not
@@ -436,9 +437,22 @@ command; none needs a code change. Ordered by what each buys, not by cost.
    has that explanation before it has a scientific one. And with two of the four
    conditions in training and one held-out sweep per geometry, this is a single sample:
    it says whether the direction is worth new hole sweeps, not whether Level 3 is met.
-2. **The GPU inference timing for the cost figure** — 20 minutes on `gpu-shd`, and the
-   figure cannot be published without it. `cost_model.py` is in **neither** rsync
-   include-list, so sync it first or the job runs the old copy with no `--json`:
+2. ~~**The GPU inference timing for the cost figure**~~ — **DONE 2026-08-14, job
+   `14739588`+.** Inference is 0.2–0.4 % of the SP solve on a GPU, 1024² is **2.71×**
+   against a 2.72× ceiling, and `results/figs/cost_model.{pdf,png,csv}` is the final
+   figure. See "What the correction costs" above. **Two traps if it is ever re-run**, both
+   hit on the day: `--qos=gpu` is rejected (use `gpu-shd`), and `cost_model.py`'s default
+   checkpoint path is `machine_learning/runs/`, which is **empty on ARCHER2** because the
+   first rsync excludes `runs/` — pass `--checkpoint
+   /work/e609/e609/smikoyan/machine_learning_gpu/runs/<job>_cv15f13/best.pt` explicitly.
+   The command that worked:
+
+   ```bash
+   sbatch --account=e609 --partition=gpu --qos=gpu-shd --gpus=1 --time=00:20:00 --job-name=costgpu --output=/work/e609/e609/smikoyan/costgpu-%j.out --wrap="module -q load load-epcc-module epcc-setup-env; module -q load pytorch/2.9.1-gpu; export HOME=/work/e609/e609/smikoyan; cd /work/e609/e609/smikoyan/machine_learning/diagnostics && srun --ntasks=1 python -u cost_model.py --dataset dataset_snap8 --checkpoint /work/e609/e609/smikoyan/machine_learning_gpu/runs/14722007_cv15f13/best.pt --improvement 0.5530 --device cuda --json /work/e609/e609/smikoyan/cost_model_gpu.json"
+   ```
+
+   `cost_model.py` is in **neither** rsync include-list, so sync it first or the job runs
+   the old copy with no `--json`:
 
    ```bash
    cd ~/summer_internship && rsync -avz machine_learning/diagnostics/cost_model.py smikoyan@login.archer2.ac.uk:/work/e609/e609/smikoyan/machine_learning/diagnostics/
@@ -673,7 +687,7 @@ question is closed with four nulls. **Do not re-open.** Full reasoning, the wrap
 rested on, and why `--dilations` is a flag rather than a wider default:
 `docs/HISTORY.md`, "Completed work items - moved out of HANDOFF 2026-08-13".
 
-### What the correction costs — the time half of the claim, measured 2026-08-11
+### What the correction costs — the time half of the claim, MEASURED ON ARCHER2 2026-08-14
 
 The project rests on "a cheap SP solve plus a learned correction beats an expensive DP
 solve". That is a claim about **time**, and only the accuracy half had ever been measured.
@@ -681,12 +695,31 @@ solve". That is a claim about **time**, and only the accuracy half had ever been
 index (`n_ranks` is identical between precisions at every grid, so wall time is also
 core-hours) and a forward pass of the real checkpoint.
 
+**These are now single-machine numbers.** Solver times and inference both come from
+ARCHER2 — `dataset_snap8`, checkpoint `14722007_cv15f13`, inference on one GPU
+(`--device cuda`, job on `gpu-shd`). The mixed-machine caveat this section used to carry
+is discharged.
+
 | grid | SP | DP | inference | SP+inf | speedup |
 |---|---|---|---|---|---|
-| 32² | 0.62 | 0.07 | 0.02 | 0.64 | 0.10× |
-| 128² | 1.37 | 1.06 | 0.32 | 1.69 | 0.63× |
-| 256² | 3.38 | 5.66 | 1.26 | 4.64 | **1.22×** |
-| 1024² | 107.70 | 280.60 | 25.11 | 132.81 | **2.11×** |
+| 32² | 0.62 | 0.07 | 0.002 | 0.62 | 0.11× |
+| 64² | 0.74 | 0.27 | 0.002 | 0.74 | 0.36× |
+| 128² | 1.38 | 1.06 | 0.003 | 1.38 | 0.77× |
+| 256² | 3.42 | 5.69 | 0.012 | 3.43 | **1.66×** |
+| 512² | 15.45 | 38.64 | 0.050 | 15.50 | **2.49×** |
+| 1024² | 104.00 | 282.40 | 0.208 | 104.21 | **2.71×** |
+
+> **On a GPU, inference is free, and that changes the headline.** It is **0.2–0.4 % of the
+> SP solve** at every grid, so `SP + correction` is indistinguishable from `SP` and the
+> method reaches essentially the whole DP/SP ceiling: **2.71× against a 2.72× ceiling at
+> 1024², with inference consuming 0.1 % of the available headroom.** The CPU-era figures
+> this table used to carry — 2.11× at 1024², inference eating 17 %, ~370 runs to break
+> even — were an artefact of timing a dilated convolution over 1 M pixels in WSL. Break-even
+> is now **303 runs** at 178 s saved per run. The crossover is unchanged at **256²**, since
+> it is set by the stopping rules and not by the model.
+>
+> The superseded CPU table, for reference: 32² 0.02 s / 128² 0.32 / 256² 1.26 / 1024² 25.11
+> inference, giving 0.10× / 0.63× / 1.22× / 2.11×.
 
 **The method only pays above 256², and the reason is the stopping rules, not the model.**
 `convmodes: point window` is index-matched to `precisions: double single`, so DP stops on
@@ -694,9 +727,12 @@ a point test at 1e-11 and SP on a windowed test at 1e-8 whose granularity **over
 small grids — 30 000 iterations against DP's 2 761 at 32². At the top end SP genuinely wins
 on iterations too (1.12 M against 1.92 M at 1024²).
 
-At 1024² the ceiling is **2.61×** with inference free, and inference currently eats 17 % of
-that headroom. Amortising ~15 GPU-h of training at 144 s saved per run is ~370 runs to
-break even.
+At 1024² the ceiling is **2.72×** with inference free, and inference eats **0.1 %** of that
+headroom. Amortising ~15 GPU-h of training at 178 s saved per run is **~303 runs** to break
+even. (Both figures moved on 2026-08-14 when inference was finally timed on ARCHER2 rather
+than in WSL; the ceiling itself moved 2.61 → 2.72 because the table switched from `snap3` to
+`snap8` solver times, which is node-to-node variation, not a real change — the solver's
+timer brackets only the Jacobi loop and excludes all field IO.)
 
 > **Related, measured 2026-08-13, and it sharpens why the SP iterations past a point are
 > wasted.** At 1024² the single-precision step norm **bottoms out at 2.82e-06 after 248 000
@@ -714,11 +750,20 @@ break even.
 > tolerance is a level worth drawing on a plot of the residual.
 
 > **Never quote a speedup without the accuracy line beside it.** The corrected field is
-> **not** a DP field: at the plateau it retains ~0.55 of the SP error. The comparison is
-> *"cheaper and closer"*, never *"the same answer, faster"*. And the table above mixes
-> ARCHER2 solver times with inference timed in WSL — **re-run `cost_model.py` on ARCHER2
-> before the ratio goes in the write-up**; with more cores the 1024² figure moves toward
-> the ceiling.
+> **not** a DP field: at the plateau it retains **0.5530** of the SP error. The comparison
+> is *"cheaper and closer"*, never *"the same answer, faster"*.
+>
+> ~~The table above mixes ARCHER2 solver times with inference timed in WSL — re-run
+> `cost_model.py` on ARCHER2 before the ratio goes in the write-up.~~ **Done 2026-08-14**:
+> solver times and inference are both ARCHER2 now, so the ratio is quotable. The prediction
+> that the 1024² figure would move toward the ceiling held, and by more than expected —
+> 2.11× → 2.71× against a 2.72× ceiling.
+>
+> **One caveat remains and it is not going away: this is 512 CPU ranks against one GPU.**
+> The solver times are 512-rank wall times; inference is a single-device forward pass. That
+> is the right comparison for "what does it cost me to get this field", but it is not
+> like-for-like hardware, and the figure's caption has to say so. `results/figs/cost_model.csv`
+> carries `ranks`, `infer_device` and `infer_host` per row so the reader can see it.
 
 ### After the freeze — the one direction the Level 3 result points at
 
