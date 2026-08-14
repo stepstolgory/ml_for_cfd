@@ -294,19 +294,35 @@ while `rms(res)` is exactly what is unknown — so the reconstruction
 cd machine_learning
 
 # is the residual learnable at each grid size? sets --min-side
-python diagnose_residuals.py --dataset dataset_spdpconv
+python diagnose_residuals.py --dataset dataset_snap8
 
 # train (locally; see archer2/ for the cluster job scripts)
-# width 128, not 64: paired against 64 it wins by -0.303 with 5/5 folds agreeing
-python cfd_resnet.py --dataset dataset_spdpconv --precision f32norm --size-mode fcn \
-    --min-side 64 --held-out-re 4 --width 128 --depth 6 --epochs 60 --out-dir runs/local
+# width 128, not 64: paired against 64 it wins by -0.2053, CI [-0.264, -0.147], 15/15 folds
+python cfd_resnet.py --dataset dataset_snap8 --precision f32norm --size-mode fcn \
+    --min-side 64 --snapshots train --width 128 --depth 6 --padding-mode zeros \
+    --cv-folds 15 --epochs 60 --out-dir runs/local
 
 # which head is the bottleneck? (the training log cannot tell you)
 python analyse_checkpoint.py runs/local/best.pt --split both
 
-# rebuild docs/ml_run_log.xlsx from every log on disk
-python collect_runs.py
+# rebuild docs/ml_run_log.xlsx AND the tracked .csv from every log on disk
+python collect_runs.py --csv
 ```
+
+### Where the results stand (freeze, 2026-08-14)
+
+| | |
+|---|---|
+| **Best configuration** | `dataset_snap8`, `--snapshots train`, width 128, depth 6, padding `zeros`, `--min-side 64` |
+| **Cross-validated** | plateau **0.5530**, 95 % CI [0.4457, 0.6604], **0 of 15 leave-one-Re-out folds ≥ 1.0** |
+| **Held out entirely** | **0.4065** on 8 Reynolds numbers never seen (`dataset_remid`) — the CV plateau is an upper bound, now measured rather than asserted |
+| **Unseen resolutions** | 0.4094 at 96/192/384/768; **0.7749 at 2048²**, outside the trained `log2(grid)` range |
+| **Unseen geometry** | Splits. From one training geometry nothing transfers (0.96–1.48). Pooling three, `geomwide` reaches **0.6423** while `geomfar` stays at 1.0903 |
+| **Cost** | On a GPU inference is 0.2–0.4 % of the SP solve, so 1024² runs **2.71×** faster than double precision against a 2.72× ceiling. Crossover at 256² |
+
+**Never quote the speedup without the accuracy line beside it.** The corrected field is
+not a double-precision field — it retains ~0.55 of the single-precision error. The claim
+is *"cheaper and closer"*, never *"the same answer, faster"*.
 
 **The metric to watch is `val_improvement`, not `val_relL2`.** It is the ratio
 `‖(ψ_sp + correction) − ψ_dp‖ / ‖ψ_sp − ψ_dp‖`: below 1.0 the correction genuinely

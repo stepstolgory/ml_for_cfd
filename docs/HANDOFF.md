@@ -27,9 +27,9 @@ as possible. Three levels, each strictly harder; the more that land, the better.
 
 | Level | Claim | Status |
 |---|---|---|
-| **1. Interpolation** | Improve at Re inside the sampled range (bounds −1, 0 … 3.7) and scales 2–32 | **MET.** Leave-one-Re-out at width 128, 15 exhaustive folds, on the current best `14621620 + 14634553`: plateau **0.5928**, 95 % CI **[0.4585, 0.7272]**, entirely below 1.0, and **all 15 Re improve**. (Superseded: 0.6240 at job 14562431 without snapshots, 0.8307 at width 64) |
-| **2. Extrapolation** | Improve with Re = 3.7 held out; at 2048²; better still on a non-32-base grid such as 1000×1000 | **HALF MET.** Unseen grid sizes transfer — `midscale_fixed` at 96/192/384/768 scores **0.4336** against a 0.2676 validation. 2048² is the open half; `--held-out-re-values` covers the Re endpoint and is unrun |
-| **3. Transfer** | Same method and architecture — **not** the same weights — on a different geometry: holes moved, or one removed | **ANSWERED 2026-08-07, and the answer is no for geometry.** Zero-shot, three moved-hole sweeps all at or above 1.0 (**1.0191 / 1.3242 / 1.4222**) against a 0.3783 validation, while unseen *grid sizes* transfer cleanly at **0.4058**. Fails only at Re ≥ 0; at Re = −1 geometry transfers fine. It is the **shape** head that fails. See "Where things stand" |
+| **1. Interpolation** | Improve at Re inside the sampled range (bounds −1, 0 … 3.7) and scales 2–32 | **MET.** Leave-one-Re-out at width 128, 15 exhaustive folds, `dataset_snap8` (job **`14722007`**): plateau **0.5530 ± 0.1938**, 95 % CI **[0.4457, 0.6604]**, entirely below 1.0, **0 of 15 folds ≥ 1.0**. And the "upper bound" claim is now **measured, not asserted**: the deployment model scores **0.4065** on `dataset_remid`, 8 Reynolds numbers it has never seen. (Superseded in turn: 0.5928 snap3, 0.6240 without snapshots, 0.8307 at width 64) |
+| **2. Extrapolation** | Improve with Re = 3.7 held out; at 2048²; better still on a non-32-base grid such as 1000×1000 | **MET, 2026-08-13.** Unseen grid sizes transfer — `midscale_fixed` at 96/192/384/768 scores **0.4094** from snap8 f13. **2048²**, a grid *and* a `log2(grid)` never trained on, lands below 1.0 on all three checkpoints: **0.6980** / **0.7749** / **0.7532**. The Re endpoint held out scores **0.3878**, *better* than the interior plateau |
+| **3. Transfer** | Same method and architecture — **not** the same weights — on a different geometry: holes moved, or one removed | **SPLIT, 2026-08-14, and the answer depends on the training set.** From **one** geometry nothing transfers: four sweeps at 0.9592–1.4795. From **three** pooled (`snap8:geomclose:geomasym`, `--geom-plane`), one held-out geometry transfers — `geomwide` **1.4795 → 0.6423** — and the other gets worse — `geomfar` **0.9592 → 1.0903**. **n = 2, so not met**, but "geometry does not transfer" is no longer correct. The split tracks hole *position* inside vs outside the trained span |
 
 **Any improvement over single precision counts.** The supervisor's framing is that a
 correction which reliably lowers the error is a "free" upgrade to the simulation output,
@@ -47,10 +47,17 @@ estimate rather than a flattering one.
 
 **That reframing was written before the run and it held**, and has kept holding as the
 configuration improved: 0.8307 plateau at width 64 (job 14551869), 0.6240 once width went
-to 128 (job 14562431), **0.5928 with snapshots** (`14621620 + 14634553`, current). The
-conservatism argument still applies on top — the quoted interval is for holding out a Re
-entirely, while deployment interpolates at half that distance, so **0.59 is an upper
-bound** on the error a deployed model would make.
+to 128 (job 14562431), 0.5928 with 3-rung snapshots (`14621620 + 14634553`), **0.5530 with
+the 8-rung ladder** (`14722007`, current).
+
+**And the "upper bound" half of the argument stopped being an assertion on 2026-08-13.**
+It had been asserted since 2026-07-29 and never tested. The deployment model (`14725183`,
+`--no-val` on snap8) scores **0.4065** on `dataset_remid` — 8 Reynolds numbers interleaved
+at the midpoints of the trained grid, 40 pairs, none of them ever seen — against the CV
+plateau of 0.5530. So **the CV plateau is an upper bound on deployed error, not an estimate
+of it**, by roughly 0.15. For the write-up: quote **0.5530** as the cross-validated result
+and **0.4065** as the held-out deployment number, and say that leave-one-Re-out removes a
+Re entirely while deployment interpolates at half the distance with both neighbours present.
 
 **A technical risk specific to Level 2, worth knowing before the 2048² sweep is run.**
 The network is fully convolutional with normalised coordinate planes, so the *shape*
@@ -67,6 +74,88 @@ asking it to learn the extrapolation.
 > 0–5, 2048² at 6), which was correct until tutorial Step 5 moved the conditioning to the
 > grid. **The conclusion is unchanged** — 2048² outside, 1000² inside — because
 > `log2(grid) = log2(scale) + 5` on every sweep with a 32 base. Only the numbers moved.
+
+## Every number worth quoting, and where it came from — assembled at the freeze
+
+**Written 2026-08-14 for the write-up.** One place, so nothing has to be reconstructed
+from the narrative below. Every value here was re-derived on the day from the tracked
+artefacts, not transcribed. Where a claim depends on a choice, the choice is named.
+
+### The headline results
+
+| Claim | Number | Provenance | Read it with |
+|---|---|---|---|
+| Cross-validated improvement | **0.5530 ± 0.1938**, CI [0.4457, 0.6604] | `14722007`, 15 leave-one-Re-out folds, `cv_readout.py` | **0 of 15 folds ≥ 1.0.** Quote the plateau, not the selected epoch (0.4822), which flatters by 0.071 |
+| Deployed, on genuinely unseen Re | **0.4065** | `14732346`, deployment model on `dataset_remid`, 40 pairs, 8 Re | The CV plateau is an **upper bound**, and this is the measurement that proved it |
+| Re endpoint held out | **0.3878** | `14731820`, Re = 3.7 held out | One fold, no error bar. Say "one run scored 0.3878", not ± |
+| Unseen grid sizes | **0.4094** | snap8 f13 on `midscale_fixed`, 96/192/384/768, 68 pairs | None of those grids trained on |
+| 2048² | **0.7749** (snap8 f13), 0.6980 (snap3 f13), 0.7532 (deployment) | `transfer_chunked.py`, 9 pairs | `log2(grid) = 11`, outside the trained 5–10. Worse than interior grids, as predicted. n = 9 |
+| Speedup at 1024² | **2.71×** against a **2.72×** ceiling | `cost_model.py --device cuda`, ARCHER2 | **Never without the accuracy line.** Crossover at 256²; below it DP is cheaper |
+
+### What actually made the model better
+
+| Change | Paired difference | CI | Folds better | Verdict |
+|---|---|---|---|---|
+| Width 64 → 128 | **−0.2053** | [−0.264, −0.147] | 15/15 | the only capacity change that ever separated |
+| Snapshot augmentation | **−0.0681** | [−0.1310, −0.0052] | 13/15 | report as a *scheme* — the convergence planes are a precondition |
+| 3 → 8 snapshot rungs | **−0.0420** | [−0.0816, −0.0024] | 10/15 | separated **on `best_robust`** |
+| 3 → 8 rungs, *paired on the plateau* | **−0.0398** | [−0.0959, +0.0163] | 11/15 | **NOT separated** — see §3.16 of `model_fixes_explained.md` |
+
+**The rung curve is flat until 8:** 3 → 0.5928, 4 → 0.5948, 5 → 0.5839, 8 → 0.5530, all on
+identical partitions. Neither 4 nor 5 separates from 3.
+
+### Everything that did not work — each one a measured null, not an untried idea
+
+| Change | Result | Verdict |
+|---|---|---|
+| Width 128 → 256 | −0.0768 | not separated |
+| Depth 6 → 8 | +0.0073 | not separated |
+| Dilation reach, RF 257 → 1025 | −0.0070, CI [−0.0477, +0.0337] | not separated |
+| Padding `zeros` → `replicate` | +0.0293, CI [−0.0169, +0.0754] | not separated |
+| `--laplacian` | +0.0125 | not separated |
+| `--r-sp` | +0.0478, CI [+0.0166, +0.0791] | a real small **cost** |
+| `--target dzeta` | 2.716 against 0.6240 | refuted outright |
+| `--no-params` | +0.4767, 1/15 folds | conditioning is load-bearing |
+| `--no-convergence-feature` | all 4 folds above 7.0 | precondition, not an extra |
+
+**Four architecture nulls in a row** is itself the finding: capacity, depth, padding and
+receptive field are all saturated at width 128 / depth 6 / `zeros` / RF 257.
+
+### Noise floors — nothing below these is a result
+
+| Quantity | Value |
+|---|---|
+| Paired re-run floor (GPU non-determinism) | **σ = 0.019** |
+| Fold-to-fold spread | σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 resolves** |
+| Within-fold plateau scatter | 0.013–0.019 — **not** an error bar on a configuration |
+
+### Geometry transfer, both halves
+
+| Test sweep | snap3 f13 | snap8 f13 | multi-geometry f13 |
+|---|---|---|---|
+| `geomwide` | 1.5199 | 1.4795 | **0.6423** |
+| `geomfar` | 1.0114 | 0.9592 | **1.0903** |
+| `mbase24_fixed` | 1.3318 | 1.3321 | 1.0214 |
+| `vinfill2` | 1.2433 | 1.2012 | 1.0910 |
+| `midscale_fixed` (control) | 0.4336 | 0.4094 | 0.3898 |
+| `2048` (control) | 0.6980 | 0.7749 | 0.6814 |
+| `remid` (control) | — | — | 0.4406 |
+
+The multi-geometry model's own CV plateau is **0.6698 ± 0.1834**. **Do not read that against
+0.5530** — its validation draws from three geometries rather than one, so it is a harder
+question, not a worse model.
+
+### Numbers about the solver, not the model
+
+| Fact | Value |
+|---|---|
+| float32 step-norm floor at 1024² | **2.82e-06 at 248 000 iterations**, and it **rises** thereafter |
+| Irrotational SP run | update reaches **exactly zero** at iteration 1 480 000 |
+| SP vs DP iterations at 1024² | 1.12 M against 1.92 M (median) |
+| Jacobi stability ceiling | `re_in > 3.7` diverges at **every** scale |
+| N²·ε exponent | 2.058, CI [1.922, 2.193], R² 0.916 |
+
+---
 
 ## How this project is worked on — show the numbers, commit the script
 
@@ -198,8 +287,8 @@ is left is the multi-geometry read-out, one GPU timing run, and the write-up.
 | | |
 |---|---|
 | **The current best** | **`14722007`** — `dataset_snap8`, `--snapshots train`, width 128, depth 6, padding `zeros`, `--min-side 64`, 15 leave-one-Re-out folds **in one job** (2026-08-12, the first run on the 4-way parallel `correction_cv_exc.slurm`). Plateau **0.5530 ± 0.1938**, 95 % CI **[0.4457, 0.6604]**, best-epoch 0.4822 ± 0.1518, **0 of 15 folds above 1.0**. **Best fold is `f13`** again (held-out Re 0.75), robust **0.2707** — `runs/14722007_cv15f13/best.pt`. **It beats the snap3 sweep on the same folds**: paired **−0.0420, CI [−0.0816, −0.0024], 10/15 better**, partitions verified 15/15. |
-| **The previous best, still the reference for every transfer number** | `14621620 + 14634553` — `dataset_snap3`, same knobs. Plateau **0.5928 ± 0.2426**, CI [0.4585, 0.7272]. Every Level 2 and Level 3 transfer result in this file was scored from its `f13` checkpoint, `runs/14634553_cv15f13/best.pt`, and **none of them has been re-scored on `14722007`** — so quote the snap8 plateau for Level 1 and the snap3 checkpoint for transfer, or re-run the transfer set. |
-| **Level 1 — MET** | Every Reynolds number improves, 0/15 folds ≥ 1.0. **Quote the plateau, 0.5928, not a fold.** The old headline **0.6240** (job 14562431) is the *no-snapshot* run on `dataset_spdpconv` and is superseded — but the two are on different datasets and are **not** directly comparable. The honest statement of the snapshot gain is the paired **−0.0681, CI [−0.1310, −0.0052], 13/15 folds** against `14567818`. |
+| **The transfer set HAS now been re-scored on snap8 — use these** | The line that used to sit here said no transfer number had been re-scored on `14722007`. **That is out of date as of 2026-08-14.** Full table, snap8 f13 (`runs/14722007_cv15f13/best.pt`) against the snap3 f13 numbers this file quoted for a week: `geomfar` **0.9592** (was 1.0114), `geomwide` **1.4795** (1.5199), `mbase24_fixed` **1.3321** (1.3318), `vinfill2` **1.2012** (1.2433), `midscale_fixed` **0.4094** (0.4336), `2048` **0.7749** (0.6980). **Quote the snap8 column** — it is the model the Level 1 headline describes. The one inversion is 2048², where snap3 is better; n = 9 there, so say so rather than smoothing it. The snap3 predecessor is `14621620 + 14634553`, plateau 0.5928 ± 0.2426. |
+| **Level 1 — MET** | Every Reynolds number improves, 0/15 folds ≥ 1.0. **Quote the plateau, 0.5530, not a fold.** Superseded predecessors, each the headline in its turn: 0.5928 (snap3), 0.6240 (14562431, no snapshots), 0.8307 (width 64). **They are on different training sets and are not directly comparable** — the honest statement of each gain is the paired comparison: **−0.2053** for width 64 → 128, **−0.0681** for snapshots, **−0.0420** for 3 → 8 rungs (but see the plateau-pairing caveat under "How many rungs"). |
 | **Level 2 — MET, 2026-08-13** | **Unseen grid sizes transfer, and so does 2048².** `midscale_fixed` (96/192/384/768, none trained on) scores **0.4336** zero-shot from snap3 f13 and **0.4094** from snap8 f13. **2048²**, a grid and a `log2(grid)` value never trained on, lands **below 1.0 on all three checkpoints**: snap3 f13 **0.6980**, snap8 f13 **0.7749**, deployment model **0.7532** (n = 9, one pair per Re, chunked). Worse than the interior grids, as §5 predicted — the amplitude head is extrapolating on `log2(grid)` outside its trained 5–10 range — but the correction still helps. **Note the one inversion:** snap8 beats snap3 everywhere else and is *worse* here (0.7749 vs 0.6980); n = 9 makes that thin, so say so rather than smoothing it over. |
 | **Level 3 — "no" was for a SINGLE training geometry, and that is now superseded** | **From one geometry, geometry does not transfer.** Zero-shot from snap3 f13: `geomfar` **1.0114** (40/85 pairs improving), `mbase24_fixed` **1.3318** (21/68), `geomwide` **1.5199** (30/85), `vinfill2` **1.2433** (23/50) — all at or above "predict nothing". **The control passes exactly**: `spdpconv` restricted to f13's own held-out Re = 0.75 returns **0.2676** against a 0.2676 validation, gap −0.0. **Reproduced on a second checkpoint** (f0): 1.0191 / 1.3242 / 1.4222 / 1.2430. **But with THREE geometries in training the picture changes — see the row below.** |
 | **Level 3 with multi-geometry training — 2026-08-14, and it SPLITS** | **`14730758 + 14739002`**, pooling `snap8 : geomclose : geomasym` with `GEOM_PLANE=1`, 15 folds, scored from `f13`. Against the single-geometry snap8 f13 baseline on the same sweeps: **`geomwide` 1.4795 → 0.6423** (a held-out geometry that now transfers comfortably), **`mbase24_fixed` 1.3321 → 1.0214**, **`vinfill2` 1.2012 → 1.0910**, but **`geomfar` 0.9592 → 1.0903, i.e. WORSE**. So it is not "multi-geometry training fixes geometry transfer" and not "it does nothing" — one of the two held-out geometries is fixed outright and the other is not. **n = 2 geometries; do not report this as Level 3 met.** |
@@ -218,8 +307,8 @@ is left is the multi-geometry read-out, one GPU timing run, and the write-up.
 > **CAVEAT ADDED 2026-08-13, and it needs settling before the write-up. The 8-rung result does NOT survive being paired on the plateau.** Every paired number above is on `best_robust`, which is what `paired_cv.py` pairs. Pairing the same folds on the **plateau** instead — the number this file everywhere instructs you to quote, because the selected epoch flatters by 0.05-0.07 — gives **−0.0398, CI [−0.0959, +0.0163], 11/15 better: NOT separated.** Same sign, almost the same magnitude, but the fold-to-fold spread of the paired difference is ~40 % larger (sd 0.1013 against 0.0715), so the interval crosses zero. Measured by `scripts/plot_snapshot_ladder.py`, which reproduces the three published `best_robust` intervals exactly on the way, so this is not a disagreement about the data. **Do not cite "quote the plateau, not the selected epoch" and the −0.0420 interval in the same paragraph.** Either report the rung result as separated on the selected epoch and not on the plateau, or drop the significance claim and report the direction with 10/15 and 11/15 folds. `snapshot_ladder.csv` carries both. |
 | **Noise floor** | Fold-to-fold σ ≈ 0.19–0.25, so **no unpaired difference below ~0.4 resolves.** Paired, the floor is **σ = 0.019** — GPU non-determinism, measured by re-running one configuration twice. Pair everything that shares folds. Within-fold plateau scatter is 0.013–0.019, an order of magnitude below the fold-to-fold spread, and is **not** an error bar on a configuration. |
 | **Closed lines** | `--laplacian`, `--r-sp`, the ζ retarget (`--target dzeta`), `--no-params`, `--no-convergence-feature`, width 256, depth 8, **padding `replicate`**, `single_error` as a feature, box-size sweeps, `-wbbase 0`, and any sweep needing `re_in > 3.7`. Each with its measurement under "Questions that are settled". **Do not re-open.** |
-| **What is still open** | Three things, and only the first needs a sweep. **1. 2048²** (§5) — the last Level 2 axis, and the RECL fix it needs landed 2026-08-07. **2. The physics-loss re-test**, which was never run on fixed terms (the old rejection masked to Re = −1 while validation drew from the interior, so it could not see the effect it tested for). **3. The dilation-reach change** — `DEFAULT_DILATIONS` to `(1,2,4,8,16,32,64,128)`, the one architecture variant that is genuinely untested, since depth 8 moved the receptive field only 257 → 269 px. Everything else is answered. |
-| **Not open, but the direction the result points at** | Geometry conditioning cannot be learned from one geometry, so the fix is multi-geometry **training**. Three geometries are already on disk (`default`, `geomfar`, `geomwide`), so the cheapest test needs no solver time — train on two, hold the third out. **Not before the freeze**: two geometries is thin enough that a null would be ambiguous, and a scalar geometry parameter is a poor match for a spatial shape head anyway (the natural encoding is a plane — `psi_halo` already builds one). |
+| **What is still open — AT THE FREEZE, 2026-08-14** | **Nothing that blocks the write-up.** All three items this row used to list are done: 2048² landed (0.6980 / 0.7749 / 0.7532), the dilation-reach change is a measured null (−0.0070), and the multi-geometry arm ran. **The physics-loss re-test on corrected terms is the one experiment never run**, and it is deliberately after the freeze — the old rejection masked to Re = −1 while validation drew from the interior, so it could not see the effect it tested for, and the weight was ~270× too large. |
+| **The direction the result now points at** | **Multi-geometry training works for a held-out geometry inside the trained hole-position span and not outside it.** The next run is a pooled arm **without** `--geom-plane`, because the arm that ran changed two variables (pooled data *and* the plane) and neither is attributable alone. It needs no new solver time. After that, a sweep placed deliberately inside the span on one axis and outside on the other, which turns the position hypothesis into a prediction that can fail. |
 
 > ### Two dead snapshot sweeps, and the one live rule that came out of them
 >
@@ -290,17 +379,19 @@ tables, the amplification ladder and the windowsize-bug detector this doubled as
 
 ### Dataset lineage
 
-**Train on `dataset_snap3`.** Everything else is either superseded or a test set.
+**Train on `dataset_snap8`.** Everything else is either superseded or a test set. For the
+multi-geometry arm, pool `dataset_snap8:dataset_geomclose:dataset_geomasym`.
 
 | dataset | role |
 |---|---|
-| **`dataset_snap3`** | **THE TRAINING SET.** 102 pairs + 306 snapshot rows (3 rungs) + ζ at every Re. Its converged SP half is bit-identical to `spdpconv`. |
-| `dataset_snap4` / `dataset_snap5` | 4- and 5-rung ladders, built 2026-08-12 to fill the density curve between `snap3` and `snap8`. 510 and 612 index rows. |
+| **`dataset_snap8`** | **THE TRAINING SET.** 102 pairs + 816 snapshot rows (8 rungs) + ζ at every Re, 5.4 GB. Beats the 3-rung `snap3` on identical folds by a paired −0.0420 on `best_robust`. Its converged SP half is bit-identical to `spdpconv` and `snap3`. |
+| `dataset_snap3` | **The 3-rung predecessor**, and still the reference for every transfer number quoted before 2026-08-14. 102 pairs + 306 snapshot rows. |
+| `dataset_snap4` / `dataset_snap5` | 4- and 5-rung ladders, built 2026-08-12 to fill the density curve between `snap3` and `snap8`. 510 and 612 index rows. **`snap4` is also the only sweep whose solver log survives with both precisions**, which is what `scripts/plot_convergence_residual.py` reads. |
 | `dataset_geomclose` | `rw5_rl5_bw5_bl20` — both holes in the bottom-right corner, the mirror of `geomfar`. 3 rungs, 408 rows. **Training** geometry for the multi-geometry arm. |
 | `dataset_geomasym` | `rw7_rl20_bw3_bl6` — wide outlet, narrow floor hole. **TRUNCATED AT Re ≤ 2.5**: Re ≥ 2.75 diverged to all-NaN on this geometry and those runs were removed from `inputs.dat` (original kept as `inputs.dat.orig`, see the sweep's `DIVERGED.txt`). 72 pairs, 288 rows. **Consequence for the multi-geometry run: above Re = 2.5 the pool has only two geometries, not three** — and Re ≥ 0 is exactly where geometry transfer failed. |
 | `dataset_remid` | **The unseen-Re test set**, 2026-08-13. 8 Re interleaved at the midpoints of the trained grid (0.125, 0.625, … 3.6), baseline geometry, `NSNAP=0`, 48 pairs. Exists because the deployment model trained on every Re and had no held-out data of any kind. |
-| **`dataset_snap8`** | **THE TRAINING SET as of 2026-08-12.** Same sweep, 8 rungs (816 snapshot rows), 5.4 GB. Beats `snap3` on identical folds by a paired −0.0420. The line above saying `snap3` "answered the question it was built for" was true only while `snap8` was unaffordable. |
 | `dataset_spdpconv` | The no-snapshot baseline every pre-2026-08-04 number is on. Still the right comparison for anything historical. |
+| **`dataset_2048`** | **The 2048² test set**, 9 converged pairs, one per Re. `log2(grid) = 11`, outside the trained 5–10, so it tests the amplitude head's extrapolation. **Score it with `transfer_chunked.py`, never `analyse_checkpoint.py` directly** — 2.1 GB per activation. |
 | `dataset_5e6`, `dataset_converged`, `dataset_dpconv`, `dataset_snap4ws` | Superseded or defective. `converged`'s DP never converged at ≥512²; `dpconv` carries the windowsize bug; `snap4ws` has the v1 ladder. Absolute numbers from them are void — see HISTORY. **`dataset_snap4` used to be on this list and has been removed**: the sweep of that name on disk is the 2026-08-12 rebuild (job `14713197`), which is sound — 1024² SP at 920 k–1 480 k, early-stop band empty. Corrected 2026-08-13. |
 | **Test sets, never trained on** | `midscale_fixed` (unseen grids, the one that transfers), `geomfar`, `geomwide`, `mbase24_fixed` (geometry), `vinfill2` (doubled inflow). Their transfer scores are the Transfer sheet of `ml_run_log.xlsx`. |
 
@@ -336,17 +427,27 @@ dataset on ARCHER2".
 Ordered by what the measurements support. Anything with an expected effect under ~0.4
 **cannot be resolved by running it** unless the comparison is paired.
 
-> **State of play, 2026-08-13. THE FREEZE IS TOMORROW, 14 August.**
+> **State of play, 2026-08-14. THIS IS THE FREEZE. Everything queued has landed.**
 >
-> **All three levels have been answered, and two are met.** Level 1 is met (plateau
-> **0.5530** on `snap8`, 0/15 folds above 1.0, and the deployment model scores 0.4065 on
-> 8 unseen Re). Level 2 is **met** — unseen grid sizes transfer at 0.4094 and 2048² lands
-> below 1.0 on all three checkpoints. Level 3 is answered and the answer is **no**:
-> geometry does not transfer.
+> **All three levels are answered; two are met and the third splits.** Level 1 is met
+> (plateau **0.5530** on `snap8`, 0/15 folds above 1.0, and the deployment model scores
+> **0.4065** on 8 unseen Re). Level 2 is **met** — unseen grid sizes transfer at 0.4094,
+> 2048² lands below 1.0 on all three checkpoints, and the Re endpoint scores 0.3878.
+> Level 3 **splits**: from one training geometry nothing transfers, but with three pooled,
+> `geomwide` goes 1.4795 → **0.6423** while `geomfar` goes 0.9592 → **1.0903**. n = 2.
 >
-> **One job is still running** — `14730758`, the multi-geometry arm — and the user is
-> finishing it on the morning of the 14th. Everything else below is either done or is a
-> 20-minute GPU timing run for the cost figure.
+> **Nothing is in flight.** The multi-geometry arm (`14730758 + 14739002`), its transfer
+> scoring (`14743241`, `14743453`) and the ARCHER2 GPU cost timing all finished on
+> 2026-08-14. **The three write-up figures are built** — `results/figs/snapshot_ladder`,
+> `convergence_residual_1024`, `cost_model`, each with a sidecar CSV.
+>
+> **What the write-up should lead with**, in order of how well it is established:
+> 1. **The correction works and the improvement is reliable** — 0.5530 cross-validated,
+>    0 of 15 folds worse than doing nothing, 0.4065 on genuinely unseen Re.
+> 2. **It is cheap** — on a GPU, inference is 0.2–0.4 % of the SP solve, so the method
+>    reaches 2.71× against a 2.72× ceiling at 1024². Never without the accuracy line.
+> 3. **It generalises across resolution, including outside the trained `log2(grid)` range.**
+> 4. **Geometry is the open edge**, and the honest version is the split, not a verdict.
 >
 > **The experimental arc is closed.** Every input-side change failed (`--laplacian`,
 > `--r-sp`, the ζ retarget), capacity plateaued at width 128 / depth 6, and the two
@@ -803,7 +904,14 @@ from, so a null would be ambiguous; and a *scalar* geometry parameter is a poor 
 a spatial shape head — the natural encoding is a plane, e.g. the Dirichlet boundary values
 painted on the domain edge, which `psi_halo` already builds for `r_sp`.
 
-### Level 2 — extrapolation, the one axis still open
+### Level 2 — extrapolation. CLOSED 2026-08-13; kept for the reasoning
+
+> **All three axes below have been answered, so read this section for *why* the numbers
+> mean what they do, not as a to-do list.** Re = 3.7 held out scored **0.3878** (item 1).
+> 1000×1000 was never run and no longer needs to be, because 2048² landed (item 2's
+> argument still explains why 1000² is the *safer* test). The 2048² sweep ran and scores
+> **0.6980 / 0.7749 / 0.7532** across three checkpoints (item 3), against a `ladder_fit.py`
+> prediction interval the sweep was checked against.
 
 The conditioning feature is `log2(grid_nx)`, so the trained range is **5–10** (grids
 32–1024). Only two of the three axes below are reachable at all: the "high physical Re at
@@ -885,32 +993,35 @@ if a chunk dies with exit 137 the answer is swap or a compute node, not smaller 
   allocations whose only symptom was a missing log field. A dozen lines converts the whole
   class from silent to loud.
 
-### The freeze
+### The freeze — REACHED 2026-08-14
 
-End date 28 August, minus report and presentation time. **Freeze new experiments around
-14 August** — that is **7 days from 2026-08-07**. A result landing the week before the
-deadline cannot be checked properly, and this project's history is largely a history of
-results that needed checking.
+End date 28 August, minus report and presentation time. New experiments stop here. **No
+job is in flight and nothing is half-run**, which was the stated failure mode to avoid.
 
-**What the budget buys, given `MaxJobsPerUser = 1` serialises every GPU job.** Roughly two
-12 h GPU slots and a CPU sweep, against the four items above. Take them in order and stop
-when the freeze arrives. **Arriving with several things half-run and no completed
-measurement is the failure mode.**
+**The checklist, as completed:**
 
-**The checklist for the freeze itself:**
+1. **DONE.** `docs/ml_run_log.xlsx` and the tracked `docs/ml_run_log.csv` regenerated with
+   `python machine_learning/collect_runs.py --csv`. **Pass `--csv`**: the default writes
+   only the workbook, and the CSV is read as an independent cross-check of the per-fold
+   plateau numbers, so regenerating one without the other lets the pair drift.
+2. **Oracle decomposition at the final configuration** — re-read on `14722007_cv15f13`
+   (snap8, width 128) rather than the width-64 numbers the Decomposition sheet carries.
+   The historical trajectory of the shape:amplitude ratio is **2.4:1 at width 32 → 1.6:1
+   at width 64**, so the standing "~1.5:1" was an extrapolation of a trend, not a
+   measurement at the deployed width. **The multi-geometry model's decomposition on every
+   transfer sweep is already recorded** under "Geometry transfer", and it says something
+   the single-geometry era did not: on the axes that work (`midscale_fixed`, `remid`)
+   **amplitude is now the binding head, not shape**.
+3. **DONE.** Every quoted transfer number has a control on the same checkpoint —
+   `midscale_fixed`, `dataset_2048` and `remid` for the multi-geometry model; the
+   `spdpconv` restricted-Re control returning 0.2676 against a 0.2676 validation for the
+   single-geometry one.
+4. **DONE.** `origin/machine_learning` is current, including all fold metadata, both job
+   logs of the multi-geometry run, the three `tgeom` logs and the figure sidecar CSVs.
 
-1. Regenerate `docs/ml_run_log.xlsx` (`python machine_learning/collect_runs.py`) — it
-   rebuilds from the tracked logs, so it is only as current as the last sync.
-   **Pass `--csv`**: the default writes only the `.xlsx`, and `docs/ml_run_log.csv` is
-   tracked and is read as an independent cross-check of the per-fold plateau numbers, so
-   regenerating one without the other lets the pair drift. **Done 2026-08-13** — the CSV
-   came back byte-identical, which is itself the check passing.
-2. Re-read the oracle decomposition **at the final configuration**. The Decomposition
-   sheet is three model generations behind (width 64, `spdpconv`/`converged`), so the
-   standing "shape binds at ~1.5:1 over amplitude" claim has never been checked at
-   width 128. Budget tens of minutes on CPU, not seconds.
-3. Confirm every quoted transfer number has a **passing control** on the same checkpoint.
-4. Push. `origin/machine_learning` has lagged for most of this project.
+**What is deliberately NOT done, and should stay that way until after the report:** the
+physics-loss re-test on corrected terms, a pooled run without `--geom-plane`, and any new
+solver sweep. Each is written up under "What to do next" with the command it needs.
 
 ---
 
@@ -1599,16 +1710,16 @@ command above is written for Machine B.
 
 ## Reading order for a new session
 
-1. **"Where things stand" at the top of this file.** Train on `dataset_snap8` with
-   `--snapshots train`, width 128, depth 6, `--min-side 64`. Level 1 is met at plateau
-   **0.5530** with 0/15 folds above 1.0; the best fold is **f13**,
-   `runs/14722007_cv15f13/best.pt`. **But every transfer number in this file was scored
-   from the snap3 f13 checkpoint, `runs/14634553_cv15f13/best.pt`, and none has been
-   re-scored on snap8** — so use snap8 for the Level 1 headline and snap3 f13 for anything
-   compared against an existing transfer row. Levels 1 and 2 are met; geometry does not
-   transfer. Then **"What to do next"** and its **status board**, which says what is done
-   and what is still running. **Launch from there rather than re-deriving a command**;
-   none needs a code change. Item (a),
+1. **"Every number worth quoting" — the section right after the three-levels table.**
+   Written at the freeze specifically so a report can be drafted from one place: the
+   headline results, what made the model better, every measured null, the noise floors,
+   both halves of the geometry story, and the solver facts. Then **"Where things stand"**
+   for the narrative. Train on `dataset_snap8` with `--snapshots train`, width 128,
+   depth 6, `--min-side 64`; the best fold is **f13**, `runs/14722007_cv15f13/best.pt`,
+   which now carries a full set of transfer scores of its own. Levels 1 and 2 are met;
+   Level 3 splits. Then the **status board**, which says what every job id was.
+   **Launch from there rather than re-deriving a command**; none needs a code change.
+   Item (a),
    `--min-side 0`, is the only one run so far — it lost, and the 64 gate stays.
 2. `docs/model_fixes_explained.md` — why each change was made, with the transferable rule
    behind it. **§0 first**: it lists which of this project's conclusions were wrong. Then
