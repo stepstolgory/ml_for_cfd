@@ -91,6 +91,7 @@ artefacts, not transcribed. Where a claim depends on a choice, the choice is nam
 | Unseen grid sizes | **0.4094** | snap8 f13 on `midscale_fixed`, 96/192/384/768, 68 pairs | None of those grids trained on |
 | 2048² | **0.7749** (snap8 f13), 0.6980 (snap3 f13), 0.7532 (deployment) | `transfer_chunked.py`, 9 pairs | `log2(grid) = 11`, outside the trained 5–10. Worse than interior grids, as predicted. n = 9 |
 | Speedup at 1024² | **2.71×** against a **2.72×** ceiling | `cost_model.py --device cuda`, ARCHER2 | **Never without the accuracy line.** Crossover at 256²; below it DP is cheaper |
+| **PDE agreement of the corrected field** | **1.0518**, worse on **51/51** pairs | `analyse_checkpoint.py --physics` on `14722007_cv15f13` | **The correction is a better estimate of ψ_dp, not a better solution of the equations.** Floor (perfect ψ-correction) is 0.045, so the ceiling is ~22× and the model gives 1.05. Do not call the corrected field "more physical" |
 
 ### What actually made the model better
 
@@ -376,6 +377,61 @@ doing — supplying the low-mode content `r_sp` cannot.
 tables, the amplification ladder and the windowsize-bug detector this doubled as are in
 `docs/HISTORY.md`, "The Poisson identity at Re ≥ 0". This does **not** revive the physics
 *loss* on its old terms — see "What to do next".
+
+### The correction is a better ESTIMATE of ψ_dp but not a better SOLUTION — measured 2026-08-16
+
+**This is the sharpest qualification the project has, and it was never checked until now.**
+Every other number here measures distance to ψ_dp. This one asks whether the corrected
+field satisfies the solver's own equation better than the SP field did, using the fixed
+point `∇²ψ = ζ`:
+
+```
+r_sp   = ∇²ψ_sp          − ζ_sp
+r_corr = ∇²(ψ_sp + ĉ)    − ζ_sp
+```
+
+`analyse_checkpoint.py --physics`, on `14722007_cv15f13` — the best fold, whose L2
+improvement is **0.2707**, a 73 % reduction in error against ψ_dp:
+
+| grid | n | `r_corr/r_sp` | floor (‖Δζ‖) | oracle ĉ = c | `r_dp/r_sp` |
+|---|---|---|---|---|---|
+| 64² | 17 | **1.0115** | 0.0402 | 0.0402 | 2.4e-05 |
+| 128² | 17 | **1.0747** | 0.0461 | 0.0461 | 1.3e-05 |
+| 256² | 17 | **1.3086** | 0.0337 | — | 6.5e-06 |
+| 512² | 1 | 1.3379 | 0.0170 | — | ~0 |
+| 1024² | 1 | 1.0057 | 0.0004 | — | ~0 |
+
+**Median 1.0518 over 51 converged pairs, and worse than doing nothing on 51 of 51.** The
+model cuts the distance to ψ_dp by 73 % while leaving the field *slightly further* from
+solving the discrete PDE.
+
+**Three independent checks say this is the measurement and not a bug.** The **oracle**
+column feeds the true `c = ψ_dp − ψ_sp` through the identical pipeline and lands **exactly**
+on the floor (0.0402 = 0.0402, 0.0461 = 0.0461), which is what `∇²c = Δζ − r_sp` requires —
+an end-to-end proof of the halo, the stencil, the sign convention and the floor together.
+`r_dp/r_sp` is 1e-5 to 1e-6, i.e. a genuine DP field satisfies its own discrete equation to
+near machine precision, matching `zet_dump_check.py`'s 2.1e-06. And a flipped sign
+convention would put `r_dp` near 2 rather than near 0.
+
+**Read it against the floor, never against zero.** A *perfect* ψ-correction still leaves
+`r_corr = ζ_dp − ζ_sp`, because the model corrects ψ and not ζ. The floor is 0.03–0.05, so
+the true correction improves PDE agreement by **~22×** and the model delivers 1.05.
+
+**The mechanism was already measured, in `diagnostics/r_sp_content.py`.** Since ‖Δζ‖ ≪ ‖r_sp‖,
+the true correction's Laplacian very nearly *cancels* r_sp — and that cancellation lives at
+the grid scale: r_sp has lag-1 autocorrelation **−0.96** at 1024² while `c` has **+0.9995**.
+The network supplies the global mode, which is exactly what earns 0.27 in L2 and exactly
+what cannot reproduce a grid-scale cancellation. `∇²` is high-pass, so the prediction's
+small-scale error is amplified rather than averaged away.
+
+**What this does and does not license saying.** It does *not* retract Level 1 — the
+correction genuinely is closer to ψ_dp, on every fold, and that was the claim. It does mean
+**the corrected field should not be described as "more physical", "more converged", or as a
+drop-in for a DP field in a downstream solve.** The honest framing stays "cheaper and
+closer", where *closer* means closer to the double-precision answer and nothing more.
+
+Scope: one checkpoint, converged pairs only, `n = 17` per grid at 64²–256² and `n = 1` at
+512²/1024². Re-run on another fold before treating the per-grid trend as established.
 
 ### Dataset lineage
 

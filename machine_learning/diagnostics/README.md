@@ -178,6 +178,39 @@ messages can be rechecked.
 | `chunked_equivalence.py` | `dataset_geomfar` at 64²/128², checkpoint `14663389_cv15f13` | **Scoring a transfer sweep one (grid, Re) group at a time gives the same answer as one pass.** Robust `actual` 0.8149890618 chunked vs 0.8149890243 whole; largest per-pair relative difference 5.1e-07 (`actual`), 4.6e-05 (`true shape`). Not bit-identical — float32 conv kernels are picked by batch shape — but four orders below the σ = 0.019 paired noise floor. This is the licence for `../transfer_chunked.py`, which exists because 2048² will not fit in a workstation's RAM in one pass | Yes — re-run it if the loader's batching or the eval path changes |
 | `paired_cv.py` *(fixed 2026-08-11)* | any two CV sweeps sharing a partition | **Its grid list was hardcoded `64…1024`**, so a sweep carrying any other grid had that grid dropped from the per-grid table while still contributing to the `robust` headline — and the first comparison where it mattered was the one it was run for: `--min-side 0` adds 32², the point of the ablation. Now derived from the sweeps themselves, with grids present in only one side listed separately and `robust` recomputed on the shared grids, because a grid in one average and not the other makes part of the difference definitional. On job 14699919 that is the whole story: +0.0363 headline, +0.0029 shared | **Width 64 → 128 at leave-one-Re-out: paired −0.2053 ± 0.1059, 95 % CI [−0.264, −0.147], 15/15 folds better** (jobs 14551869 → 14562431). Unpaired σ is 0.2135, so that difference would **not** have resolved — pairing was worth a factor of 2. Refuses to report if the two jobs held out different Re on the same fold index, since `cv_folds_re`'s seed default (0) is not what the trainer passes (42) and a mismatch silently repartitions. | Yes — this is the standing tool for "did configuration B beat A", where `capacity_readout.py` only pairs *within* one job |
 
+## The physics-agreement check lives in `analyse_checkpoint.py --physics`
+
+Added 2026-08-16. It is **not** in this directory, deliberately: it needs the `rp_stats` /
+`amp_stats` reconstruction and the `correction_variants()` forward pass that live inside
+`analyse_checkpoint.main()` and are not importable, so a script here would have to duplicate
+~150 lines whose whole documented purpose is to be the single source of truth. It reuses
+`create_dataset(identity, …)` with the same `want_r_sp`/`want_zeta`/`want_geom_plane`
+derivation `plot_sample` uses, and takes `scale` and the hole geometry off the `Pair`
+because neither reaches `make_input`.
+
+```
+cd machine_learning
+../.venv/bin/python analyse_checkpoint.py runs/14722007_cv15f13/best.pt \
+    --split none --test-dataset dataset_snap8 --test-grids 64 128 256 --physics
+```
+
+**What it found, and it is a headline caveat rather than a detail:** on `14722007_cv15f13`
+the correction reduces the L2 distance to ψ_dp by 73 % and makes the PDE residual
+`∇²ψ − ζ` **worse — median 1.0518, on 51 of 51 converged pairs**. Full table and the
+mechanism in `docs/HANDOFF.md`, "The correction is a better ESTIMATE of ψ_dp but not a
+better SOLUTION"; the transferable rule is §3.17 of `docs/model_fixes_explained.md`.
+
+**Two columns exist so the result can be trusted, and both must be read.** `floor` is
+‖ζ_dp − ζ_sp‖, what a *perfect* ψ-correction still leaves (the model corrects ψ, not ζ), so
+the metric is read against 0.03–0.05 and never against zero. `oracle` feeds the true
+`c = ψ_dp − ψ_sp` through the identical pipeline and **must equal the floor** — it does, to
+four decimals, which proves the halo, the 5-point stencil, the `lap(psi) = +zet` sign
+convention and the floor together. `r_dp/r_sp` at 1e-5–1e-6 is the third check. **If oracle
+and floor ever diverge, distrust the table before distrusting the model.**
+
+Needs a sweep with a vorticity dump: `snap3`/`snap8` have one, `spdpconv` does not.
+Irrotational runs take the zeros branch, as `load_r_sp` and `poisson_check` do.
+
 ## The report figures live in `scripts/`, not here
 
 Three figures were written for the write-up on 2026-08-13. They are in `scripts/`

@@ -99,6 +99,156 @@ def correction_variants(model, batch, device, dtype, args, rp_stats, amp_mean, a
     }
 
 
+@torch.no_grad()
+def physics_agreement(model, pairs, device, dtype, args, rp_stats, amp_mean, amp_std):
+    """Does the corrected field solve the PDE better than the SP field did?
+
+    Every other number in this project measures distance to psi_dp. This one asks a
+    different question: the solver's fixed point is `lap(psi) = zet`, so
+
+        r_sp   = lap(psi_sp)          - zet_sp
+        r_corr = lap(psi_sp + c_hat)  - zet_sp
+
+    and `‖r_corr‖ / ‖r_sp‖` says whether the correction moved the field toward
+    satisfying its own equation or away from it. Nothing has ever checked this, and it
+    is not implied by a low L2 error: the model minimises MSE against a globally
+    correlated target, while `lap` is HIGH-pass, so grid-scale error in c_hat is
+    amplified rather than averaged away. `diagnostics/r_sp_content.py` measured exactly
+    that asymmetry -- lag-1 autocorrelation -0.96 for r_sp against +0.9995 for c.
+
+    THE FLOOR IS NOT ZERO, AND READING IT AS ZERO WOULD MANUFACTURE A FAILURE. From the
+    identity this project already relies on,
+
+        lap(c) = (zet_dp - zet_sp) - r_sp
+
+    a PERFECT psi-correction leaves `r_corr = zet_dp - zet_sp`, because the model
+    corrects psi and not zet. So the achievable target is `‖dzet‖ / ‖r_sp‖`, reported
+    alongside, and `‖r_dp‖ / ‖r_sp‖` gives the scale on which a genuine DP field sits.
+
+    Per pair rather than per batch, and keyed on the dataset's own pair list, so the
+    halo gets the per-pair `scale` and hole geometry that never reach `make_input`.
+    """
+    from torch.utils.data.dataloader import default_collate
+
+    from create_cfd_dataset import create_dataset, identity
+    from data import geometry_from_key, lap5, psi_halo
+
+    def rms(a):
+        return float(np.sqrt(np.mean(a * a)))
+
+    # Same construction as plot_sample, for the same reason: want_r_sp/want_zeta/
+    # want_geom_plane mirror build_loader's derivation, and getting them wrong builds a
+    # batch without a plane the model expects.
+    target = getattr(args, "target", "c")
+    ds = create_dataset(
+        identity,
+        dim=None,
+        pairs=pairs,
+        want_r_sp=getattr(args, "use_r_sp", False) or target == "dzeta",
+        want_zeta=target == "dzeta",
+        want_geom_plane=getattr(args, "use_geom_plane", False),
+    )
+    rows = []
+    for i, p in enumerate(ds.pairs):
+        batch = default_collate([ds[i]])
+        c_hat = (
+            correction_variants(
+                model, batch, device, dtype, args, rp_stats, amp_mean, amp_std
+            )["actual"][0, 0]
+            .cpu()
+            .numpy()
+            .astype(np.float64)
+        )
+
+        psi_sp, psi_dp, _ = p.load()
+        geom = geometry_from_key(p.key)
+        # Irrotational runs write no zet file because zet IS identically zero there --
+        # the same branch load_r_sp and poisson_check take. Everywhere else a missing
+        # dump must raise, not silently become zeros.
+        if p.re < 0:
+            zet_sp = zet_dp = np.zeros_like(psi_sp)
+        else:
+            zet_sp, zet_dp = p.load_zet()
+
+        # psi_halo re-imposes the exact Dirichlet ring, so adding c_hat first and
+        # halo-ing after is deliberate: the true field satisfies the BC, and c_hat is
+        # NOT zero on the boundary (7-9 % of interior magnitude at 64 %^2, per
+        # diagnostics/check_cv_boundary.py). The ring is analytic; the interior is the
+        # prediction.
+        r_sp = lap5(psi_halo(psi_sp, p.scale, geom)) - zet_sp
+        r_corr = lap5(psi_halo(psi_sp + c_hat, p.scale, geom)) - zet_sp
+        r_dp = lap5(psi_halo(psi_dp, p.scale, geom)) - zet_dp
+        dzet = zet_dp - zet_sp
+        # The ORACLE correction, c_true = psi_dp - psi_sp, put through the identical
+        # pipeline. By lap(c) = dzet - r_sp it must land on the floor, so `oracle`
+        # and `floor` agreeing is an end-to-end proof that the halo, the stencil, the
+        # sign convention and the floor are all right. If they ever diverge, distrust
+        # this whole table before distrusting the model.
+        r_true = lap5(psi_halo(psi_dp, p.scale, geom)) - zet_sp
+
+        n_sp = rms(r_sp) + 1e-300
+        rows.append(
+            dict(
+                grid=p.grid_nx,
+                re=float(p.re),
+                geom=p.key,
+                r_sp=rms(r_sp),
+                ratio=rms(r_corr) / n_sp,
+                floor=rms(dzet) / n_sp,
+                oracle=rms(r_true) / n_sp,
+                dp=rms(r_dp) / n_sp,
+            )
+        )
+    return rows
+
+
+def report_physics(rows, name):
+    """Per-grid medians, then the verdict against the floor rather than against zero."""
+    grids = sorted({r["grid"] for r in rows})
+    print()
+    print("=" * 78)
+    print(f"PHYSICS AGREEMENT -- {name}   (rms of lap(psi) - zet, relative to r_sp)")
+    print("=" * 78)
+    print(f"  {'grid':>6} {'n':>4} {'r_corr/r_sp':>13} {'floor(dzet)':>13} "
+          f"{'oracle c':>11} {'r_dp/r_sp':>11}  verdict")
+    out = {}
+    for g in grids:
+        sel = [r for r in rows if r["grid"] == g]
+        ratio = float(np.median([r["ratio"] for r in sel]))
+        floor = float(np.median([r["floor"] for r in sel]))
+        oracle = float(np.median([r["oracle"] for r in sel]))
+        dp = float(np.median([r["dp"] for r in sel]))
+        if ratio >= 1.0:
+            verdict = "WORSE than doing nothing"
+        elif ratio <= 1.5 * floor:
+            verdict = "at the floor"
+        else:
+            verdict = "helps, above floor"
+        # r_dp in scientific notation: it is the SELF-CHECK on this whole metric -- a
+        # genuine DP field must satisfy its own discrete equation to near machine
+        # precision (zet_dump_check.py measures 2.1e-06 relative), and a wrong sign
+        # convention would put it near 2 rather than near 0. "0.0000" hides which.
+        print(f"  {g:>6} {len(sel):>4} {ratio:>13.4f} {floor:>13.4f} {oracle:>11.4f} "
+              f"{dp:>11.2e}  {verdict}")
+        out[str(g)] = dict(ratio=ratio, floor=floor, oracle=oracle, r_dp=dp,
+                           n=len(sel))
+
+    overall = float(np.median([r["ratio"] for r in rows]))
+    floor_all = float(np.median([r["floor"] for r in rows]))
+    print()
+    print(f"  median over {len(rows)} pair(s): r_corr/r_sp = {overall:.4f}, "
+          f"floor = {floor_all:.4f}")
+    print(f"  worse than the SP field on {sum(r['ratio'] >= 1.0 for r in rows)}"
+          f"/{len(rows)} pair(s)")
+    print()
+    print("  Below 1.0 the correction improves PDE agreement; the floor is what a")
+    print("  PERFECT psi-correction would leave, since it does not correct zet.")
+    print("  This is a DIFFERENT question from val_improvement and can disagree with it.")
+    return dict(median_ratio=overall, median_floor=floor_all,
+                n_pairs=len(rows), n_worse=sum(r["ratio"] >= 1.0 for r in rows),
+                per_grid=out)
+
+
 def analyse(model, loader, device, dtype, args, rp_stats, amp_mean, amp_std):
     rows = []
     for batch in loader:
@@ -382,6 +532,15 @@ def main(argv=None):
                    help="Suffix for the transfer json, so a chunked run does not "
                         "overwrite itself: transfer_<sweep><tag>.json. Set by "
                         "transfer_chunked.py; not normally passed by hand.")
+    p.add_argument(
+        "--physics", action="store_true",
+        help="Score PDE agreement instead of the L2 tables: rms(lap(psi_sp+c) - zet_sp) "
+             "against rms(lap(psi_sp) - zet_sp), with the dzet floor a perfect "
+             "psi-correction would still leave. A DIFFERENT question from "
+             "val_improvement, and it can disagree with it. Needs a sweep with a "
+             "vorticity dump (snap3/snap8 have one; spdpconv does not). Writes "
+             "physics_<split>.json beside the checkpoint. One forward pass per pair, so "
+             "restrict with --test-grids on CPU.")
     cli = p.parse_args(argv)
 
     ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
@@ -650,6 +809,26 @@ def main(argv=None):
         if cli.test_dataset:
             print(f"\n[plot] figure only. For the numbers and "
                   f"transfer_{cli.test_dataset}.json, re-run without --plot.")
+        return 0
+
+    if cli.physics:
+        # Its own mode rather than an extra column on the tables: it is one forward pass
+        # per pair either way, and doubling that to print both is a real cost at 1024^2.
+        payload = {"checkpoint": os.path.abspath(cli.checkpoint),
+                   "trained_on": a.get("dataset"), "splits": {}}
+        for name, ps in todo.items():
+            rows = physics_agreement(
+                model, ps, device, dtype, args, rp_stats, amp_mean, amp_std
+            )
+            payload["splits"][name] = report_physics(rows, name)
+            payload["splits"][name]["per_pair"] = rows
+        dest = os.path.join(
+            os.path.dirname(os.path.abspath(cli.checkpoint)),
+            f"physics{cli.out_tag}.json",
+        )
+        with open(dest, "w") as fh:
+            json.dump(payload, fh, indent=2)
+        print(f"\n[out] {dest}")
         return 0
 
     out, rows_by_split = {}, {}

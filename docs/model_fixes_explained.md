@@ -766,6 +766,40 @@ both and writes both to `results/figs/snapshot_ladder.csv`.
 > statistics disagree, report the disagreement instead of the one that agrees with you.
 > A result that depends on a choice you made after seeing the data is not a result.
 
+### 3.17 A better estimate of the answer is not a better solution of the equations
+
+Measured 2026-08-16, and it is the one qualification that would have been embarrassing to
+discover after the write-up rather than before it. The model reduces the distance to ψ_dp by
+73 % on the best fold. Fed through the solver's own fixed point `∇²ψ = ζ`, the corrected
+field's PDE residual is **1.05× the uncorrected one — worse, on 51 of 51 pairs.**
+
+The two metrics are not in tension by accident; they weight opposite ends of the spectrum.
+`diagnostics/r_sp_content.py` had already measured it: the residual `r_sp` has lag-1
+autocorrelation **−0.96** at 1024², i.e. it alternates sign cell to cell, while the target
+`c` has **+0.9995**, i.e. it is the box's global mode. An L2 loss on `c` rewards getting the
+global mode right, which is most of the norm. `∇²` is high-pass, so it discards exactly that
+mode and amplifies whatever grid-scale error the prediction has. A model can therefore be
+excellent on one and slightly harmful on the other **with no contradiction and no bug**.
+
+What made this checkable rather than arguable was insisting on a floor and an oracle:
+
+* **The floor.** A perfect ψ-correction does *not* zero the residual — it leaves
+  `ζ_dp − ζ_sp`, because the correction acts on ψ and not ζ. Reading the metric against zero
+  would have reported an impossible failure; the floor is 0.03–0.05, so the true correction
+  is a 22× improvement and the model's 1.05 is the real gap.
+* **The oracle.** Putting the *true* `c` through the identical pipeline must land on the
+  floor, and it does, to four decimals. That one column proves the halo, the stencil, the
+  sign convention and the floor simultaneously — and it cost nothing, because the true `c`
+  was already in the batch.
+
+> **Rule:** When a model is trained to match a reference field, "closer to the reference"
+> and "satisfies the governing equations better" are *different claims*, and a
+> spectrally-biased loss can buy one at the other's expense. Measure the second one
+> explicitly before describing an output as physical, converged, or usable downstream. And
+> when you build such a metric, give it a **floor** (what a perfect prediction still leaves)
+> and an **oracle** (the perfect prediction, through the same code) — without those you
+> cannot tell a real finding from a sign error.
+
 ---
 
 ## 4. Why the small grids are unlearnable — the numerical argument
