@@ -41,6 +41,10 @@ summer_internship/
 │   ├── plot_precision.py   #   runtime / iteration comparison across precisions
 │   ├── plot_error_scaling.py  # error-vs-scale / error-vs-Re statistics
 │   ├── plot.sh             #   batch-plot all diff fields
+│   ├── figstyle.py         #   shared figure style (atlasify) + PDF/PNG/CSV output
+│   ├── plot_snapshot_ladder.py      # report fig: rung curve, paired vs 3 rungs
+│   ├── plot_convergence_residual.py # report fig: SP vs DP residual per iteration
+│   ├── plot_cost_model.py           # report fig: SP+inference against DP
 │   ├── collect_data.sh     #   local (mpirun/WSL) data-collection sweep
 │   └── submit_archer2.slurm   # ARCHER2 (srun/Slurm) data-collection sweep
 │
@@ -54,6 +58,8 @@ summer_internship/
 │   ├── diagnose_residuals.py  # is the residual learnable? sets --min-side
 │   ├── collect_runs.py     #   build docs/ml_run_log.xlsx from the logs
 │   ├── summarise_cv.py     #   pool cross-validation folds
+│   ├── transfer_chunked.py #   score a sweep one (grid, Re) group at a time (2048^2)
+│   ├── poisson.py          #   torch-only DST-I Dirichlet Poisson solve
 │   ├── archer2/            #   Slurm job scripts (GPU is the current path)
 │   ├── diagnostics/        #   every one-off analysis, indexed in its README
 │   ├── logs/               #   *.out training logs — TRACKED, the experiment record
@@ -72,6 +78,7 @@ summer_internship/
     ├── HANDOFF.md          #   CURRENT state, findings, and what to do next
     ├── HISTORY.md          #   superseded/retracted conclusions and their reasoning
     ├── model_fixes_explained.md  # why each model change was made
+    ├── ml_run_log.csv      #   the same run log as CSV (tracked; regen with --csv)
     └── ml_run_log.xlsx     #   every training run and its metrics
 ```
 
@@ -319,6 +326,7 @@ python collect_runs.py --csv
 | **Unseen resolutions** | 0.4094 at 96/192/384/768; **0.7749 at 2048²**, outside the trained `log2(grid)` range |
 | **Unseen geometry** | Splits. From one training geometry nothing transfers (0.96–1.48). Pooling three, `geomwide` reaches **0.6423** while `geomfar` stays at 1.0903 |
 | **Cost** | On a GPU inference is 0.2–0.4 % of the SP solve, so 1024² runs **2.71×** faster than double precision against a 2.72× ceiling. Crossover at 256² |
+| **PDE agreement** | **A better estimate of ψ_dp is not a better solution of the equations.** The residual ∇²ψ − ζ gets *worse* — median **1.0518**, on 51 of 51 pairs — while the L2 error falls 73 %. Do not describe the corrected field as "more physical" or as a drop-in for a DP field downstream |
 
 **Never quote the speedup without the accuracy line beside it.** The corrected field is
 not a double-precision field — it retains ~0.55 of the single-precision error. The claim
