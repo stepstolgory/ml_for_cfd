@@ -9,18 +9,18 @@ module cfdio
     ! that plots them) are disabled: velocity is derived in post-processing
     ! (calc_vel) at full precision and plotting is done in Python. Set to
     ! .true. to restore them.
-    logical, parameter :: write_field_outputs = .false.
+    logical, parameter :: write_field_outputs = .true.
 
 contains
 
-    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale, nrun, tolerance, error, converged, outdir,  comm)
+    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, v_infill, numiter, time, scale, nrun, tolerance, error, converged, outdir, comm)
 
         integer :: m, n, scale, nrun, comm
 
         integer :: wr, h, wb, b, numiter
         ! re is the unscaled Reynolds number kept in double so the metadata
         ! row is exact for every wp; error is the np convergence norm.
-        double precision :: re
+        double precision :: re, v_infill
         real(np) :: error
         logical :: converged
         double precision :: time, tolerance
@@ -149,12 +149,12 @@ contains
                 write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
                 write(iounitin,'(a)') '# precision = 16 corresponds to half, 32 to single and 64 to double.'
                 write(iounitin,'(a)') '# time taken in seconds'
-                write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,tol,time,error,converged'
+                write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,v_infill,numiter,scale,tol,time,error,converged'
             end if
 
             ! Write input data to file
-            write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f0.3,",",i0,",",i0,",",g11.4,",",g11.4,",",g11.4,",",l1)') &
-                    nrun, wp*8, size, wr, h, wb, b, re, numiter, scale, tolerance, time, error, converged
+            write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f0.3,",",g11.4,",",i0,",",i0,",",g11.4,",",g11.4,",",g11.4,",",l1)') &
+                    nrun, wp*8, size, wr, h, wb, b, re, v_infill, numiter, scale, tolerance, time, error, converged
 
             close(unit=iounitin)
 
@@ -169,19 +169,102 @@ contains
 
     end subroutine writedatafiles
 
-    subroutine writerawfieldfiles(psi, m, n, nrun, outdir, comm)
+    subroutine writesnapindex(nrun, isnap, iter, error, outdir)
+
+        !  One line per convergence snapshot: which iteration it was taken at and what
+        !  the normalised error was there.  Rank 0 only; appends, so the file accumulates
+        !  across the run and is complete when the run ends.
+        !
+        !  This exists because a snapshot field on its own is unusable -- the ML side has
+        !  to know how converged each input was, and that is not recoverable from the
+        !  field alone.  Written as its own file rather than appended to inputs.dat
+        !  because inputs.dat is one row per run with a fixed schema, and several tools
+        !  parse it positionally.
+
+        integer :: nrun, isnap, iter
+        real(np) :: error
+        character(len=*) :: outdir
+        character(len=512) :: fname
+        integer, parameter :: iounit = 11
+        logical :: exists
+
+        if (len_trim(outdir) > 0) then
+            write(fname, '(a,a,i0,a)') trim(outdir), '/snapshots_', nrun, '.txt'
+        else
+            write(fname, '(a,i0,a)') 'snapshots_', nrun, '.txt'
+        end if
+
+        inquire(file=fname, exist=exists)
+
+        open(unit=iounit, file=fname, position='append', action='write')
+
+        if (.not. exists) then
+            write(iounit, '(a)') '# snapshot index for one run'
+            write(iounit, '(a)') '# isnap iter error'
+        end if
+
+        write(iounit, '(i0,1x,i0,1x,e16.9)') isnap, iter, error
+
+        close(iounit)
+
+    end subroutine writesnapindex
+
+
+    subroutine writerawfieldfiles(psi, m, n, nrun, outdir, comm, fieldname, nametag)
+
+        !  Writes any [0:m+1, 0:n+1] slab-decomposed field to
+        !      <outdir>/<fieldname>_<nrun><nametag>.dat
+        !
+        !  `fieldname` and `nametag` were added 2026-07-30 for the zeta dump and the
+        !  convergence snapshots. The routine was already generic in its array argument
+        !  but hardcoded the name 'psi_<nrun>.dat', so it could only ever write one field.
+        !
+        !  NAMING IS LOAD-BEARING, do not "tidy" it. scripts/dataset.py:112 globs
+        !  **/psi_*.dat recursively and then keeps only names matching psi_(\d+)\.dat$.
+        !  So:
+        !    psi_7.dat        -> paired as run 7, as before
+        !    zet_7.dat        -> never matched by the glob at all
+        !    psi_7_s03.dat    -> matched by the glob, REJECTED by the regex, skipped
+        !  A snapshot named psi_7.dat in a subdirectory would instead be picked up as a
+        !  duplicate of run 7 and silently shadow it. Keep the nametag non-empty for
+        !  anything that is not the converged field.
 
         integer :: m, n, nrun, comm    ! n is the local slab height (ln)
         integer, parameter :: iounit = 10, tag = 1
 
         real(wp) :: psi(0:m+1, 0:n+1)
-
         real(wp), allocatable :: buf(:,:)
         integer, dimension(MPI_STATUS_SIZE) :: status
         integer :: size, rank, ierr, irank, i, j
 
-        character(len=*) :: outdir
+        character(len=*) :: outdir, fieldname, nametag
         character(len=512) :: psi_file_name
+
+        !  Maximum record length for the field file. ONE GRID ROW IS ONE RECORD --
+        !  '(*(g0,:,","))' writes all m values of a row as a single comma-separated
+        !  record -- so the record grows with the grid, and a sequential formatted file
+        !  opened without RECL gets the compiler's default maximum.
+        !
+        !  MEASURED under gfortran: g0 on a double is at most 15 characters here, and a
+        !  1024^2 row comes to 15,750 bytes. Doubling the grid doubles that, so 2048^2
+        !  lands around 31.5 KB -- and that is where it broke on ARCHER2 (job 14665363,
+        !  2026-08-07), while every 1024^2 sweep before it was fine. The exact default
+        !  is INFERRED rather than measured, since CCE's g0 may be wider than
+        !  gfortran's, but it sits between the two: 1024^2 writes, 2048^2 does not.
+        !
+        !  The failure is not graceful. The run dies mid-write with
+        !      lib-4211 : UNRECOVERABLE library error
+        !      A WRITE operation tried to write a record that was too long.
+        !  AFTER the solve has finished, so the entire job's compute is lost -- at
+        !  2048^2 that is hours on 8 nodes.
+        !
+        !  Computed from m rather than hardcoded: a fixed number would have to be
+        !  revisited at 4096^2 and would fail exactly the same way. 32 bytes per value
+        !  is ~2x the measured worst case, which leaves room for a wider g0 under
+        !  another compiler; the 256 covers the header line. RECL on a SEQUENTIAL file
+        !  is a MAXIMUM, not a fixed size, so over-estimating costs nothing -- verified
+        !  bit-identical output with and without it at the same rank count.
+        integer :: reclen
 
         call mpi_comm_size(comm, size, ierr)
         call mpi_comm_rank(comm, rank, ierr)
@@ -189,14 +272,16 @@ contains
         allocate(buf(m, n))
 
         if (rank == 0) then
-
             if (len_trim(outdir) > 0) then
-                write(psi_file_name, '(a,a,i0,a)') trim(outdir), '/psi_', nrun, '.dat'
+                write(psi_file_name, '(a,a,a,a,i0,a,a)') trim(outdir), '/', &
+                        trim(fieldname), '_', nrun, trim(nametag), '.dat'
             else
-                write(psi_file_name, '(a,i0,a)') 'psi_', nrun, '.dat'
+                write(psi_file_name, '(a,a,i0,a,a)') trim(fieldname), '_', nrun, &
+                        trim(nametag), '.dat'
             end if
 
-            open(unit=iounit, file=psi_file_name, form='formatted')
+            reclen = 32*m + 256
+            open(unit=iounit, file=psi_file_name, form='formatted', recl=reclen)
 
             ! Write header comments
             write(iounit, '(a)') '# x increases left to right, y increases top to bottom'
@@ -207,14 +292,12 @@ contains
                 buf(1:m, 1:n) = psi(1:m, 1:n)      ! rank 0's own interior
                 else
                 call mpi_recv(buf, m*n*WP_COUNT, MPI_WP, irank, tag, comm, status, ierr)
-                end if
-
+                end if 
                 do j = 1, n
                 write(iounit, '(*(g0,:,","))') (buf(i,j), i = 1, m)
                 end do
 
             end do
-
             close(unit=iounit)
 
         else
@@ -253,7 +336,10 @@ contains
         write(iounit,*) 'set key off'
         ! write(iounit,*) 'unset xtics'
         ! write(iounit,*) 'unset ytics'
-        write(iounit,fmt='('' set title "m = '',i3,'', n = '', i3,'', scale = '',i2,'', r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, '', b_{loc} = '', i3,'', re = '', f5.2,''\n '', i2, '' bit precision. " '')')m/scale, n/scale, scale, wr, wb, h, b, re*scale, wp*8
+        write(iounit,fmt='('' set title "m = '',i3,'', n = '', i3,'', scale = '',i2,&
+            &'', r_{width} = '',i3, '', b_{width} = '', i3,'', r_{loc} = '', i3, &
+            &'', b_{loc} = '', i3,'', re = '', f5.2,''\n '', i2, '' bit precision. " '')')&
+            m/scale, n/scale, scale, wr, wb, h, b, re*scale, wp*8
 
         write(iounit,fmt='('' set xrange ['',i4,'':'',i4, '']'')') 1-scale, m+scale
         write(iounit,fmt='('' set yrange ['',i4,'':'',i4, '']'')') 1-scale, n+scale

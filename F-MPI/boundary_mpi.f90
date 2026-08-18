@@ -7,7 +7,7 @@ module boundary
 
 contains
 
-    subroutine boundarypsi(psi, m, n, b, h, wr, wb, comm)
+    subroutine boundarypsi(psi, m, n, b, h, wr, wb, v_infill, comm)
 
         integer :: m, n, b, h, wr, wb, comm
 
@@ -18,8 +18,18 @@ contains
         integer :: size, rank, ierr, i, j
         integer :: jstart, jstop
 
-        integer :: maxWidth
-        maxWidth = max(wr, wb)
+        double precision :: v_infill
+        real(wp) :: flux, slope_r, slope_b
+
+        !  Delta-psi across a hole is the volumetric flux through it, so fixing
+        !  it at the inlet (speed v_infill over width wr) and reusing the same
+        !  value at the outlet is what conserves mass. Each ramp then spans the
+        !  whole flux over its own width, which keeps the boundary continuous
+        !  for any wr, wb and makes the speeds v_infill in and flux/wb out.
+
+        flux    = real(v_infill * dble(wr),            wp)
+        slope_r = real(v_infill,                       wp)   ! flux/wr
+        slope_b = real(v_infill * dble(wr) / dble(wb), wp)   ! flux/wb
 
         call mpi_comm_size(comm, size, ierr)
         call mpi_comm_rank(comm, rank, ierr)
@@ -30,14 +40,14 @@ contains
         !  Set the boundary conditions on the bottom edge
 
         if (rank == 0) then
-
             do i = b+1, b+wb-1
-                psi(i, 0) = float(i-b)
+                psi(i, 0) = slope_b * real(i-b, wp)
             end do
 
             do i = b+wb, m
-                psi(i, 0) = float(maxWidth)
+                psi(i, 0) = flux
             end do
+            write(*,fmt='(''Characteristic speed: '', g12.7 )') v_infill
 
         end if
 
@@ -46,7 +56,7 @@ contains
         do j = 1, h
 
             if (j .ge. jstart .and. j .le. jstop) then
-                psi(m+1,j-jstart+1) = float(maxWidth)
+                psi(m+1,j-jstart+1) = flux
             end if
 
         end do
@@ -54,13 +64,13 @@ contains
         do j = h+1, h+wr-1
 
             if (j .ge. jstart .and. j .le. jstop) then
-                psi(m+1,j-jstart+1) = float(wr-j+h)
+                psi(m+1,j-jstart+1) = slope_r * real(h+wr-j, wp)
             end if
 
         end do
-
     end subroutine boundarypsi
 
+    
     subroutine boundaryzet(zet, psi, m, n, comm)
 
         integer :: m, n, comm

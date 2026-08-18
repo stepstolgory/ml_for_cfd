@@ -4,6 +4,7 @@ program cfd
     use jacobi
     use cfdio
     use precision
+    use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 
     implicit none
 
@@ -15,6 +16,31 @@ program cfd
     ! precision", == wp for single/double, double for half -- see precision).
 
     real(np) :: error, bnorm
+
+    ! Convergence mode, selected with "-convmode point|window" (default point):
+    !   point  - stop as soon as the instantaneous error drops below tolerance
+    !            (the original behaviour)
+    !   window - keep a rolling average of the error over the last `windowsize`
+    !            iterations and declare convergence once that average stops
+    !            changing between successive (adjacent, non-overlapping) windows
+    !            by more than `tolerance` -- i.e. the error has plateaued.
+    ! The window width defaults to 1000 and can be overridden with "-window N".
+    ! errwin is a circular buffer of the most recent errors and winsum is their
+    ! running sum, giving the window average in O(1) per step; both are only
+    ! used in window mode.
+
+    logical :: windowconv = .false.    ! .true. selects the sliding-window mode
+    ! Default 10000 to match F-MPI, which is the production path and what
+    ! generated data/datasets/dataset_converged. This previously defaulted to
+    ! 1000 while MPI used 100, so neither tree reproduced the dataset and a
+    ! serial run silently converged at a different point from the MPI one.
+    integer :: windowsize = 10000      ! window width (override with -window N)
+    real(np), allocatable :: errwin(:) ! circular buffer of recent errors
+    real(np) :: winsum = 0.0_np        ! running sum of the values in errwin
+    real(np) :: curravg, prevavg = 0.0_np
+    integer  :: nwin = 0               ! number of errors accumulated so far
+    integer  :: widx                   ! current slot in the circular buffer
+    logical  :: haveprev = .false.     ! has a previous window average been stored?
 
     ! Set tolerance for convergence; zero or negative means do not check
     ! (double precision: a half-precision tolerance like 1e-8 would
@@ -35,6 +61,11 @@ program cfd
     ! the exact requested value whatever wp is; the solver works with the
     ! wp copy re (scaled by the grid factor below).
     double precision :: re_in = -1.0d0  ! re = 3.7 seems to be stability limit with Jacobi
+
+    ! Inflow speed through the right hole, in psi units per grid cell. This sets
+    ! the entire psi boundary condition (see boundarypsi) and so is an input,
+    ! not a measurement; 2.0 reproduces the boundary condition used previously.
+    double precision :: v_infill = 2.0d0
     real(wp) :: re
 
 
@@ -44,6 +75,10 @@ program cfd
 
     integer, parameter :: maxline = 32
     character(len=maxline) :: tmparg
+
+    !  Convergence mode as read from the command line (see windowconv above)
+
+    character(len=maxline) :: convmode = 'point'
 
     !  Output directory (empty means current directory)
 
@@ -76,8 +111,8 @@ program cfd
 
     !  Read in parameters
     if (command_argument_count() .lt. 2) then
-        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
-        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-outdir output directory]'
+        write(*,*) 'Usage: cfd <scale> <numiter> [-r reylonds] [-v infill speed] [-wrbase width of right hole] [-wbbase width of bottom hole] [-hbase location of right hole] [-bbase &
+        location of bottom hole] [-mbase width of box] [-nbase height of box] [-nrun run number] [-tol tolerance] [-convmode point|window] [-window window width] [-outdir output directory]'
         stop
     end if
 
@@ -99,7 +134,16 @@ program cfd
                     call get_command_argument(i+1, tmparg)
                     read(tmparg, *) re_in
                     irrotational = .false.
+                    i = i + 1 
                 end if
+
+            case ("-v")
+                if (i .lt. nargs) then
+                    call get_command_argument(i+1, tmparg)
+                    read(tmparg, *) v_infill
+                    i = i + 1
+                end if
+
             case ("-wrbase")
                 if (i .lt. nargs) then
                     call get_command_argument(i+1, tmparg)
@@ -148,6 +192,17 @@ program cfd
                     read(tmparg, *) tolerance
                     i = i + 1
                 end if
+            case ("-convmode")
+                if (i .lt. nargs) then
+                    call get_command_argument(i+1, convmode)
+                    i = i + 1
+                end if
+            case ("-window")
+                if (i .lt. nargs) then
+                    call get_command_argument(i+1, tmparg)
+                    read(tmparg, *) windowsize
+                    i = i + 1
+                end if
             case ("-outdir")
                 if (i .lt. nargs) then
                     call get_command_argument(i+1, outdir)
@@ -161,13 +216,26 @@ program cfd
 
     if (tolerance .gt. 0.0) checkerr = .true.
 
+    !  Resolve the convergence mode
+
+    select case (trim(convmode))
+        case ("point")
+            windowconv = .false.
+        case ("window")
+            windowconv = .true.
+        case default
+            write(*,*) 'ERROR: unrecognised -convmode "', trim(convmode), &
+                    '"; expected "point" or "window"'
+            stop
+    end select
+
     if (.not. checkerr) then
         write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3)') &
                 scalefactor, numiter, wrbase, wbbase, hbase, bbase
     else
         write(*,fmt='('' Scale factor = '',i3,'', iterations = '', i6, '', r_width = '', i3, '', b_width = '', i3, '', r_loc = '', i3, '', b_loc = '', i3, &
-    '', tolerance = '', g11.4)') &
-                scalefactor, numiter, wrbase, wbbase, hbase, bbase, tolerance
+    '', tolerance = '', g11.4, '', convmode = '', a)') &
+                scalefactor, numiter, wrbase, wbbase, hbase, bbase, tolerance, trim(convmode)
     end if
 
     if (irrotational) then
@@ -216,6 +284,17 @@ program cfd
 
     end if
 
+    !  errwin is only touched in window mode, but it was never allocated at all
+    !  -- so "-convmode window" wrote into an unallocated allocatable, which is
+    !  undefined behaviour (and there is no -fcheck=bounds in the Makefile to
+    !  catch it). It cannot be an automatic array because windowsize is settable
+    !  with -window, so allocate it here, once the argument parsing has fixed the
+    !  size. F-MPI is unaffected: windowsize is a parameter there, so its errwin
+    !  is a fixed-size automatic array.
+
+    allocate(errwin(windowsize))
+    errwin(:) = 0.0_np
+
     !  Zero the psi array
 
     psi(:,:) = 0.0
@@ -223,7 +302,7 @@ program cfd
 
     !  Set the psi boundary condtions which are constant
 
-    call boundarypsi(psi, m, n, b, h, wr, wb)
+    call boundarypsi(psi, m, n, b, h, wr, wb, v_infill)
 
     !  Compute normalisation factor for error (accumulated in np: a half
     !  precision sum of squares would overflow at 65504)
@@ -290,14 +369,54 @@ program cfd
 
         end if
 
-        !  Quit early if we have reached required tolerance
+        !  Check for convergence and quit early if reached
 
-        if (checkerr) then
+        if (checkerr .and. .not. windowconv) then
+
+            !  point mode: stop as soon as the error drops below tolerance
+
             if (error .lt. tolerance) then
                 converged = .true.
                 write(*,*) 'CONVERGED iteration ', iter, ': terminating'
                 exit
             end if
+
+        else if (checkerr) then
+
+            !  window mode: update the rolling error average and quit early
+            !  once it has stopped changing between successive windows
+
+            widx = mod(iter-1, windowsize) + 1
+
+            !  Drop the value leaving the window before adding the new one
+
+            if (nwin .ge. windowsize) winsum = winsum - errwin(widx)
+
+            errwin(widx) = error
+            winsum       = winsum + error
+            nwin         = nwin + 1
+
+            !  Every time a full window has elapsed, compare this window's
+            !  average with the previous window's; if they agree to within
+            !  tolerance the error has plateaued and we are converged
+
+            if (mod(nwin, windowsize) == 0) then
+
+                curravg = winsum / real(windowsize, np)
+
+                if (haveprev .and. abs(curravg - prevavg) .lt. tolerance) then
+                    converged = .true.
+                    write(*,*) 'CONVERGED iteration ', iter, &
+                            ': rolling error average steady at ', curravg, &
+                            ' -- terminating'
+                    exit
+                end if
+
+                prevavg  = curravg
+                haveprev = .true.
+
+            end if
+
         end if
 
         !  Copy back
@@ -324,6 +443,9 @@ program cfd
 
             if (.not. checkerr) then
                 write(*,*) 'completed iteration ', iter
+            else if (windowconv) then
+                write(*,*) 'completed iteration ', iter, ', error = ', error, &
+                        ', rolling avg = ', winsum / real(min(nwin, windowsize), np)
             else
                 write(*,*) 'completed iteration ', iter, ', error = ', error
             end if
@@ -353,7 +475,7 @@ program cfd
 
     !  Output results
 
-    call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re_in, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir)
+    call writedatafiles(psi, m, n, wrbase, hbase, wbbase, bbase, re_in, v_infill, iter, ttot, scalefactor, nrun, tolerance, error, converged, outdir)
 
     ! Output raw field
     call writerawfieldfile(psi, m, n, nrun, outdir)

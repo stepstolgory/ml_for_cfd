@@ -1,0 +1,117 @@
+checkpoint: runs/14725183_alldata_w128d6/best.pt  (epoch 50)
+  dataset=dataset_snap8 min_side=64 held_out_re=4 cv_folds=0 fold=0 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: NONE -- trained with --no-val on every pair. There is no held-out score for this checkpoint; quote the cross-validation plateau.
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+  --no-val checkpoint: 765 pair(s), ALL of them trained on (snapshots=train)
+  amp_stats: mean=-2.8992 std=1.3500
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False dilations=1,2,4,8,16,32 rf=257
+
+  test sweep dataset_remid: 40 pair(s)  Re=[0.125, 0.625, 1.125, 1.625, 2.125, 2.625, 3.125, 3.6]  grids=[64, 128, 256, 512, 1024]
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, Default, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, Default, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, Default, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<64, 64, 32, 16, OddC, 32, 32, 2, 1, 4, 4, 1, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, Default, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 64, 128, 16, OddC, 32, 32, 1, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<64, 64, 32, 16, OddC, 32, 32, 2, 1, 4, 4, 1, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<64, 64, 64, 16, Default, 32, 32, 2, 2, 1, 1, 1, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<64, 64, 32, 16, Default, 32, 32, 2, 1, 4, 4, 1, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x1451ef600000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x1451ef600000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x1451af200000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x1451af200000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x1451af200000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x1451af200000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x1451af200000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x1451af200000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x1451af200000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 1207959552, provided ptr: 0x1451af200000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x1451cf400000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x1451cf400000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x145153c00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x145153c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x145153c00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x145153c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x145153c00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x145153c00000 size: 1074331648
+MIOpen(HIP): Warning [IsEnoughWorkspace] [GetSolutionsFallback AI] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x145153c00000 size: 1074331648
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+MIOpen(HIP): Warning [IsEnoughWorkspace] [EvaluateInvokers] Solver <GemmFwdRest>, workspace required: 4831838208, provided ptr: 0x145153c00000 size: 1074331648
+
+=== test:dataset_remid (40 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+    64   0.12   +0.37     1.747     0.728       1.344
+    64   0.62   -0.11     0.294     0.223       0.219
+    64   1.12   +0.08     0.304     0.208       0.202
+    64   1.62   +0.28     1.050     0.395       0.898
+    64   2.12   -0.33     0.560     0.264       0.530
+    64   2.62   -0.06     0.397     0.403       0.121
+    64   3.12   -0.08     0.659     0.700       0.177
+    64   3.60   -0.10     0.364     0.341       0.197
+   128   0.12   -0.10     0.259     0.179       0.203
+   128   0.62   +0.18     0.690     0.360       0.527
+   128   1.12   +0.37     1.465     0.405       1.328
+   128   1.62   -0.47     0.718     0.480       0.662
+   128   2.12   -0.06     0.319     0.314       0.125
+   128   2.62   +0.11     0.388     0.237       0.281
+   128   3.12   +0.21     0.698     0.264       0.612
+   128   3.60   -0.38     0.632     0.387       0.580
+   256   0.12   +0.81     5.898     0.860       5.477
+   256   0.62   -0.23     0.537     0.445       0.415
+   256   1.12   -0.11     0.246     0.118       0.223
+   256   1.62   +0.07     0.247     0.153       0.182
+   256   2.12   +0.23     0.795     0.308       0.687
+   256   2.62   -0.26     0.505     0.322       0.445
+   256   3.12   -0.17     0.361     0.188       0.326
+   256   3.60   +0.11     0.326     0.155       0.275
+   512   0.12   -0.08     0.204     0.113       0.176
+   512   0.62   -0.02     0.081     0.070       0.043
+   512   1.12   +0.12     0.403     0.210       0.323
+   512   1.62   +0.06     0.298     0.243       0.146
+   512   2.12   -0.19     0.373     0.168       0.348
+   512   2.62   +0.02     0.107     0.092       0.051
+   512   3.12   +0.02     0.162     0.150       0.050
+   512   3.60   +0.12     0.358     0.155       0.311
+  1024   0.12   +0.34     1.295     0.357       1.183
+  1024   0.62   +0.08     0.307     0.201       0.212
+  1024   1.12   -0.14     0.295     0.117       0.278
+  1024   1.62   -0.08     0.215     0.136       0.177
+  1024   2.12   +0.02     0.155     0.145       0.046
+  1024   2.62   +0.06     0.203     0.138       0.139
+  1024   3.12   +0.02     0.184     0.178       0.035
+  1024   3.60   -0.04     0.177     0.162       0.085
+
+                    64      128      256      512     1024   ROBUST
+actual           0.478    0.661    0.433    0.251    0.209    0.406
+true amp         0.368    0.337    0.248    0.152    0.154    0.252
+true shape       0.210    0.554    0.371    0.161    0.158    0.291
+
+marginal value of fixing the AMPLITUDE head: +0.155
+marginal value of fixing the SHAPE     head: +0.116
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14725183_alldata_w128d6/transfer_dataset_remid.json

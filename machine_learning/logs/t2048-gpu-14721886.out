@@ -1,0 +1,302 @@
+[chunk] 9 pair(s) in dataset_2048 -> 9 chunk(s)  grids=[2048]
+
+[chunk] grid=2048 re=-1.0
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<64, 64, 64, 16, Default, 32, 32, 2, 2, 1, 1, 1, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 256, 128, 16, OddC, 32, 32, 4, 2, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 128, 16, OddC, 32, 32, 2, 2, 1, 1, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<128, 128, 32, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<256, 128, 64, 16, OddC, 32, 32, 2, 1, 4, 4, 4, 1, 1, 1>
+Params set by AI: DeviceGroupedConvFwdMultipleABD_Xdl_CShuffle<64, 64, 32, 16, OddC, 32, 32, 2, 1, 4, 4, 1, 1, 1, 1>
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/best.pt  (epoch 50)
+  dataset=dataset_snap3 min_side=64 held_out_re=4 cv_folds=15 fold=13 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: improvement=0.2676 robust=0.2676 relL2=0.2152
+  held-out Re=[0.75] -> 320 train / 5 val  (snapshots=train)
+  amp_stats: mean=-3.4342 std=1.3285
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False
+
+  test sweep dataset_2048: 1 pair(s)  Re=[-1.0]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048  -1.00   -0.11     0.294     0.213       0.226
+
+                  2048   ROBUST
+actual           0.294    0.294
+true amp         0.213    0.213
+true shape       0.226    0.226
+
+marginal value of fixing the AMPLITUDE head: +0.081
+marginal value of fixing the SHAPE     head: +0.068
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/transfer_dataset_2048__g2048_rem1p0.json
+
+[chunk] grid=2048 re=0.0
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/best.pt  (epoch 50)
+  dataset=dataset_snap3 min_side=64 held_out_re=4 cv_folds=15 fold=13 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: improvement=0.2676 robust=0.2676 relL2=0.2152
+  held-out Re=[0.75] -> 320 train / 5 val  (snapshots=train)
+  amp_stats: mean=-3.4342 std=1.3285
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False
+
+  test sweep dataset_2048: 1 pair(s)  Re=[0.0]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   0.00   -0.29     0.718     0.739       0.482
+
+                  2048   ROBUST
+actual           0.718    0.718
+true amp         0.739    0.739
+true shape       0.482    0.482
+
+marginal value of fixing the AMPLITUDE head: -0.021
+marginal value of fixing the SHAPE     head: +0.236
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/transfer_dataset_2048__g2048_re0p0.json
+
+[chunk] grid=2048 re=0.5
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/best.pt  (epoch 50)
+  dataset=dataset_snap3 min_side=64 held_out_re=4 cv_folds=15 fold=13 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: improvement=0.2676 robust=0.2676 relL2=0.2152
+  held-out Re=[0.75] -> 320 train / 5 val  (snapshots=train)
+  amp_stats: mean=-3.4342 std=1.3285
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False
+
+  test sweep dataset_2048: 1 pair(s)  Re=[0.5]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   0.50   -0.36     0.761     0.779       0.559
+
+                  2048   ROBUST
+actual           0.761    0.761
+true amp         0.779    0.779
+true shape       0.559    0.559
+
+marginal value of fixing the AMPLITUDE head: -0.017
+marginal value of fixing the SHAPE     head: +0.203
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/transfer_dataset_2048__g2048_re0p5.json
+
+[chunk] grid=2048 re=1.0
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/best.pt  (epoch 50)
+  dataset=dataset_snap3 min_side=64 held_out_re=4 cv_folds=15 fold=13 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: improvement=0.2676 robust=0.2676 relL2=0.2152
+  held-out Re=[0.75] -> 320 train / 5 val  (snapshots=train)
+  amp_stats: mean=-3.4342 std=1.3285
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False
+
+  test sweep dataset_2048: 1 pair(s)  Re=[1.0]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   1.00   -0.19     0.654     0.682       0.361
+
+                  2048   ROBUST
+actual           0.654    0.654
+true amp         0.682    0.682
+true shape       0.361    0.361
+
+marginal value of fixing the AMPLITUDE head: -0.028
+marginal value of fixing the SHAPE     head: +0.293
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/transfer_dataset_2048__g2048_re1p0.json
+
+[chunk] grid=2048 re=1.5
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/best.pt  (epoch 50)
+  dataset=dataset_snap3 min_side=64 held_out_re=4 cv_folds=15 fold=13 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: improvement=0.2676 robust=0.2676 relL2=0.2152
+  held-out Re=[0.75] -> 320 train / 5 val  (snapshots=train)
+  amp_stats: mean=-3.4342 std=1.3285
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False
+
+  test sweep dataset_2048: 1 pair(s)  Re=[1.5]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   1.50   -0.05     0.709     0.740       0.100
+
+                  2048   ROBUST
+actual           0.709    0.709
+true amp         0.740    0.740
+true shape       0.100    0.100
+
+marginal value of fixing the AMPLITUDE head: -0.031
+marginal value of fixing the SHAPE     head: +0.610
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/transfer_dataset_2048__g2048_re1p5.json
+
+[chunk] grid=2048 re=2.0
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/best.pt  (epoch 50)
+  dataset=dataset_snap3 min_side=64 held_out_re=4 cv_folds=15 fold=13 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: improvement=0.2676 robust=0.2676 relL2=0.2152
+  held-out Re=[0.75] -> 320 train / 5 val  (snapshots=train)
+  amp_stats: mean=-3.4342 std=1.3285
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False
+
+  test sweep dataset_2048: 1 pair(s)  Re=[2.0]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   2.00   -0.00     0.754     0.755       0.003
+
+                  2048   ROBUST
+actual           0.754    0.754
+true amp         0.755    0.755
+true shape       0.003    0.003
+
+marginal value of fixing the AMPLITUDE head: -0.001
+marginal value of fixing the SHAPE     head: +0.752
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/transfer_dataset_2048__g2048_re2p0.json
+
+[chunk] grid=2048 re=2.5
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/best.pt  (epoch 50)
+  dataset=dataset_snap3 min_side=64 held_out_re=4 cv_folds=15 fold=13 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: improvement=0.2676 robust=0.2676 relL2=0.2152
+  held-out Re=[0.75] -> 320 train / 5 val  (snapshots=train)
+  amp_stats: mean=-3.4342 std=1.3285
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False
+
+  test sweep dataset_2048: 1 pair(s)  Re=[2.5]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   2.50   +0.04     0.698     0.660       0.096
+
+                  2048   ROBUST
+actual           0.698    0.698
+true amp         0.660    0.660
+true shape       0.096    0.096
+
+marginal value of fixing the AMPLITUDE head: +0.038
+marginal value of fixing the SHAPE     head: +0.602
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/transfer_dataset_2048__g2048_re2p5.json
+
+[chunk] grid=2048 re=3.0
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/best.pt  (epoch 50)
+  dataset=dataset_snap3 min_side=64 held_out_re=4 cv_folds=15 fold=13 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: improvement=0.2676 robust=0.2676 relL2=0.2152
+  held-out Re=[0.75] -> 320 train / 5 val  (snapshots=train)
+  amp_stats: mean=-3.4342 std=1.3285
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False
+
+  test sweep dataset_2048: 1 pair(s)  Re=[3.0]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   3.00   -0.03     0.668     0.689       0.070
+
+                  2048   ROBUST
+actual           0.668    0.668
+true amp         0.689    0.689
+true shape       0.070    0.070
+
+marginal value of fixing the AMPLITUDE head: -0.021
+marginal value of fixing the SHAPE     head: +0.598
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/transfer_dataset_2048__g2048_re3p0.json
+
+[chunk] grid=2048 re=3.7
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+/opt/amdgpu/share/libdrm/amdgpu.ids: No such file or directory
+checkpoint: /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/best.pt  (epoch 50)
+  dataset=dataset_snap3 min_side=64 held_out_re=4 cv_folds=15 fold=13 seed=42
+  width=128 depth=6 amp_weight=1.0 loss=mse
+  recorded val: improvement=0.2676 robust=0.2676 relL2=0.2152
+  held-out Re=[0.75] -> 320 train / 5 val  (snapshots=train)
+  amp_stats: mean=-3.4342 std=1.3285
+  rebuilt: in_ch=10 width=128 depth=6 padding=zeros laplacian=False r_sp=False target=c convergence=True geom_plane=False geom_params=False
+
+  test sweep dataset_2048: 1 pair(s)  Re=[3.7]  grids=[2048]
+
+=== test:dataset_2048 (1 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048   3.70   -0.04     0.621     0.645       0.094
+
+                  2048   ROBUST
+actual           0.621    0.621
+true amp         0.645    0.645
+true shape       0.094    0.094
+
+marginal value of fixing the AMPLITUDE head: -0.024
+marginal value of fixing the SHAPE     head: +0.527
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[test] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/transfer_dataset_2048__g2048_re3p7.json
+
+=== test:dataset_2048 (merged from 9 chunk(s)) (9 samples) ===
+  grid     re    dAmp    actual  true amp  true shape
+  2048  -1.00   -0.11     0.294     0.213       0.226
+  2048   0.00   -0.29     0.718     0.739       0.482
+  2048   0.50   -0.36     0.761     0.779       0.559
+  2048   1.00   -0.19     0.654     0.682       0.361
+  2048   1.50   -0.05     0.709     0.740       0.100
+  2048   2.00   -0.00     0.754     0.755       0.003
+  2048   2.50   +0.04     0.698     0.660       0.096
+  2048   3.00   -0.03     0.668     0.689       0.070
+  2048   3.70   -0.04     0.621     0.645       0.094
+
+                  2048   ROBUST
+actual           0.698    0.698
+true amp         0.689    0.689
+true shape       0.100    0.100
+
+marginal value of fixing the AMPLITUDE head: +0.009
+marginal value of fixing the SHAPE     head: +0.598
+(medians per grid; ROBUST = mean of those, the metric best.pt is selected on)
+
+[chunk] wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning_gpu/runs/14634553_cv15f13/transfer_dataset_2048.json  (9 pair(s), 9 chunk(s))

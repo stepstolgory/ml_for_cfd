@@ -9,18 +9,61 @@ cfd_*.exe
 *.plt
 *.png
 
+# Model checkpoints. runs/ keeps the METADATA -- best.json and shrink.json are what
+# cv_readout, paired_cv, summarise_cv and collect_runs read -- and not the weights:
+# 231 tracked files under runs/ and not one of them is a .pt. A single 15-fold sweep
+# at width 128 is ~100 MB of best.pt, so `git add runs/<job>_cv15f*/` without this
+# line puts hundreds of megabytes in history for files nothing reads back.
+*.pt
+
 # --- Large data, archives, documents (kept locally, not in git) ---
-data/
+# 'data' is a symlink to ~/cfd_data (the 12 GB tree lives outside the repo);
+# no trailing slash so git ignores the symlink itself, not just a directory.
+data
 *.tar
 *.pdf
+
+# --- Python environments ---
+.venv/
+venv/
+requirements.txt
+
 
 # --- Machine-specific / generated ---
 .claude/
 __pycache__/
+_cache/
+*.json
+# ...except the per-run metric dumps. These are the SAME category as the .out logs
+# below -- the experiment record -- and both cv_readout.py and summarise_cv.py read
+# them rather than the logs, so without these the headline cross-validation result
+# cannot be rechecked from a fresh clone. All 25 runs together are 81 KB.
+!machine_learning/runs/*/best.json
+!machine_learning/runs/*/shrink.json
+# Excel writes a ~$<name> lock file next to any workbook it has open, e.g. beside
+# docs/ml_run_log.xlsx. It is transient and machine-specific.
+~$*
+
+# Job scripts are ignored by default (they are often scratch copies), but the
+# deliberate, reviewed ones under archer2/ and scripts/ are part of the experiment
+# record and must be tracked. Without these negations every new job script needs
+# `git add -f`, which is how correction_cpu.slurm ended up having to be copied back
+# off ARCHER2 by hand after it was edited there.
 *.slurm
+!machine_learning/archer2/*.slurm
+!scripts/*.slurm
+
+# Model checkpoints. ~1.8 MB each at width 64 and one per run, so tracking them bloats
+# the history for artefacts that are reproducible from the code plus the job script.
+# The .out logs ARE tracked -- they are the experiment record and they are text.
+*.pt
 
 # --- Untracked large ML workspace (source not in this repo) ---
 ML/
 
 # --- Smoke-test working directories (the *.sh drivers are tracked) ---
 tests/*_smoke/
+
+#Lazyvim related files
+*.toml
+.fortls*

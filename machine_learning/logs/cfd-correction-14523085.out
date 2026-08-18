@@ -1,0 +1,139 @@
+[slurm] width=64 depth=8 epochs=60 lr=1e-4 loss=mse padding=replicate --held-out-re 4 out=/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning/runs/14523085_w64d8
+[config] dataset=dataset_converged dir=/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_converged
+[data] 85 runs (min_side=64 max_side=None) grids=[64, 128, 256, 512, 1024]
+[data] holding out Re=[0.0, 2.25, 2.75, 3.25] for validation
+[data] split -> 65 train / 20 val
+[data] log10(rms_res/rms_sp): mean=-4.049 std=1.351
+[config] precision=f32norm width=64 depth=8 in_ch=8 params=600k receptive_field=269 loss=mse padding=replicate
+[metrics] val_improvement = mean over samples of ||(psi_sp+correction)-psi_dp|| / ||psi_sp-psi_dp||; <1 helps, >=1 hurts.
+[metrics] robust          = per-grid median, then equal weight per grid. This is what best.pt is selected on.
+[metrics] dAmp            = |predicted - true| log10 amplitude error. A perfect SHAPE still scores >=1 unless dAmp < log10(2) = 0.30, so read this first when improvement will not fall.
+[metrics] per-grid imp shown as mean/median.
+[epoch   1/60] train_loss=1.984955e+00 val_loss=2.090715e+00 val_relL2=1.0673 val_improvement=14.9801 robust=15.7438 dAmp=1.145 lr=9.99e-05 199.6s
+            per-grid 64:rel=1.048 imp=50.52/53.80 dAmp=1.68  128:rel=1.093 imp=15.97/16.43 dAmp=1.18  256:rel=1.079 imp=4.71/4.55 dAmp=0.54  512:rel=0.968 imp=2.64/2.93 dAmp=0.63  1024:rel=1.150 imp=1.06/1.00 dAmp=1.70
+[epoch   2/60] train_loss=1.671619e+00 val_loss=1.749980e+00 val_relL2=1.0364 val_improvement=8.7558 robust=9.1407 dAmp=0.970 lr=9.97e-05 191.3s
+            per-grid 64:rel=1.051 imp=25.67/27.26 dAmp=1.38  128:rel=1.028 imp=9.35/9.30 dAmp=0.95  256:rel=1.040 imp=4.04/4.07 dAmp=0.46  512:rel=0.960 imp=3.55/4.06 dAmp=0.69  1024:rel=1.102 imp=1.18/1.01 dAmp=1.36
+[epoch   3/60] train_loss=1.417443e+00 val_loss=1.307956e+00 val_relL2=0.9949 val_improvement=2.9876 robust=2.9198 dAmp=0.664 lr=9.94e-05 191.1s
+            per-grid 64:rel=1.019 imp=5.24/4.81 dAmp=0.68  128:rel=0.990 imp=3.33/3.28 dAmp=0.50  256:rel=0.995 imp=1.77/1.72 dAmp=0.32  512:rel=0.967 imp=3.30/3.79 dAmp=0.67  1024:rel=1.004 imp=1.30/1.01 dAmp=1.15
+[epoch   4/60] train_loss=1.124611e+00 val_loss=1.175568e+00 val_relL2=0.9917 val_improvement=3.3410 robust=3.0077 dAmp=0.468 lr=9.89e-05 190.2s
+            per-grid 64:rel=0.989 imp=1.34/1.29 dAmp=0.30  128:rel=0.992 imp=1.35/1.36 dAmp=0.09  256:rel=1.006 imp=1.43/1.35 dAmp=0.38  512:rel=0.917 imp=8.11/9.89 dAmp=0.85  1024:rel=1.055 imp=4.47/1.15 dAmp=0.72
+[epoch   5/60] train_loss=1.129340e+00 val_loss=1.470224e+00 val_relL2=1.0822 val_improvement=1.3078 robust=1.1790 dAmp=0.465 lr=9.83e-05 192.0s
+            per-grid 64:rel=1.001 imp=1.37/1.08 dAmp=0.18  128:rel=1.037 imp=1.34/1.40 dAmp=0.11  256:rel=1.086 imp=1.10/1.11 dAmp=0.50  512:rel=0.973 imp=1.31/1.28 dAmp=0.39  1024:rel=1.314 imp=1.42/1.03 dAmp=1.15
+[epoch   6/60] train_loss=1.207033e+00 val_loss=1.099656e+00 val_relL2=0.9274 val_improvement=4.3808 robust=4.1261 dAmp=0.556 lr=9.76e-05 189.0s
+            per-grid 64:rel=0.956 imp=3.13/3.10 dAmp=0.47  128:rel=0.919 imp=2.16/2.25 dAmp=0.37  256:rel=0.945 imp=1.61/1.39 dAmp=0.35  512:rel=1.006 imp=10.62/13.05 dAmp=0.89  1024:rel=0.811 imp=4.38/0.84 dAmp=0.69
+[epoch   7/60] train_loss=1.045968e+00 val_loss=1.221140e+00 val_relL2=1.0039 val_improvement=1.4783 robust=1.3685 dAmp=0.454 lr=9.67e-05 193.9s
+            per-grid 64:rel=0.968 imp=1.15/1.00 dAmp=0.26  128:rel=1.003 imp=1.31/1.34 dAmp=0.10  256:rel=1.041 imp=1.21/1.16 dAmp=0.32  512:rel=0.911 imp=2.13/2.31 dAmp=0.54  1024:rel=1.096 imp=1.58/1.03 dAmp=1.04
+[epoch   8/60] train_loss=1.066905e+00 val_loss=1.093702e+00 val_relL2=0.9671 val_improvement=2.0488 robust=1.7253 dAmp=0.423 lr=9.57e-05 189.4s
+            per-grid 64:rel=0.929 imp=1.40/1.36 dAmp=0.21  128:rel=0.929 imp=1.17/1.07 dAmp=0.10  256:rel=0.996 imp=1.35/1.30 dAmp=0.35  512:rel=0.896 imp=3.32/3.80 dAmp=0.64  1024:rel=1.084 imp=3.01/1.10 dAmp=0.82
+[epoch   9/60] train_loss=1.009673e+00 val_loss=1.064460e+00 val_relL2=0.9537 val_improvement=2.4050 robust=1.9727 dAmp=0.417 lr=9.46e-05 188.5s
+            per-grid 64:rel=0.901 imp=1.42/1.37 dAmp=0.18  128:rel=0.967 imp=1.42/1.53 dAmp=0.14  256:rel=1.057 imp=1.52/1.41 dAmp=0.35  512:rel=0.872 imp=3.92/4.57 dAmp=0.68  1024:rel=0.971 imp=3.75/0.98 dAmp=0.73
+[epoch  10/60] train_loss=1.065323e+00 val_loss=1.092335e+00 val_relL2=0.9635 val_improvement=2.4152 robust=2.0011 dAmp=0.426 lr=9.33e-05 190.0s
+            per-grid 64:rel=0.884 imp=1.47/1.50 dAmp=0.18  128:rel=0.923 imp=1.34/1.24 dAmp=0.16  256:rel=0.998 imp=1.44/1.39 dAmp=0.34  512:rel=0.880 imp=4.05/4.72 dAmp=0.69  1024:rel=1.132 imp=3.77/1.15 dAmp=0.75
+[epoch  11/60] train_loss=1.037391e+00 val_loss=1.150505e+00 val_relL2=0.9635 val_improvement=1.4865 robust=1.3948 dAmp=0.425 lr=9.19e-05 189.7s
+            per-grid 64:rel=1.124 imp=1.59/1.71 dAmp=0.17  128:rel=0.912 imp=1.36/1.32 dAmp=0.16  256:rel=0.907 imp=1.06/0.93 dAmp=0.29  512:rel=0.946 imp=1.90/2.03 dAmp=0.51  1024:rel=0.928 imp=1.52/0.98 dAmp=0.99
+[epoch  12/60] train_loss=1.069900e+00 val_loss=1.088957e+00 val_relL2=0.9649 val_improvement=2.3843 robust=1.9156 dAmp=0.436 lr=9.05e-05 188.8s
+            per-grid 64:rel=0.922 imp=1.82/1.83 dAmp=0.26  128:rel=1.019 imp=1.85/1.77 dAmp=0.21  256:rel=1.099 imp=1.47/1.32 dAmp=0.32  512:rel=0.862 imp=3.26/3.74 dAmp=0.65  1024:rel=0.922 imp=3.52/0.93 dAmp=0.74
+[epoch  13/60] train_loss=9.534014e-01 val_loss=9.738202e-01 val_relL2=0.9046 val_improvement=2.1833 robust=1.4943 dAmp=0.396 lr=8.89e-05 192.8s
+            per-grid 64:rel=1.008 imp=2.07/2.22 dAmp=0.29  128:rel=0.881 imp=1.55/1.55 dAmp=0.22  256:rel=0.925 imp=1.01/0.99 dAmp=0.29  512:rel=0.872 imp=1.88/1.92 dAmp=0.53  1024:rel=0.836 imp=4.40/0.80 dAmp=0.66
+[epoch  14/60] train_loss=9.258739e-01 val_loss=1.039103e+00 val_relL2=0.9319 val_improvement=3.6087 robust=1.9190 dAmp=0.398 lr=8.72e-05 192.8s
+            per-grid 64:rel=0.917 imp=2.24/2.41 dAmp=0.35  128:rel=0.897 imp=1.63/1.61 dAmp=0.25  256:rel=1.013 imp=1.39/1.29 dAmp=0.32  512:rel=0.865 imp=2.75/3.02 dAmp=0.59  1024:rel=0.967 imp=10.02/1.27 dAmp=0.48
+[epoch  15/60] train_loss=9.826273e-01 val_loss=9.353625e-01 val_relL2=0.8813 val_improvement=1.7004 robust=1.3658 dAmp=0.396 lr=8.54e-05 201.5s
+            per-grid 64:rel=0.949 imp=1.69/1.90 dAmp=0.20  128:rel=0.869 imp=1.40/1.32 dAmp=0.19  256:rel=0.948 imp=1.18/1.11 dAmp=0.31  512:rel=0.800 imp=1.64/1.60 dAmp=0.49  1024:rel=0.841 imp=2.59/0.90 dAmp=0.79
+[epoch  16/60] train_loss=9.030418e-01 val_loss=9.831142e-01 val_relL2=0.9165 val_improvement=2.4554 robust=1.5005 dAmp=0.375 lr=8.35e-05 193.3s
+            per-grid 64:rel=0.867 imp=1.38/1.31 dAmp=0.18  128:rel=0.902 imp=1.34/1.38 dAmp=0.19  256:rel=1.048 imp=1.35/1.20 dAmp=0.32  512:rel=0.821 imp=2.41/2.55 dAmp=0.58  1024:rel=0.944 imp=5.80/1.06 dAmp=0.61
+[epoch  17/60] train_loss=8.958739e-01 val_loss=8.783816e-01 val_relL2=0.8514 val_improvement=2.4432 robust=1.6315 dAmp=0.401 lr=8.15e-05 192.4s
+            per-grid 64:rel=0.888 imp=1.65/1.75 dAmp=0.22  128:rel=0.857 imp=1.46/1.43 dAmp=0.22  256:rel=0.937 imp=1.24/1.19 dAmp=0.32  512:rel=0.780 imp=2.75/3.00 dAmp=0.63  1024:rel=0.795 imp=5.11/0.78 dAmp=0.63
+[epoch  18/60] train_loss=8.594289e-01 val_loss=8.579371e-01 val_relL2=0.8447 val_improvement=1.5556 robust=1.0385 dAmp=0.363 lr=7.94e-05 193.4s
+            per-grid 64:rel=0.850 imp=0.97/0.96 dAmp=0.17  128:rel=0.854 imp=1.01/0.92 dAmp=0.12  256:rel=0.962 imp=1.13/1.03 dAmp=0.30  512:rel=0.773 imp=1.51/1.40 dAmp=0.49  1024:rel=0.784 imp=3.15/0.87 dAmp=0.73
+[epoch  19/60] train_loss=8.170468e-01 val_loss=8.849750e-01 val_relL2=0.8585 val_improvement=2.0677 robust=1.4031 dAmp=0.390 lr=7.72e-05 186.4s
+            per-grid 64:rel=0.908 imp=1.53/1.58 dAmp=0.22  128:rel=0.917 imp=1.63/1.55 dAmp=0.22  256:rel=1.027 imp=1.35/1.28 dAmp=0.32  512:rel=0.753 imp=1.73/1.84 dAmp=0.55  1024:rel=0.687 imp=4.10/0.77 dAmp=0.64
+[epoch  20/60] train_loss=8.513015e-01 val_loss=1.023094e+00 val_relL2=0.9143 val_improvement=2.4096 robust=1.6491 dAmp=0.411 lr=7.50e-05 190.6s
+            per-grid 64:rel=1.068 imp=2.27/2.38 dAmp=0.34  128:rel=0.861 imp=1.91/2.04 dAmp=0.30  256:rel=0.848 imp=1.10/0.91 dAmp=0.28  512:rel=0.755 imp=1.73/1.71 dAmp=0.50  1024:rel=1.040 imp=5.04/1.21 dAmp=0.63
+[epoch  21/60] train_loss=9.224475e-01 val_loss=9.758760e-01 val_relL2=0.9127 val_improvement=2.2273 robust=1.4883 dAmp=0.382 lr=7.27e-05 194.7s
+            per-grid 64:rel=0.871 imp=1.53/1.62 dAmp=0.22  128:rel=0.927 imp=1.67/1.67 dAmp=0.22  256:rel=1.051 imp=1.47/1.34 dAmp=0.33  512:rel=0.773 imp=1.79/1.76 dAmp=0.51  1024:rel=0.942 imp=4.66/1.06 dAmp=0.63
+[epoch  22/60] train_loss=8.242950e-01 val_loss=8.091716e-01 val_relL2=0.8187 val_improvement=1.9352 robust=1.3385 dAmp=0.392 lr=7.03e-05 194.1s
+            per-grid 64:rel=0.830 imp=1.62/1.70 dAmp=0.26  128:rel=0.811 imp=1.47/1.54 dAmp=0.24  256:rel=0.919 imp=1.23/1.14 dAmp=0.31  512:rel=0.752 imp=1.54/1.51 dAmp=0.50  1024:rel=0.781 imp=3.81/0.80 dAmp=0.65
+[epoch  23/60] train_loss=7.711719e-01 val_loss=8.601265e-01 val_relL2=0.8499 val_improvement=1.8280 robust=1.2216 dAmp=0.372 lr=6.79e-05 189.8s
+            per-grid 64:rel=0.801 imp=1.31/1.22 dAmp=0.19  128:rel=0.858 imp=1.35/1.27 dAmp=0.20  256:rel=1.085 imp=1.42/1.44 dAmp=0.35  512:rel=0.771 imp=1.49/1.37 dAmp=0.46  1024:rel=0.734 imp=3.56/0.81 dAmp=0.65
+[epoch  24/60] train_loss=7.580050e-01 val_loss=8.635775e-01 val_relL2=0.8501 val_improvement=2.0171 robust=1.4355 dAmp=0.351 lr=6.55e-05 188.4s
+            per-grid 64:rel=1.002 imp=1.60/1.82 dAmp=0.19  128:rel=0.831 imp=1.55/1.56 dAmp=0.22  256:rel=0.799 imp=1.10/1.04 dAmp=0.31  512:rel=0.800 imp=1.74/1.83 dAmp=0.44  1024:rel=0.819 imp=4.10/0.93 dAmp=0.60
+[epoch  25/60] train_loss=8.006043e-01 val_loss=8.762725e-01 val_relL2=0.8671 val_improvement=1.7847 robust=1.2176 dAmp=0.350 lr=6.29e-05 195.1s
+            per-grid 64:rel=0.811 imp=1.22/1.13 dAmp=0.16  128:rel=0.804 imp=1.15/1.22 dAmp=0.19  256:rel=0.986 imp=1.34/1.37 dAmp=0.35  512:rel=0.750 imp=1.37/1.22 dAmp=0.42  1024:rel=0.985 imp=3.85/1.15 dAmp=0.63
+[epoch  26/60] train_loss=7.267228e-01 val_loss=7.604578e-01 val_relL2=0.7964 val_improvement=1.7477 robust=1.3609 dAmp=0.356 lr=6.04e-05 189.9s
+            per-grid 64:rel=0.880 imp=1.48/1.65 dAmp=0.19  128:rel=0.783 imp=1.44/1.47 dAmp=0.22  256:rel=0.834 imp=1.22/1.25 dAmp=0.34  512:rel=0.796 imp=1.57/1.62 dAmp=0.39  1024:rel=0.688 imp=3.03/0.82 dAmp=0.64
+[epoch  27/60] train_loss=7.595996e-01 val_loss=7.124867e-01 val_relL2=0.7728 val_improvement=1.5074 robust=1.0824 dAmp=0.340 lr=5.78e-05 188.1s
+            per-grid 64:rel=0.787 imp=1.13/1.16 dAmp=0.15  128:rel=0.762 imp=1.07/1.10 dAmp=0.19  256:rel=0.924 imp=1.26/1.30 dAmp=0.36  512:rel=0.717 imp=1.10/1.05 dAmp=0.37  1024:rel=0.674 imp=2.97/0.80 dAmp=0.63
+[epoch  28/60] train_loss=7.353496e-01 val_loss=7.104366e-01 val_relL2=0.7688 val_improvement=1.5552 robust=0.9577 dAmp=0.307 lr=5.52e-05 196.9s
+            per-grid 64:rel=0.871 imp=0.97/1.05 dAmp=0.15  128:rel=0.792 imp=1.14/1.02 dAmp=0.15  256:rel=0.832 imp=1.10/0.97 dAmp=0.33  512:rel=0.692 imp=1.04/1.00 dAmp=0.34  1024:rel=0.656 imp=3.53/0.75 dAmp=0.57
+[epoch  29/60] train_loss=7.630764e-01 val_loss=9.259026e-01 val_relL2=0.8805 val_improvement=1.4868 robust=1.1754 dAmp=0.340 lr=5.26e-05 191.2s
+            per-grid 64:rel=0.947 imp=1.11/1.21 dAmp=0.14  128:rel=0.963 imp=1.47/1.39 dAmp=0.17  256:rel=1.140 imp=1.50/1.50 dAmp=0.38  512:rel=0.726 imp=0.98/0.95 dAmp=0.34  1024:rel=0.627 imp=2.38/0.83 dAmp=0.67
+[epoch  30/60] train_loss=8.796819e-01 val_loss=7.354798e-01 val_relL2=0.7833 val_improvement=1.7741 robust=1.2901 dAmp=0.371 lr=5.00e-05 191.8s
+            per-grid 64:rel=0.771 imp=1.48/1.56 dAmp=0.25  128:rel=0.809 imp=1.47/1.52 dAmp=0.26  256:rel=0.923 imp=1.41/1.37 dAmp=0.34  512:rel=0.705 imp=1.29/1.22 dAmp=0.40  1024:rel=0.708 imp=3.22/0.78 dAmp=0.61
+[epoch  31/60] train_loss=6.933060e-01 val_loss=9.224159e-01 val_relL2=0.8822 val_improvement=2.3315 robust=1.3382 dAmp=0.336 lr=4.74e-05 192.9s
+            per-grid 64:rel=0.762 imp=1.21/1.22 dAmp=0.19  128:rel=0.751 imp=1.14/1.19 dAmp=0.21  256:rel=0.972 imp=1.37/1.40 dAmp=0.35  512:rel=0.776 imp=1.53/1.40 dAmp=0.42  1024:rel=1.150 imp=6.41/1.48 dAmp=0.50
+[epoch  32/60] train_loss=7.126168e-01 val_loss=7.053439e-01 val_relL2=0.7644 val_improvement=1.6375 robust=1.0746 dAmp=0.326 lr=4.48e-05 189.3s
+            per-grid 64:rel=0.801 imp=1.06/1.13 dAmp=0.16  128:rel=0.707 imp=1.10/1.18 dAmp=0.20  256:rel=0.818 imp=1.17/1.08 dAmp=0.33  512:rel=0.658 imp=1.08/1.03 dAmp=0.36  1024:rel=0.839 imp=3.78/0.95 dAmp=0.58
+[epoch  33/60] train_loss=6.458422e-01 val_loss=6.785438e-01 val_relL2=0.7503 val_improvement=1.4266 robust=0.9992 dAmp=0.329 lr=4.22e-05 190.9s
+            per-grid 64:rel=0.783 imp=1.01/1.04 dAmp=0.15  128:rel=0.675 imp=1.01/1.05 dAmp=0.21  256:rel=0.822 imp=1.15/1.09 dAmp=0.33  512:rel=0.674 imp=0.94/0.94 dAmp=0.34  1024:rel=0.797 imp=3.01/0.88 dAmp=0.63
+[epoch  34/60] train_loss=6.280644e-01 val_loss=7.420149e-01 val_relL2=0.7821 val_improvement=1.2288 robust=0.9770 dAmp=0.325 lr=3.96e-05 194.5s
+            per-grid 64:rel=0.864 imp=0.93/0.98 dAmp=0.13  128:rel=0.744 imp=1.02/1.03 dAmp=0.16  256:rel=0.962 imp=1.24/1.18 dAmp=0.35  512:rel=0.641 imp=0.76/0.85 dAmp=0.30  1024:rel=0.701 imp=2.19/0.84 dAmp=0.68
+[epoch  35/60] train_loss=6.488118e-01 val_loss=6.635832e-01 val_relL2=0.7387 val_improvement=1.9001 robust=0.9978 dAmp=0.305 lr=3.71e-05 193.1s
+            per-grid 64:rel=0.814 imp=0.96/0.99 dAmp=0.15  128:rel=0.681 imp=1.06/1.12 dAmp=0.21  256:rel=0.796 imp=1.15/1.04 dAmp=0.32  512:rel=0.657 imp=1.16/1.09 dAmp=0.36  1024:rel=0.746 imp=5.16/0.74 dAmp=0.48
+[epoch  36/60] train_loss=6.613688e-01 val_loss=7.266911e-01 val_relL2=0.7742 val_improvement=1.5256 robust=1.0794 dAmp=0.339 lr=3.45e-05 193.0s
+            per-grid 64:rel=0.708 imp=0.98/0.94 dAmp=0.16  128:rel=0.642 imp=0.97/1.00 dAmp=0.21  256:rel=0.888 imp=1.27/1.24 dAmp=0.35  512:rel=0.665 imp=1.05/1.06 dAmp=0.36  1024:rel=0.968 imp=3.37/1.16 dAmp=0.61
+[epoch  37/60] train_loss=5.936214e-01 val_loss=6.680501e-01 val_relL2=0.7380 val_improvement=1.4222 robust=1.0423 dAmp=0.339 lr=3.21e-05 190.0s
+            per-grid 64:rel=0.762 imp=0.97/0.98 dAmp=0.16  128:rel=0.626 imp=0.98/0.99 dAmp=0.21  256:rel=0.835 imp=1.26/1.22 dAmp=0.34  512:rel=0.624 imp=1.01/1.02 dAmp=0.35  1024:rel=0.843 imp=2.89/1.01 dAmp=0.63
+[epoch  38/60] train_loss=5.864818e-01 val_loss=6.523379e-01 val_relL2=0.7316 val_improvement=1.6634 robust=1.0069 dAmp=0.316 lr=2.97e-05 198.3s
+            per-grid 64:rel=0.735 imp=0.88/0.88 dAmp=0.14  128:rel=0.597 imp=0.90/0.90 dAmp=0.20  256:rel=0.848 imp=1.22/1.20 dAmp=0.35  512:rel=0.628 imp=1.05/1.10 dAmp=0.36  1024:rel=0.849 imp=4.27/0.96 dAmp=0.53
+[epoch  39/60] train_loss=5.635202e-01 val_loss=5.951139e-01 val_relL2=0.6935 val_improvement=1.2339 robust=0.8527 dAmp=0.305 lr=2.73e-05 188.7s
+            per-grid 64:rel=0.719 imp=0.74/0.76 dAmp=0.13  128:rel=0.604 imp=0.83/0.82 dAmp=0.18  256:rel=0.744 imp=1.04/0.98 dAmp=0.32  512:rel=0.613 imp=0.81/0.80 dAmp=0.29  1024:rel=0.788 imp=2.75/0.90 dAmp=0.61
+[epoch  40/60] train_loss=5.793829e-01 val_loss=6.719120e-01 val_relL2=0.7373 val_improvement=1.7219 robust=1.0111 dAmp=0.312 lr=2.50e-05 189.2s
+            per-grid 64:rel=0.704 imp=0.80/0.80 dAmp=0.14  128:rel=0.583 imp=0.86/0.85 dAmp=0.20  256:rel=0.862 imp=1.20/1.13 dAmp=0.34  512:rel=0.628 imp=1.04/1.08 dAmp=0.36  1024:rel=0.910 imp=4.71/1.20 dAmp=0.52
+[epoch  41/60] train_loss=5.680163e-01 val_loss=5.782068e-01 val_relL2=0.6811 val_improvement=1.4807 robust=0.9239 dAmp=0.319 lr=2.28e-05 193.2s
+            per-grid 64:rel=0.686 imp=0.86/0.85 dAmp=0.15  128:rel=0.559 imp=0.92/0.95 dAmp=0.22  256:rel=0.795 imp=1.17/1.11 dAmp=0.34  512:rel=0.605 imp=0.95/0.95 dAmp=0.34  1024:rel=0.760 imp=3.51/0.76 dAmp=0.55
+[epoch  42/60] train_loss=5.319006e-01 val_loss=6.071122e-01 val_relL2=0.6957 val_improvement=1.3229 robust=0.8876 dAmp=0.312 lr=2.06e-05 199.7s
+            per-grid 64:rel=0.733 imp=0.76/0.75 dAmp=0.13  128:rel=0.569 imp=0.82/0.80 dAmp=0.20  256:rel=0.754 imp=1.06/0.98 dAmp=0.33  512:rel=0.577 imp=0.79/0.86 dAmp=0.32  1024:rel=0.845 imp=3.18/1.05 dAmp=0.59
+[epoch  43/60] train_loss=5.349521e-01 val_loss=6.007472e-01 val_relL2=0.6927 val_improvement=1.5090 robust=0.9493 dAmp=0.310 lr=1.85e-05 195.3s
+            per-grid 64:rel=0.701 imp=0.82/0.85 dAmp=0.14  128:rel=0.545 imp=0.85/0.85 dAmp=0.20  256:rel=0.762 imp=1.08/1.01 dAmp=0.33  512:rel=0.582 imp=0.85/0.93 dAmp=0.33  1024:rel=0.874 imp=3.94/1.10 dAmp=0.55
+[epoch  44/60] train_loss=5.157583e-01 val_loss=5.516473e-01 val_relL2=0.6627 val_improvement=1.5444 robust=0.8696 dAmp=0.290 lr=1.65e-05 191.2s
+            per-grid 64:rel=0.663 imp=0.76/0.79 dAmp=0.12  128:rel=0.542 imp=0.81/0.81 dAmp=0.19  256:rel=0.749 imp=1.08/1.01 dAmp=0.33  512:rel=0.582 imp=0.85/0.84 dAmp=0.31  1024:rel=0.776 imp=4.23/0.90 dAmp=0.50
+[epoch  45/60] train_loss=5.070447e-01 val_loss=5.714943e-01 val_relL2=0.6734 val_improvement=1.5463 robust=0.9191 dAmp=0.298 lr=1.46e-05 189.4s
+            per-grid 64:rel=0.661 imp=0.76/0.78 dAmp=0.13  128:rel=0.531 imp=0.82/0.82 dAmp=0.20  256:rel=0.764 imp=1.11/1.05 dAmp=0.34  512:rel=0.565 imp=0.85/0.89 dAmp=0.32  1024:rel=0.846 imp=4.19/1.04 dAmp=0.51
+[epoch  46/60] train_loss=5.110793e-01 val_loss=5.341742e-01 val_relL2=0.6506 val_improvement=1.4517 robust=0.8456 dAmp=0.296 lr=1.28e-05 191.0s
+            per-grid 64:rel=0.666 imp=0.77/0.79 dAmp=0.13  128:rel=0.522 imp=0.82/0.82 dAmp=0.20  256:rel=0.731 imp=1.06/1.01 dAmp=0.33  512:rel=0.574 imp=0.82/0.83 dAmp=0.31  1024:rel=0.760 imp=3.80/0.78 dAmp=0.52
+[epoch  47/60] train_loss=5.005937e-01 val_loss=5.704754e-01 val_relL2=0.6706 val_improvement=1.3203 robust=0.8889 dAmp=0.304 lr=1.11e-05 188.7s
+            per-grid 64:rel=0.675 imp=0.77/0.81 dAmp=0.12  128:rel=0.523 imp=0.80/0.79 dAmp=0.19  256:rel=0.768 imp=1.08/1.00 dAmp=0.34  512:rel=0.553 imp=0.74/0.83 dAmp=0.30  1024:rel=0.833 imp=3.21/1.01 dAmp=0.57
+[epoch  48/60] train_loss=4.902201e-01 val_loss=5.562820e-01 val_relL2=0.6608 val_improvement=1.3954 robust=0.8777 dAmp=0.306 lr=9.55e-06 196.7s
+            per-grid 64:rel=0.686 imp=0.74/0.74 dAmp=0.14  128:rel=0.524 imp=0.85/0.85 dAmp=0.21  256:rel=0.724 imp=1.06/0.98 dAmp=0.33  512:rel=0.552 imp=0.78/0.84 dAmp=0.31  1024:rel=0.817 imp=3.54/0.97 dAmp=0.55
+[epoch  49/60] train_loss=4.982049e-01 val_loss=5.454289e-01 val_relL2=0.6530 val_improvement=1.3551 robust=0.8743 dAmp=0.310 lr=8.07e-06 191.8s
+            per-grid 64:rel=0.658 imp=0.74/0.75 dAmp=0.14  128:rel=0.508 imp=0.85/0.85 dAmp=0.21  256:rel=0.728 imp=1.06/0.98 dAmp=0.33  512:rel=0.556 imp=0.77/0.85 dAmp=0.31  1024:rel=0.816 imp=3.35/0.94 dAmp=0.56
+[epoch  50/60] train_loss=4.898797e-01 val_loss=5.472260e-01 val_relL2=0.6548 val_improvement=1.3941 robust=0.8992 dAmp=0.308 lr=6.70e-06 188.8s
+            per-grid 64:rel=0.655 imp=0.78/0.84 dAmp=0.14  128:rel=0.499 imp=0.85/0.86 dAmp=0.21  256:rel=0.750 imp=1.08/1.01 dAmp=0.33  512:rel=0.555 imp=0.78/0.87 dAmp=0.31  1024:rel=0.815 imp=3.47/0.92 dAmp=0.55
+[epoch  51/60] train_loss=4.797548e-01 val_loss=5.288974e-01 val_relL2=0.6415 val_improvement=1.2404 robust=0.8215 dAmp=0.307 lr=5.45e-06 193.0s
+            per-grid 64:rel=0.660 imp=0.74/0.77 dAmp=0.13  128:rel=0.496 imp=0.81/0.80 dAmp=0.20  256:rel=0.723 imp=1.02/0.95 dAmp=0.32  512:rel=0.556 imp=0.71/0.77 dAmp=0.29  1024:rel=0.773 imp=2.91/0.81 dAmp=0.59
+[epoch  52/60] train_loss=4.759985e-01 val_loss=5.399143e-01 val_relL2=0.6483 val_improvement=1.2952 robust=0.8544 dAmp=0.305 lr=4.32e-06 192.0s
+            per-grid 64:rel=0.660 imp=0.75/0.80 dAmp=0.13  128:rel=0.496 imp=0.82/0.81 dAmp=0.20  256:rel=0.730 imp=1.04/0.96 dAmp=0.33  512:rel=0.548 imp=0.72/0.81 dAmp=0.30  1024:rel=0.809 imp=3.14/0.90 dAmp=0.57
+[epoch  53/60] train_loss=4.747280e-01 val_loss=5.392258e-01 val_relL2=0.6483 val_improvement=1.2952 robust=0.8423 dAmp=0.304 lr=3.32e-06 189.9s
+            per-grid 64:rel=0.653 imp=0.74/0.79 dAmp=0.13  128:rel=0.500 imp=0.80/0.80 dAmp=0.20  256:rel=0.733 imp=1.03/0.94 dAmp=0.32  512:rel=0.551 imp=0.73/0.82 dAmp=0.30  1024:rel=0.805 imp=3.17/0.87 dAmp=0.57
+[epoch  54/60] train_loss=4.713438e-01 val_loss=5.387495e-01 val_relL2=0.6475 val_improvement=1.3104 robust=0.8537 dAmp=0.305 lr=2.45e-06 193.5s
+            per-grid 64:rel=0.644 imp=0.74/0.78 dAmp=0.13  128:rel=0.497 imp=0.81/0.81 dAmp=0.20  256:rel=0.730 imp=1.04/0.94 dAmp=0.32  512:rel=0.548 imp=0.73/0.82 dAmp=0.30  1024:rel=0.818 imp=3.23/0.92 dAmp=0.57
+[epoch  55/60] train_loss=4.697513e-01 val_loss=5.374896e-01 val_relL2=0.6463 val_improvement=1.3454 robust=0.8648 dAmp=0.305 lr=1.70e-06 188.6s
+            per-grid 64:rel=0.644 imp=0.75/0.79 dAmp=0.13  128:rel=0.494 imp=0.82/0.82 dAmp=0.20  256:rel=0.730 imp=1.05/0.96 dAmp=0.33  512:rel=0.546 imp=0.74/0.83 dAmp=0.30  1024:rel=0.817 imp=3.37/0.93 dAmp=0.56
+[epoch  56/60] train_loss=4.695282e-01 val_loss=5.428735e-01 val_relL2=0.6499 val_improvement=1.3906 robust=0.8777 dAmp=0.304 lr=1.09e-06 193.4s
+            per-grid 64:rel=0.644 imp=0.75/0.80 dAmp=0.13  128:rel=0.494 imp=0.82/0.82 dAmp=0.20  256:rel=0.739 imp=1.06/0.97 dAmp=0.33  512:rel=0.547 imp=0.76/0.85 dAmp=0.31  1024:rel=0.826 imp=3.56/0.95 dAmp=0.55
+[epoch  57/60] train_loss=4.686185e-01 val_loss=5.403715e-01 val_relL2=0.6481 val_improvement=1.3863 robust=0.8723 dAmp=0.303 lr=6.16e-07 189.7s
+            per-grid 64:rel=0.640 imp=0.74/0.78 dAmp=0.13  128:rel=0.494 imp=0.82/0.82 dAmp=0.20  256:rel=0.732 imp=1.05/0.96 dAmp=0.33  512:rel=0.545 imp=0.76/0.84 dAmp=0.31  1024:rel=0.829 imp=3.56/0.97 dAmp=0.55
+[epoch  58/60] train_loss=4.677620e-01 val_loss=5.416274e-01 val_relL2=0.6488 val_improvement=1.4010 robust=0.8791 dAmp=0.303 lr=2.74e-07 189.0s
+            per-grid 64:rel=0.640 imp=0.74/0.78 dAmp=0.13  128:rel=0.493 imp=0.82/0.82 dAmp=0.21  256:rel=0.733 imp=1.05/0.96 dAmp=0.33  512:rel=0.545 imp=0.77/0.85 dAmp=0.31  1024:rel=0.833 imp=3.62/0.98 dAmp=0.54
+[epoch  59/60] train_loss=4.674040e-01 val_loss=5.410444e-01 val_relL2=0.6484 val_improvement=1.4002 robust=0.8783 dAmp=0.303 lr=6.85e-08 189.4s
+            per-grid 64:rel=0.639 imp=0.74/0.78 dAmp=0.13  128:rel=0.493 imp=0.82/0.82 dAmp=0.21  256:rel=0.733 imp=1.05/0.96 dAmp=0.33  512:rel=0.545 imp=0.77/0.85 dAmp=0.31  1024:rel=0.832 imp=3.62/0.98 dAmp=0.54
+[epoch  60/60] train_loss=4.672115e-01 val_loss=5.411451e-01 val_relL2=0.6484 val_improvement=1.3998 robust=0.8786 dAmp=0.303 lr=0.00e+00 194.9s
+            per-grid 64:rel=0.639 imp=0.74/0.78 dAmp=0.13  128:rel=0.493 imp=0.82/0.82 dAmp=0.21  256:rel=0.733 imp=1.05/0.96 dAmp=0.33  512:rel=0.545 imp=0.77/0.85 dAmp=0.31  1024:rel=0.833 imp=3.62/0.98 dAmp=0.54
+
+[done] best robust val improvement ratio = 0.8215 (<1.0 means the correction helps; see best.json for the plain mean and the per-grid breakdown)
+
+[shrink] fitted on train: gamma=1.00 (train robust 0.7180)
+[shrink] train curve 0.00:1.000  0.25:0.854  0.50:0.769  0.75:0.752  1.00:0.718  1.25:0.764  1.50:0.826
+[shrink] val robust  0.8215 (gamma=1) -> 0.8215 (gamma=1.00)
+[shrink] val mean    1.2404 (gamma=1) -> 1.2404 (gamma=1.00)
+[shrink] per-grid 64:0.77->0.77  128:0.80->0.80  256:0.95->0.95  512:0.77->0.77  1024:0.81->0.81

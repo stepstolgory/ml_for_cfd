@@ -1,0 +1,25 @@
+======== dataset_snap4
+  102 run(s) with snapshots, 408 indexed snapshot(s), 576 zet field(s).
+
+102 matched pair(s), 204 run(s) checked, 0 problem(s) found.
+  408 convergence snapshot row(s) added
+
+102 matched pair(s) + 408 snapshot row(s); wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_snap4/dataset_index.csv
+======== dataset_geomclose
+  102 run(s) with snapshots, 306 indexed snapshot(s), 480 zet field(s).
+
+102 matched pair(s), 204 run(s) checked, 0 problem(s) found.
+  306 convergence snapshot row(s) added
+
+102 matched pair(s) + 306 snapshot row(s); wrote /mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/data/datasets/dataset_geomclose/dataset_index.csv
+======== dataset_geomasym
+Traceback (most recent call last):
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/scripts/dataset.py", line 675, in <module>
+    main()
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/scripts/dataset.py", line 671, in main
+    args.func(args)
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/scripts/dataset.py", line 555, in cmd_qc
+    psi = load_psi(path)
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/scripts/plotter.py", line 59, in load_psi
+    raise ValueError(
+ValueError: psi file contains non-numeric or ragged data (NaNs after load); check the delimiter and that every row has the same length.

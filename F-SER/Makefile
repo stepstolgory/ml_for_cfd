@@ -19,7 +19,11 @@ endif
 ifeq ($(PREC),half)
   PPFLAGS= -DHALF
 endif
-FFLAGS=	-g -cpp $(PPFLAGS)
+# -ffree-line-length-none matches F-MPI: several write statements here run past
+# the 132-column free-form limit, which gfortran treats as an error by default.
+# -cpp is needed on top (unlike F-MPI, whose precision_mpi.F90 preprocesses by
+# virtue of its capital .F90 suffix).
+FFLAGS=	-g -cpp -ffree-line-length-none $(PPFLAGS)
 LFLAGS=
 
 BUILDDIR= build

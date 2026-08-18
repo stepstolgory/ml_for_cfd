@@ -36,23 +36,50 @@ summer_internship/
 │   ├── calc_diffs.py       #   reduced−double difference fields
 │   ├── calc_vel.py         #   derive velocity from a streamfunction field
 │   ├── dataset.py          #   pair / index / diff / QC the dataset  (main tool)
+│   ├── merge_sp_repair.py  #   splice a repaired-precision sweep into a base sweep
 │   ├── plot_fields.py      #   plot a single velocity or diff field
 │   ├── plot_precision.py   #   runtime / iteration comparison across precisions
 │   ├── plot_error_scaling.py  # error-vs-scale / error-vs-Re statistics
 │   ├── plot.sh             #   batch-plot all diff fields
+│   ├── figstyle.py         #   shared figure style (atlasify) + PDF/PNG/CSV output
+│   ├── plot_snapshot_ladder.py      # report fig: rung curve, paired vs 3 rungs
+│   ├── plot_convergence_residual.py # report fig: SP vs DP residual per iteration
+│   ├── plot_cost_model.py           # report fig: SP+inference against DP
 │   ├── collect_data.sh     #   local (mpirun/WSL) data-collection sweep
 │   └── submit_archer2.slurm   # ARCHER2 (srun/Slurm) data-collection sweep
+│
+├── machine_learning/       # The correction model — see "Machine learning" below
+│   ├── cfd_resnet.py       #   the SP→DP correction ResNet (training entry point)
+│   ├── config.py           #   dataset/cache paths, resolved relative to this file
+│   ├── data.py             #   pair loading + .npy field cache
+│   ├── create_cfd_dataset.py  # Datasets, samplers, splits, CV folds
+│   ├── ml_plotter.py       #   loss curves + the correction breakdown figure
+│   ├── analyse_checkpoint.py  # shape-vs-amplitude oracle decomposition
+│   ├── diagnose_residuals.py  # is the residual learnable? sets --min-side
+│   ├── collect_runs.py     #   build docs/ml_run_log.xlsx from the logs
+│   ├── summarise_cv.py     #   pool cross-validation folds
+│   ├── transfer_chunked.py #   score a sweep one (grid, Re) group at a time (2048^2)
+│   ├── poisson.py          #   torch-only DST-I Dirichlet Poisson solve
+│   ├── archer2/            #   Slurm job scripts (GPU is the current path)
+│   ├── diagnostics/        #   every one-off analysis, indexed in its README
+│   ├── logs/               #   *.out training logs — TRACKED, the experiment record
+│   └── runs/               #   per-job checkpoints and figures (git-ignored)
 │
 ├── tests/                  # Smoke tests (see "Tests" below)
 │   ├── smoke_test.sh        smoke_test_ser.sh        smoke_test_py.sh
 │
 ├── data/                   # Generated data — git-ignored, kept locally only
-│   ├── datasets/           #   one directory per sweep (dataset, dataset_tol_5, …)
+│   ├── datasets/           #   one directory per sweep (dataset_spdpconv, …)
 │   ├── archives/           #   *.tar backups of the datasets
 │   └── scratch/            #   throwaway solver outputs
 ├── results/                # Figures produced by the plotting scripts
 │   └── figs/
-└── docs/                   # Reference material (research.pdf, …)
+└── docs/
+    ├── HANDOFF.md          #   CURRENT state, findings, and what to do next
+    ├── HISTORY.md          #   superseded/retracted conclusions and their reasoning
+    ├── model_fixes_explained.md  # why each model change was made
+    ├── ml_run_log.csv      #   the same run log as CSV (tracked; regen with --csv)
+    └── ml_run_log.xlsx     #   every training run and its metrics
 ```
 
 > **Note on data.** All generated data (`data/`), archives (`*.tar`), figures
@@ -154,13 +181,28 @@ interrupted sweep can simply be re-run to **resume**.
 ### On ARCHER2 — `scripts/submit_archer2.slurm`
 
 The `srun` + Cray-modules counterpart. Copy the repo to a `/work` directory
-(compute nodes don't mount `/home`), edit the sweep parameters and budget code
-at the top of the script, then submit from the repository root:
+(compute nodes don't mount `/home`), set the budget code at the top, then submit
+from the repository root:
 
 ```bash
 sbatch scripts/submit_archer2.slurm                            # PrgEnv-cray (default)
 sbatch --export=ALL,COMPILER=gnu scripts/submit_archer2.slurm  # PrgEnv-gnu (no half)
 ```
+
+**Every sweep parameter is overridable from `--export`** — precisions, Reynolds
+numbers, scales, tolerances, box size and hole geometry (`WRBASE WBBASE HBASE
+BBASE MBASE NBASE`), `NSNAP`, `V_INFILL`, the compiler (`FC`), the build
+directory, and `ONLY_RUNS` for repairing individual runs. Nothing needs editing
+in the file.
+
+> **Two rules, both learned the hard way.** `--export` is itself
+> **comma-delimited**, so a list value must go in the submitting shell —
+> `SCALES="3 6 12 24" sbatch --export=ALL,OUTROOT=…` — or it silently truncates
+> to its first element. And **check before you spend an allocation**: `DRYRUN=1`
+> prints every resolved command line and launches nothing, while the `[sweep]`
+> banner records every knob in the first seconds of a real job.
+
+Sweeps build into `F-MPI/build/<job id>/`, so several can run concurrently.
 
 Post-process the result **locally** afterwards with `dataset.py`.
 
@@ -171,6 +213,14 @@ Post-process the result **locally** afterwards with `dataset.py`.
 Pairs each reduced-precision run with the double-precision run of the *same*
 discrete problem (key: `n_ranks, scale, re, r_width, r_loc, b_width, b_loc`) and
 provides three subcommands. Run from the repository root:
+
+If the sweep used the solver's `-nsnap N`, the index also gains one row per
+convergence snapshot — a partially converged reduced-precision field paired with the
+*same* converged double field, carrying the iteration and error it was written at.
+`run_key` groups a run's converged row with its snapshots and is what a train/val
+split must group on. Snapshots are excluded from `pairs_from_index()` unless asked
+for, so they cannot silently enter an analysis; see `docs/HANDOFF.md`, "Convergence
+snapshots".
 
 ```bash
 # 1. QC: missing files, NaN/Inf (reduced precision can overflow!), shape
@@ -205,6 +255,22 @@ difference- and velocity-field helpers it builds on.
 | `scripts/plot_precision.py`     | Runtime, iterations, time/iteration and reduced/double ratios vs. scale, per Reynolds number and precision, from an `inputs.dat`. |
 | `scripts/plot_error_scaling.py` | Error statistics (median/range, error-vs-scale, error-vs-Re) over a `diffs/` directory. |
 
+### Report figures
+
+Three figures written for the write-up, styled through `scripts/figstyle.py`
+(atlasify tick/font style, badge suppressed) and written to `results/figs/` as
+**both PDF and PNG**. Images are git-ignored, so the script is the artefact — and
+each one also writes a **sidecar CSV** of the numbers it plotted, so a quoted
+figure can be checked without re-running it.
+
+| Script | Figure |
+|--------|--------|
+| `scripts/plot_snapshot_ladder.py`      | Paired difference in plateau improvement against the 3-rung sweep, for ladders of 3/4/5/8 snapshot rungs over 15 CV folds. Refuses to plot unless all four sweeps are complete and share a fold partition. |
+| `scripts/plot_convergence_residual.py` | Jacobi convergence residual vs iteration at 1024², single against double, all 17 Reynolds numbers. Cross-checks every parsed iteration count against the sweep index. |
+| `scripts/plot_cost_model.py`           | Stacked SP + inference against DP, per grid, with the crossover marked. Reads `cost_model.py --json`; **refuses a CPU-timed file** unless `--provisional`. |
+
+`scripts/figstyle.py` needs `atlasify` (`.venv/bin/python -m pip install atlasify`).
+
 ```bash
 python scripts/plot_fields.py data/datasets/mpi_scale_results/diffs/diff_16.dat \
     --outdir results/figs --name diff_scale16
@@ -218,19 +284,106 @@ By default the field/precision plotters show the figure interactively; pass
 
 ---
 
+## Machine learning — `machine_learning/`
+
+The dataset above is the input to a **SP→DP correction model**: given the
+single-precision streamfunction ψ_sp, predict the residual `res = ψ_dp − ψ_sp`, so
+that `ψ_sp + prediction` is closer to the double-precision answer than ψ_sp was.
+
+`cfd_resnet.py` is a fully convolutional dilated ResNet with **two heads**: a field
+head predicting the correction's *shape* at unit RMS, and a scalar head predicting
+its *log amplitude* relative to the input. They are split because the residual spans
+orders of magnitude across grid sizes, and because at inference `rms(ψ_sp)` is known
+while `rms(res)` is exactly what is unknown — so the reconstruction
+`res = rms(ψ_sp) · 10^amp · shape` needs the amplitude predicted separately.
+
+```bash
+cd machine_learning
+
+# is the residual learnable at each grid size? sets --min-side
+python diagnose_residuals.py --dataset dataset_snap8
+
+# train (locally; see archer2/ for the cluster job scripts)
+# width 128, not 64: paired against 64 it wins by -0.2053, CI [-0.264, -0.147], 15/15 folds
+python cfd_resnet.py --dataset dataset_snap8 --precision f32norm --size-mode fcn \
+    --min-side 64 --snapshots train --width 128 --depth 6 --padding-mode zeros \
+    --cv-folds 15 --epochs 60 --out-dir runs/local
+
+# which head is the bottleneck? (the training log cannot tell you)
+python analyse_checkpoint.py runs/local/best.pt --split both
+
+# rebuild docs/ml_run_log.xlsx AND the tracked .csv from every log on disk
+python collect_runs.py --csv
+```
+
+### Where the results stand (freeze, 2026-08-14)
+
+| | |
+|---|---|
+| **Best configuration** | `dataset_snap8`, `--snapshots train`, width 128, depth 6, padding `zeros`, `--min-side 64` |
+| **Cross-validated** | plateau **0.5530**, 95 % CI [0.4457, 0.6604], **0 of 15 leave-one-Re-out folds ≥ 1.0** |
+| **Held out entirely** | **0.4065** on 8 Reynolds numbers never seen (`dataset_remid`) — the CV plateau is an upper bound, now measured rather than asserted |
+| **Unseen resolutions** | 0.4094 at 96/192/384/768; **0.7749 at 2048²**, outside the trained `log2(grid)` range |
+| **Unseen geometry** | Splits. From one training geometry nothing transfers (0.96–1.48). Pooling three, `geomwide` reaches **0.6423** while `geomfar` stays at 1.0903 |
+| **Cost** | On a GPU inference is 0.2–0.4 % of the SP solve, so 1024² runs **2.71×** faster than double precision against a 2.72× ceiling. Crossover at 256² |
+| **PDE agreement** | **A better estimate of ψ_dp is not a better solution of the equations.** The residual ∇²ψ − ζ gets *worse* — median **1.0518**, on 51 of 51 pairs — while the L2 error falls 73 %. Do not describe the corrected field as "more physical" or as a drop-in for a DP field downstream |
+
+**Never quote the speedup without the accuracy line beside it.** The corrected field is
+not a double-precision field — it retains ~0.55 of the single-precision error. The claim
+is *"cheaper and closer"*, never *"the same answer, faster"*.
+
+**The metric to watch is `val_improvement`, not `val_relL2`.** It is the ratio
+`‖(ψ_sp + correction) − ψ_dp‖ / ‖ψ_sp − ψ_dp‖`: below 1.0 the correction genuinely
+helps, at or above 1.0 it is making the field worse. `relL2` is computed on the
+normalised shape and cannot express this.
+
+**Not every sweep is trustworthy.** Five of the seven datasets generated so far have a
+defect that invalidates the absolute numbers of anything trained on them — three a
+convergence bug, two a snapshot-dump bug. The Datasets sheet of `docs/ml_run_log.xlsx`
+records which and why, and `docs/HANDOFF.md`, "Dataset lineage", is the short version.
+**Train on `dataset_snap8` with `--snapshots train`** for the current best configuration
+(the 8-rung ladder; it beat the 3-rung `dataset_snap3` on identical folds), or on
+**`dataset_spdpconv`** for anything that has to be comparable with older runs. The
+converged half of all three is bit-identical, so they are comparable by construction.
+
+Check any new sweep with `machine_learning/diagnostics/sweep_acceptance.py` before
+training on it. Both of the snapshot-dump defects above would have been caught on the day.
+
+> **Read its windowsize check cohort-relatively.** The early-stop band is an *absolute*
+> iteration range calibrated on 1024² runs, so on a sweep whose finest grid is smaller it
+> both misses real early stops and can flag borderline ones. Compare each run at the
+> finest grid against that sweep's own median instead: anything below ~0.7× is suspect,
+> and an early stop shows *lower* recorded error as well as fewer iterations.
+
+`docs/HANDOFF.md` is the working document: current state and what to do next, and
+nothing else — once work is finished its narrative moves to `docs/HISTORY.md`, so
+HANDOFF stays readable as instructions. `machine_learning/diagnostics/` holds every
+one-off analysis that produced a number quoted anywhere, so the claims can be
+re-derived rather than taken on trust.
+
+---
+
 ## Requirements
 
 * **Fortran:** `gfortran` and an MPI implementation (`mpif90`, `mpirun`).
   Half precision additionally needs the Cray `ftn` wrapper (ARCHER2).
-* **Python 3:** `numpy`, `pandas`, `matplotlib`. A virtual environment is
-  recommended:
+* **Python 3:** `numpy`, `pandas`, `matplotlib`, plus `torch` for the ML side.
+  A virtual environment is recommended:
 
   ```bash
   python3 -m venv .venv
-  .venv/bin/python -m pip install numpy pandas matplotlib
+  .venv/bin/python -m pip install numpy pandas matplotlib torch openpyxl
   ```
 
   Then run the tools with `.venv/bin/python scripts/<tool>.py …`.
+
+> **The ML training path deliberately does not use pandas or torchvision**, and it
+> must stay that way. On ARCHER2 the GPU module supplies numpy 2.x while
+> cray-python supplies a pandas built against the numpy 1.x ABI, and importing
+> both aborts the job at load with `numpy.dtype size changed`. `scripts/plotter.py`
+> keeps pandas behind lazy, function-local imports for this reason; the
+> `scripts/dataset.py` and plotting tools still use it freely. See
+> `docs/HANDOFF.md`, "Layout on ARCHER2", for the guard that enforces this.
 
 > On this project the toolchain lives in WSL (Ubuntu); build and run everything
 > from a WSL shell (`gfortran`, `mpif90`, `mpirun`, `make` are on the WSL PATH).
@@ -261,6 +414,23 @@ Each writes into its own `tests/*_smoke/` working directory (git-ignored).
 3. **QC** it: `python scripts/dataset.py qc <outroot>/inputs.dat`.
 4. **Pair + diff**: `python scripts/dataset.py diff <outroot>/inputs.dat`.
 5. **Visualise**: `scripts/plot.sh` / `plot_precision.py` / `plot_error_scaling.py`.
+6. **Check learnability**: `python machine_learning/diagnose_residuals.py` — at coarse
+   grids the residual can be pure float32 rounding noise, where the best achievable
+   score is exactly "predict zeros". This sets `--min-side`.
+7. **Train**: `python machine_learning/cfd_resnet.py …` (see "Machine learning" above).
 
 The resulting `dataset_index.csv` + `diffs/` are the matched reduced-/double-
 precision pairs used for the machine-learning correction task.
+
+---
+
+## Where to start reading
+
+| If you want to… | Read |
+|---|---|
+| understand the physics and the data | this file, then `scripts/dataset.py --help` |
+| know the current state of the ML work | `docs/HANDOFF.md` — start at "Where things stand", then "What to do next" |
+| look up a past run's numbers | `docs/ml_run_log.xlsx` |
+| know why a model change was made | `docs/model_fixes_explained.md` |
+| know why a *superseded* conclusion was reached | `docs/HISTORY.md` — nothing in it is current |
+| re-derive a number quoted anywhere | `machine_learning/diagnostics/README.md` |

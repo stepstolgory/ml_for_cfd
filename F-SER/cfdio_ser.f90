@@ -12,7 +12,7 @@ module cfdio
 
 contains
 
-    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, numiter, time, scale, nrun, tolerance, error, converged, outdir)
+    subroutine writedatafiles(psi, m, n, wr, h, wb, b, re, v_infill, numiter, time, scale, nrun, tolerance, error, converged, outdir)
 
         ! wr, h, wb, b must be their unscaled values
         integer :: m, n, scale, nrun
@@ -20,7 +20,7 @@ contains
         integer :: wr, h, wb, b, numiter
         ! re is the unscaled Reynolds number kept in double so the metadata
         ! row is exact for every wp; error is the np convergence norm.
-        double precision :: re
+        double precision :: re, v_infill
         real(np) :: error
         logical :: converged
         double precision :: time, tolerance
@@ -100,12 +100,12 @@ contains
             write(iounitin,'(a)') "# Hole width, location, and Reynold's number are given by their unscaled values."
             write(iounitin,'(a)') '# precision = 16 corresponds to half, 32 to single and 64 to double.'
             write(iounitin,'(a)') '# time taken in seconds'
-            write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,numiter,scale,tol,time,error,converged'
+            write(iounitin,'(a)') 'run_number,precision,n_ranks,r_width,r_loc,b_width,b_loc,re,v_infill,numiter,scale,tol,time,error,converged'
         end if
 
         ! Write input data to file
-        write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f0.3,",",i0,",",i0,",",g11.4,",",g11.4,",",g11.4,",",l1)') &
-                nrun, wp*8, 1, wr, h, wb, b, re, numiter, scale, tolerance, time, error, converged
+        write(iounitin,'(i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",i0,",",f0.3,",",g11.4,",",i0,",",i0,",",g11.4,",",g11.4,",",g11.4,",",l1)') &
+                nrun, wp*8, 1, wr, h, wb, b, re, v_infill, numiter, scale, tolerance, time, error, converged
 
         if (write_field_outputs) then
 

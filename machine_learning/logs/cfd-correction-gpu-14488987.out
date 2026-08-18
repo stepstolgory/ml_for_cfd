@@ -1,0 +1,36 @@
+
+
+========================================= ROCm System Management Interface =========================================
+=================================================== Concise Info ===================================================
+Device  Node  IDs              Temp    Power  Partitions          SCLK    MCLK     Fan  Perf  PwrCap  VRAM%  GPU%  
+[3m              (DID,     GUID)  (Edge)  (Avg)  (Mem, Compute, ID)                                                   [0m
+====================================================================================================================
+0       5     0x740f,   19590  32.0°C  43.0W  N/A, N/A, 0         800Mhz  1600Mhz  0%   auto  300.0W  0%     0%    
+====================================================================================================================
+=============================================== End of ROCm SMI Log ================================================
+Traceback (most recent call last):
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning/cfd_resnet.py", line 16, in <module>
+    from create_cfd_dataset import create_dataset, expand_transform, identity, split_pairs
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning/create_cfd_dataset.py", line 10, in <module>
+    from data import pairs_from_index, load_field, Pair
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning/data.py", line 17, in <module>
+    from plotter import load_psi
+  File "/mnt/lustre/a2fs-work3/work/e609/e609/smikoyan/machine_learning/../scripts/plotter.py", line 9, in <module>
+    import pandas as pd
+  File "/opt/cray/pe/python/3.11.7/lib/python3.11/site-packages/pandas/__init__.py", line 22, in <module>
+    from pandas.compat import is_numpy_dev as _is_numpy_dev  # pyright: ignore # noqa:F401
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/cray/pe/python/3.11.7/lib/python3.11/site-packages/pandas/compat/__init__.py", line 18, in <module>
+    from pandas.compat.numpy import (
+  File "/opt/cray/pe/python/3.11.7/lib/python3.11/site-packages/pandas/compat/numpy/__init__.py", line 4, in <module>
+    from pandas.util.version import Version
+  File "/opt/cray/pe/python/3.11.7/lib/python3.11/site-packages/pandas/util/__init__.py", line 2, in <module>
+    from pandas.util._decorators import (  # noqa:F401
+  File "/opt/cray/pe/python/3.11.7/lib/python3.11/site-packages/pandas/util/_decorators.py", line 14, in <module>
+    from pandas._libs.properties import cache_readonly
+  File "/opt/cray/pe/python/3.11.7/lib/python3.11/site-packages/pandas/_libs/__init__.py", line 13, in <module>
+    from pandas._libs.interval import Interval
+  File "pandas/_libs/interval.pyx", line 1, in init pandas._libs.interval
+ValueError: numpy.dtype size changed, may indicate binary incompatibility. Expected 96 from C header, got 88 from PyObject
+srun: error: nid200001: task 0: Exited with exit code 1
+srun: launch/slurm: _step_signal: Terminating StepId=14488987.1
