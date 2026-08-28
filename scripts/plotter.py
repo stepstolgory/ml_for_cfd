@@ -321,7 +321,7 @@ def plot_velocity_field(
     vector_step: Optional[int] = None,
     n_vectors: int = 25,
     vector_colour: str = "white",
-    title: str = "Velocity magnitude and direction",
+    title: str = "Velocity magnitude and direction (Re = 1.5)",
 ):
     psi = _as_array(psi)
     print(psi.dtype)
@@ -395,7 +395,7 @@ def plot_psi_field(
     *,
     ax=None,
     cmap: str = "jet",
-    title: str = "Streamfunction psi",
+    title: str = r"Streamfunction $\psi$ (Re = 1.5)",
 ):
     """Colour map of the psi field. Returns the matplotlib Axes."""
     psi = _as_array(psi)

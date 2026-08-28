@@ -1,0 +1,88 @@
+% Reconstruction of the corrected streamfunction from the dzeta target.
+%
+% A fragment, not a standalone document: \input it into a section body. Requires
+% amsmath (align, \lVert). Nothing else.
+%
+% TRANSCRIBED FROM THE CODE, NOT DERIVED HERE. Provenance for every line, so a
+% change to the implementation can be checked against this file rather than
+% re-argued:
+%
+%   r_sp                machine_learning/data.py           (load_r_sp, lap5)
+%   dzet_hat            machine_learning/cfd_resnet.py:571 (reconstruct)
+%                       machine_learning/cfd_resnet.py:501 (its docstring form)
+%   the solve           machine_learning/cfd_resnet.py:608 (improvement_ratio)
+%                       machine_learning/poisson.py        (poisson_dirichlet)
+%   psi_sp + c_hat      machine_learning/cfd_resnet.py:587 (improvement_ratio)
+%
+% Gamma (the --amp-shrink damping factor) is TAKEN AS 1 THROUGHOUT and therefore
+% absent. If it is reinstated it multiplies the correction AFTER the solve,
+% c_hat = gamma * solve(dzet_hat - r_sp) -- damping dzet_hat before the solve
+% destroys the gamma = 0 "do nothing" guarantee. See calibrate_shrink's docstring.
+%
+% Notation follows sections/introduction.tex of the EPCC report: Gamma for the
+% boundary, \mathrm{sp}/\mathrm{dp} subscripts for the two precisions. The
+% Laplacian is the solver's 5-point stencil in solver units, h = 1, with no
+% 1/h^2 factor -- the solver has none (see lap5's docstring).
+
+The single-precision field does not solve its own discrete equation. Writing that
+shortfall as the PDE residual
+\begin{equation}
+	r_{\mathrm{sp}} = \nabla^2\psi_{\mathrm{sp}} - \zeta_{\mathrm{sp}},
+	\label{eq:r_sp}
+\end{equation}
+the correction $c = \psi_{\mathrm{dp}} - \psi_{\mathrm{sp}}$ satisfies the Poisson
+identity
+\begin{equation}
+	\nabla^2 c = \left(\zeta_{\mathrm{dp}} - \zeta_{\mathrm{sp}}\right) - r_{\mathrm{sp}},
+	\label{eq:poisson_identity}
+\end{equation}
+so $r_{\mathrm{sp}}$ is one half of a source term whose solution is the target.
+Under the $\delta\zeta$ target the network predicts the other half,
+$\delta\zeta = \zeta_{\mathrm{dp}} - \zeta_{\mathrm{sp}}$, and the correction is
+recovered by an exact solve rather than learned.
+
+The two heads emit a shape field $\hat{s}$ and a scalar $\hat{a}$, the latter
+standardised against the training-set mean $\mu_a$ and standard deviation
+$\sigma_a$ of
+$\log_{10}\!\left(\mathrm{rms}(\delta\zeta)/\mathrm{rms}(r_{\mathrm{sp}})\right)$.
+The corrected field follows in three steps:
+\begin{align}
+	\widehat{\delta\zeta} &= \mathrm{rms}\!\left(r_{\mathrm{sp}}\right)
+	                         10^{\,\hat{a}\sigma_a + \mu_a}\,
+	                         \frac{\hat{s}}{\mathrm{rms}(\hat{s})},
+	                         \label{eq:dzeta_hat}                        \\
+	\nabla^2\hat{c}       &= \widehat{\delta\zeta} - r_{\mathrm{sp}},
+	                         \qquad \hat{c}\big|_{\Gamma} = 0,
+	                         \label{eq:dzeta_solve}                      \\
+	\hat{\psi}            &= \psi_{\mathrm{sp}} + \hat{c},
+	                         \label{eq:dzeta_field}
+\end{align}
+where $\mathrm{rms}$ is taken per sample over the field,
+$\mathrm{rms}(t) = \sqrt{\left|\Omega\right|^{-1}\sum_{\Omega} t^{2}}$.
+
+Two details of \eqref{eq:dzeta_hat} are load-bearing. The shape head is
+renormalised to unit RMS after prediction, so it contributes only a direction and
+the magnitude comes entirely from the amplitude head. That magnitude is based on
+$\mathrm{rms}(r_{\mathrm{sp}})$ rather than $\mathrm{rms}(\psi_{\mathrm{sp}})$:
+$r_{\mathrm{sp}}$ is the other half of the same source term, which makes the ratio
+the physically meaningful one and, since \eqref{eq:r_sp} needs only single-precision
+quantities, computable at inference from the SP run alone.
+
+Equation~\eqref{eq:dzeta_solve} is solved exactly by a type-I discrete sine
+transform under homogeneous Dirichlet conditions, inverting the same five-point
+stencil the solver relaxes. Every eigenvalue of that operator is strictly negative,
+so it has no null space and the inversion needs no regularisation --- a property of
+the Dirichlet boundary that does not carry over to the periodic or Neumann case.
+
+Reported performance is unchanged by the retarget: the metric remains the
+improvement ratio on $\psi$,
+\begin{equation}
+	\mathcal{R} =
+	\frac{\bigl\lVert\left(\psi_{\mathrm{sp}} + \hat{c}\right) - \psi_{\mathrm{dp}}\bigr\rVert_{2}}
+	     {\bigl\lVert\psi_{\mathrm{sp}} - \psi_{\mathrm{dp}}\bigr\rVert_{2}},
+	\label{eq:improvement_ratio}
+\end{equation}
+with $\mathcal{R} < 1$ indicating a correction that moves the single-precision
+field toward double precision. Only the construction of $\hat{c}$ differs between
+the two targets; the numerator and denominator of \eqref{eq:improvement_ratio} do
+not, so the two are directly comparable.

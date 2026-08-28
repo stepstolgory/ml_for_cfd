@@ -229,18 +229,9 @@ def plot_correction_breakdown(
 
     for ax, (name, field) in zip(axes[1], errs.items()):
         im = _show_field(ax, field, cmap="RdBu_r", vmin=-bot_max, vmax=bot_max)
-        ax.set_title(f"{name}\nimp={ratios[name]:.3f}")
+        ax.set_title(f"{name}\n" + rf"$\delta$={ratios[name]:.3f}")
     fig.colorbar(im, ax=axes[1].tolist(), fraction=0.046, pad=0.02).set_label(
         r"residual error  (shared scale)"
-    )
-
-    head = "correction breakdown"
-    if info:
-        head += f"  --  {info}"
-    fig.suptitle(
-        f"{head}\nrow 1: is the predicted correction right?"
-        "     row 2: does applying it help?  (imp < 1 helps)",
-        fontsize=13,
     )
 
     if save_path is not None:
@@ -257,13 +248,19 @@ def plot_learning_curve(train_sizes, train_scores, test_scores):
 
     plt.plot(train_sizes, train_mean, "o-", color=root_blue, label="train")
     plt.fill_between(
-        train_sizes, train_mean - train_std, train_mean + train_std,
-        color=root_blue, alpha=0.15,
+        train_sizes,
+        train_mean - train_std,
+        train_mean + train_std,
+        color=root_blue,
+        alpha=0.15,
     )
     plt.plot(train_sizes, test_mean, "o-", color=signal_red, label="cv (held-out)")
     plt.fill_between(
-        train_sizes, test_mean - test_std, test_mean + test_std,
-        color=signal_red, alpha=0.15,
+        train_sizes,
+        test_mean - test_std,
+        test_mean + test_std,
+        color=signal_red,
+        alpha=0.15,
     )
     plt.axhline(0.5, ls="--", color="k", label="chance")
     plt.xlabel("training examples")

@@ -209,8 +209,10 @@ def report_physics(rows, name):
     print("=" * 78)
     print(f"PHYSICS AGREEMENT -- {name}   (rms of lap(psi) - zet, relative to r_sp)")
     print("=" * 78)
-    print(f"  {'grid':>6} {'n':>4} {'r_corr/r_sp':>13} {'floor(dzet)':>13} "
-          f"{'oracle c':>11} {'r_dp/r_sp':>11}  verdict")
+    print(
+        f"  {'grid':>6} {'n':>4} {'r_corr/r_sp':>13} {'floor(dzet)':>13} "
+        f"{'oracle c':>11} {'r_dp/r_sp':>11}  verdict"
+    )
     out = {}
     for g in grids:
         sel = [r for r in rows if r["grid"] == g]
@@ -228,25 +230,36 @@ def report_physics(rows, name):
         # genuine DP field must satisfy its own discrete equation to near machine
         # precision (zet_dump_check.py measures 2.1e-06 relative), and a wrong sign
         # convention would put it near 2 rather than near 0. "0.0000" hides which.
-        print(f"  {g:>6} {len(sel):>4} {ratio:>13.4f} {floor:>13.4f} {oracle:>11.4f} "
-              f"{dp:>11.2e}  {verdict}")
-        out[str(g)] = dict(ratio=ratio, floor=floor, oracle=oracle, r_dp=dp,
-                           n=len(sel))
+        print(
+            f"  {g:>6} {len(sel):>4} {ratio:>13.4f} {floor:>13.4f} {oracle:>11.4f} "
+            f"{dp:>11.2e}  {verdict}"
+        )
+        out[str(g)] = dict(ratio=ratio, floor=floor, oracle=oracle, r_dp=dp, n=len(sel))
 
     overall = float(np.median([r["ratio"] for r in rows]))
     floor_all = float(np.median([r["floor"] for r in rows]))
     print()
-    print(f"  median over {len(rows)} pair(s): r_corr/r_sp = {overall:.4f}, "
-          f"floor = {floor_all:.4f}")
-    print(f"  worse than the SP field on {sum(r['ratio'] >= 1.0 for r in rows)}"
-          f"/{len(rows)} pair(s)")
+    print(
+        f"  median over {len(rows)} pair(s): r_corr/r_sp = {overall:.4f}, "
+        f"floor = {floor_all:.4f}"
+    )
+    print(
+        f"  worse than the SP field on {sum(r['ratio'] >= 1.0 for r in rows)}"
+        f"/{len(rows)} pair(s)"
+    )
     print()
     print("  Below 1.0 the correction improves PDE agreement; the floor is what a")
     print("  PERFECT psi-correction would leave, since it does not correct zet.")
-    print("  This is a DIFFERENT question from val_improvement and can disagree with it.")
-    return dict(median_ratio=overall, median_floor=floor_all,
-                n_pairs=len(rows), n_worse=sum(r["ratio"] >= 1.0 for r in rows),
-                per_grid=out)
+    print(
+        "  This is a DIFFERENT question from val_improvement and can disagree with it."
+    )
+    return dict(
+        median_ratio=overall,
+        median_floor=floor_all,
+        n_pairs=len(rows),
+        n_worse=sum(r["ratio"] >= 1.0 for r in rows),
+        per_grid=out,
+    )
 
 
 def analyse(model, loader, device, dtype, args, rp_stats, amp_mean, amp_std):
@@ -315,20 +328,29 @@ def report(rows, label):
     # byte-identical to every previous run's without it.
     geoms = sorted({r.get("geom", "") for r in rows} - {""})
     if len(geoms) > 1:
-        print(f"\n{'geometry':<26}{'n':>4}{'actual':>9}{'true amp':>10}{'true shape':>12}")
+        print(
+            f"\n{'geometry':<26}{'n':>4}{'actual':>9}{'true amp':>10}{'true shape':>12}"
+        )
         for gk in geoms:
             sub = [r for r in rows if r.get("geom") == gk]
             gg = sorted({r["grid"] for r in sub})
             line = f"{gk:<26}{len(sub):>4}"
             for k in keys:
-                med = [float(np.median([r[k] for r in sub if r["grid"] == g]))
-                       for g in gg]
-                line += f"{float(np.mean(med)):>9.3f}" if k == "actual" else \
-                        f"{float(np.mean(med)):>10.3f}" if k == "true amp" else \
-                        f"{float(np.mean(med)):>12.3f}"
+                med = [
+                    float(np.median([r[k] for r in sub if r["grid"] == g])) for g in gg
+                ]
+                line += (
+                    f"{float(np.mean(med)):>9.3f}"
+                    if k == "actual"
+                    else f"{float(np.mean(med)):>10.3f}"
+                    if k == "true amp"
+                    else f"{float(np.mean(med)):>12.3f}"
+                )
             print(line)
-        print("  (same robust aggregate, computed within each geometry. On a model "
-              "trained\n   on several, this is where a held-out geometry shows itself.)")
+        print(
+            "  (same robust aggregate, computed within each geometry. On a model "
+            "trained\n   on several, this is where a held-out geometry shows itself.)"
+        )
 
     print(
         f"\nmarginal value of fixing the AMPLITUDE head: "
@@ -480,10 +502,14 @@ def main(argv=None):
         "change between them.",
     )
     p.add_argument("--num-workers", type=int, default=0)
-    p.add_argument("--device", default="cpu", choices=["cpu", "cuda"],
-                   help="Where to run the forward passes. CPU is fine to 1024^2; "
-                        "2048^2 needs cuda -- a dilated convolution over 4.19 M pixels "
-                        "is what made a 12 h CPU job finish nothing.")
+    p.add_argument(
+        "--device",
+        default="cpu",
+        choices=["cpu", "cuda"],
+        help="Where to run the forward passes. CPU is fine to 1024^2; "
+        "2048^2 needs cuda -- a dilated convolution over 4.19 M pixels "
+        "is what made a 12 h CPU job finish nothing.",
+    )
     p.add_argument(
         "--plot",
         nargs="?",
@@ -522,25 +548,45 @@ def main(argv=None):
         "kept, which is the point: the model must cope with the new distribution "
         "rather than be re-standardised into it.",
     )
-    p.add_argument("--test-re-values", type=float, nargs="+", default=None,
-                   help="Restrict the test sweep to these Re.")
-    p.add_argument("--test-scales", type=int, nargs="+", default=None,
-                   help="Restrict the test sweep to these scale values.")
-    p.add_argument("--test-grids", type=int, nargs="+", default=None,
-                   help="Restrict the test sweep to these grid sizes.")
-    p.add_argument("--out-tag", default="",
-                   help="Suffix for the transfer json, so a chunked run does not "
-                        "overwrite itself: transfer_<sweep><tag>.json. Set by "
-                        "transfer_chunked.py; not normally passed by hand.")
     p.add_argument(
-        "--physics", action="store_true",
+        "--test-re-values",
+        type=float,
+        nargs="+",
+        default=None,
+        help="Restrict the test sweep to these Re.",
+    )
+    p.add_argument(
+        "--test-scales",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Restrict the test sweep to these scale values.",
+    )
+    p.add_argument(
+        "--test-grids",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Restrict the test sweep to these grid sizes.",
+    )
+    p.add_argument(
+        "--out-tag",
+        default="",
+        help="Suffix for the transfer json, so a chunked run does not "
+        "overwrite itself: transfer_<sweep><tag>.json. Set by "
+        "transfer_chunked.py; not normally passed by hand.",
+    )
+    p.add_argument(
+        "--physics",
+        action="store_true",
         help="Score PDE agreement instead of the L2 tables: rms(lap(psi_sp+c) - zet_sp) "
-             "against rms(lap(psi_sp) - zet_sp), with the dzet floor a perfect "
-             "psi-correction would still leave. A DIFFERENT question from "
-             "val_improvement, and it can disagree with it. Needs a sweep with a "
-             "vorticity dump (snap3/snap8 have one; spdpconv does not). Writes "
-             "physics_<split>.json beside the checkpoint. One forward pass per pair, so "
-             "restrict with --test-grids on CPU.")
+        "against rms(lap(psi_sp) - zet_sp), with the dzet floor a perfect "
+        "psi-correction would still leave. A DIFFERENT question from "
+        "val_improvement, and it can disagree with it. Needs a sweep with a "
+        "vorticity dump (snap3/snap8 have one; spdpconv does not). Writes "
+        "physics_<split>.json beside the checkpoint. One forward pass per pair, so "
+        "restrict with --test-grids on CPU.",
+    )
     cli = p.parse_args(argv)
 
     ck = torch.load(cli.checkpoint, map_location="cpu", weights_only=False)
@@ -658,8 +704,10 @@ def main(argv=None):
         # it is.
         held, train_pairs, val_pairs = [], list(pairs), []
         train_pairs, _ = apply_snapshot_policy(train_pairs, [], args.snapshots)
-        print(f"  --no-val checkpoint: {len(train_pairs)} pair(s), ALL of them trained "
-              f"on (snapshots={args.snapshots})")
+        print(
+            f"  --no-val checkpoint: {len(train_pairs)} pair(s), ALL of them trained "
+            f"on (snapshots={args.snapshots})"
+        )
         if cli.split in ("val", "both"):
             raise SystemExit(
                 "[split] this checkpoint trained on everything, so there is no "
@@ -801,21 +849,27 @@ def main(argv=None):
 
     if cli.plot is not None:
         chosen = resolve_plot_split(todo, cli)
-        plot_sample(model, chosen, cli, device, dtype, args, rp_stats, amp_mean,
-                    amp_std)
+        plot_sample(
+            model, chosen, cli, device, dtype, args, rp_stats, amp_mean, amp_std
+        )
         # Plotting is one forward pass on one pair; the tables and transfer_<sweep>.json
         # are a full pass over every split. Say so rather than leaving someone to wonder
         # why --test-dataset --plot wrote a figure and no json.
         if cli.test_dataset:
-            print(f"\n[plot] figure only. For the numbers and "
-                  f"transfer_{cli.test_dataset}.json, re-run without --plot.")
+            print(
+                f"\n[plot] figure only. For the numbers and "
+                f"transfer_{cli.test_dataset}.json, re-run without --plot."
+            )
         return 0
 
     if cli.physics:
         # Its own mode rather than an extra column on the tables: it is one forward pass
         # per pair either way, and doubling that to print both is a real cost at 1024^2.
-        payload = {"checkpoint": os.path.abspath(cli.checkpoint),
-                   "trained_on": a.get("dataset"), "splits": {}}
+        payload = {
+            "checkpoint": os.path.abspath(cli.checkpoint),
+            "trained_on": a.get("dataset"),
+            "splits": {},
+        }
         for name, ps in todo.items():
             rows = physics_agreement(
                 model, ps, device, dtype, args, rp_stats, amp_mean, amp_std
