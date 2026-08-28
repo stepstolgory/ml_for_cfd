@@ -67,3 +67,10 @@ tests/*_smoke/
 #Lazyvim related files
 *.toml
 .fortls*
+
+# Vim/Neovim swap files. machine_learning/logs/.pergrid-14941392.out.swp was
+# committed by accident in 84c46d6 -- no rule above matched a dotfile ending in
+# .swp, and `git add machine_learning/logs/` picked it up while the buffer was
+# still open in nvim.
+*.swp
+*.swo
